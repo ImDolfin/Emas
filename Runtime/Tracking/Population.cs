@@ -138,7 +138,7 @@ namespace Emas
             List<Presence> result = new List<Presence>();
             foreach (Record record in _identities.Values)
             {
-                if (record.Owner == detector && record.Presence != null)
+                if (record.Owner == detector && record.Ghost != null && record.Presence != null)
                 {
                     result.Add(EnsurePresence(record));
                 }
@@ -152,7 +152,7 @@ namespace Emas
             List<IGhost> result = new List<IGhost>();
             foreach (Record record in _identities.Values)
             {
-                if (record.Owner == owner)
+                if (record.Owner == owner && record.Ghost != null)
                 {
                     result.Add(record.Ghost);
                 }
@@ -186,12 +186,31 @@ namespace Emas
                 throw new ArgumentException("Anchor, kind and entity identifiers are required.");
             }
 
-            // Keep the existing root when its Key and required type match.
+            // Keep live roots, but remove a destroyed root before starting a new lifetime.
             Key key = new Key(anchorId, kind, entityId);
+            long generation = owner == null ? 0 : owner.RegistrationGeneration;
             Record record;
-            if (_identities.TryGetValue(key, out record))
+            // Cleanup callbacks may report a replacement, so check the Key again after each removal.
+            while (_identities.TryGetValue(key, out record))
             {
-                return ReuseRoot<TGhost>(record, owner, variant, nameValue, blueprint);
+                if (record.Ghost != null)
+                {
+                    return ReuseRoot<TGhost>(record, owner, variant, nameValue, blueprint);
+                }
+
+                RemoveRecord(record);
+
+                // Scene cleanup may dispose the owner or start a different attachment.
+                _realm.ThrowIfDisposed();
+                if (anchor != null)
+                {
+                    anchor.ThrowIfDisposed();
+                }
+
+                if (owner != null && !owner.IsRegistration(_realm, generation))
+                {
+                    throw new InvalidOperationException("The source attachment changed while removing a destroyed ghost.");
+                }
             }
 
             return CreateRoot<TGhost>(owner, key, variant, nameValue, anchor, blueprint);
@@ -221,7 +240,7 @@ namespace Emas
             if (sourceChanged)
             {
                 // Release readers that still use the old source before connecting the new source.
-                ClearTraitBindings(root);
+                ClearTraitBindings(record);
             }
 
             bool capabilitiesChanged = presence.SetMetadata(root.Name, root.Variant, capabilitySnapshot);
@@ -275,8 +294,20 @@ namespace Emas
             for (int index = 0; index < records.Count && !_realm.IsDisposed; index++)
             {
                 Record record = records[index];
+                if (!_identities.Contains(record))
+                {
+                    continue;
+                }
+
+                // Destruction ends prepared and unavailable lifetimes too, regardless of expiry settings.
+                if (record.Ghost == null)
+                {
+                    RemoveRecord(record);
+                    continue;
+                }
+
                 PresenceDetector owner = record.Owner;
-                if (!_identities.Contains(record) || owner == null
+                if (owner == null
                     || !owner.IsRegistration(_realm, record.RegistrationGeneration))
                 {
                     continue;
@@ -475,9 +506,9 @@ namespace Emas
                 return;
             }
 
-            if (record.Ghost != null)
+            if (!ReferenceEquals(record.Ghost, null))
             {
-                // Clear the Anchor link before callbacks can inspect the old root or report its Key again.
+                // Managed ownership can be cleared even after Unity has destroyed the component.
                 record.Ghost.ClearAnchor();
             }
 
@@ -487,9 +518,9 @@ namespace Emas
             }
             InvalidateAvailability(record);
             _views.Destroy(record);
-            if (record.Ghost != null)
+            if (record.RootObject != null)
             {
-                _sceneChanges.Destroy(record.Ghost.gameObject);
+                _sceneChanges.Destroy(record.RootObject);
             }
         }
 
@@ -780,16 +811,13 @@ namespace Emas
             // Release old readers before hiding the root, even when keeping it for a restart or grace period.
             record.PendingActivation = false;
             record.PresenceInitialized = false;
-            if (record.Ghost != null)
-            {
-                ClearTraitBindings(record.Ghost);
-            }
+            ClearTraitBindings(record);
 
             // Change these versions so unfinished reader and view work knows it must stop using old data.
             record.OwnershipVersion++;
             record.ViewVersion++;
             record.ViewDirty = true;
-            if (record.Ghost != null)
+            if (!ReferenceEquals(record.Ghost, null))
             {
                 record.Ghost.SetAvailable(false);
             }
@@ -804,9 +832,17 @@ namespace Emas
             _subscriptions.Forget(record.Key);
         }
 
-        private static void ClearTraitBindings(Ghost root)
+        private static void ClearTraitBindings(Record record)
         {
-            foreach (Trait trait in root.Traits)
+            if (record.RootObject == null)
+            {
+                return;
+            }
+
+            // A destroyed marker can leave live traits on its owned GameObject until cleanup finishes.
+            IReadOnlyList<Trait> traits = record.Ghost != null
+                ? record.Ghost.Traits : record.RootObject.GetComponents<Trait>();
+            foreach (Trait trait in traits)
             {
                 if (trait != null)
                 {

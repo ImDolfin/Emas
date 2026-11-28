@@ -76,8 +76,9 @@ namespace Emas
             }
         }
 
-        /// <summary>Gets whether absolute source orientation has been supplied; when detached, missing orientation leaves the root's rotation alone.</summary>
+        /// <summary>Gets whether absolute source orientation has been supplied.</summary>
         /// <value>True after the first accepted rotation input, independently of position availability.</value>
+        /// <remarks>Filters can supply presentation orientation separately, without changing this raw-input flag.</remarks>
         public bool HasRotation
         {
             get
@@ -174,6 +175,10 @@ namespace Emas
         internal Double3 PresentationPosition => _presenter.HasPose ? _presenter.Position : Position;
 
         internal Quaternion PresentationRotation => _presenter.HasPose ? _presenter.Rotation : Rotation;
+
+        internal bool HasPresentationPosition => _presenter.HasPose ? _presenter.HasPosition : HasPosition;
+
+        internal bool HasPresentationRotation => _presenter.HasPose ? _presenter.HasRotation : HasRotation;
 
         internal CoordinateSystem? EarthCenteredBodyAxes => _earthCenteredBodyAxes;
 
@@ -667,16 +672,18 @@ namespace Emas
         internal bool ApplyProjection(ReferenceFrame.Projection projection)
         {
             Vector3 position = default(Vector3);
-            // Check the raw observation at playback time. Comparing the newest packet with a delayed
-            // reference can hide even the origin if it moved farther than the range limit during the delay.
+            // Check the raw observation at playback time, or the estimate when no raw position exists.
+            // Comparing the newest packet with a delayed reference can hide even the origin if it
+            // moved farther than the range limit during the delay.
             // Prediction and smoothing must not display an observation that is outside the range limit.
             Double3 observation = _presenter.HasPose ? _presenter.Observation : Position;
-            bool observationVisible = HasPosition && projection.TryToUnityPosition(observation, out position);
+            bool observationVisible = HasPresentationPosition && projection.TryToUnityPosition(observation, out position);
             // Direct poses are the observation, so reuse its projection instead of converting the same point twice.
             bool visible = observationVisible && (_directPose || projection.TryToUnityPosition(PresentationPosition, out position));
-            if (!observationVisible)
+            if (HasPresentationPosition && !observationVisible)
             {
-                // Clear filter state when the observation is missing or outside range. If only the
+                // Clear filter state when a supplied position is outside range. Missing estimates can
+                // keep collecting observations until they become available. If only the
                 // filtered pose is outside range, let it keep moving toward the valid input instead of resetting it.
                 ResetPresentation();
             }
@@ -684,7 +691,7 @@ namespace Emas
             if (visible)
             {
                 // Set the world pose so the anchor transform does not add another offset.
-                if (HasRotation)
+                if (HasPresentationRotation)
                 {
                     transform.SetPositionAndRotation(position, ProjectRotation(projection, PresentationRotation, PresentationPosition));
                 }

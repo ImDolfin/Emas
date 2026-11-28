@@ -23,8 +23,22 @@ namespace Emas
         }
 
         internal PresentationPose Apply(PresentationPose previous, PresentationPose current,
-            PresentationSettings settings, double timestamp)
+            PresentationSettings settings, double timestamp, bool resetPosition = false, bool resetRotation = false)
         {
+            // Preserve the other channel's live transition when one estimate becomes available or disappears.
+            if (resetPosition)
+            {
+                _positionOffset = default(Double3);
+                _positionActive = false;
+                previous.Position = current.Position;
+            }
+
+            if (resetRotation)
+            {
+                ResetRotation();
+                previous.Rotation = current.Rotation;
+            }
+
             try
             {
                 current.Position = ApplyPosition(previous.Position, current.Position, settings, timestamp);

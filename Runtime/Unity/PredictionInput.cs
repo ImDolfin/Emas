@@ -39,6 +39,8 @@ namespace Emas
         private long _rotationVersion;
         private long _rawPositionVersion = -1;
         private long _rawRotationVersion = -1;
+        private double? _positionReceivedTime;
+        private double? _rotationReceivedTime;
 
         internal Spatial Spatial => _spatial;
         internal Ghost Ghost => _spatial.Ghost;
@@ -50,8 +52,10 @@ namespace Emas
         internal Quaternion Rotation => _filtering ? _state.Rotation ?? Quaternion.identity : _spatial.Rotation;
         internal Timestamp? PositionTime => _filtering ? _state.PositionTime : _spatial.PositionTime;
         internal Timestamp? RotationTime => _filtering ? _state.RotationTime : _spatial.RotationTime;
-        internal double PositionReceivedTime => _spatial.PositionReceivedTime;
-        internal double RotationReceivedTime => _spatial.RotationReceivedTime;
+        internal double PositionReceivedTime => _filtering && !_spatial.HasPosition
+            ? _positionReceivedTime.GetValueOrDefault() : _spatial.PositionReceivedTime;
+        internal double RotationReceivedTime => _filtering && !_spatial.HasRotation
+            ? _rotationReceivedTime.GetValueOrDefault() : _spatial.RotationReceivedTime;
         internal long PositionVersion => _filtering ? _positionVersion : _spatial.PositionVersion;
         internal long RotationVersion => _filtering ? _rotationVersion : _spatial.RotationVersion;
         internal PoseHistory History => _filtering ? _history : _spatial.History;
@@ -79,11 +83,16 @@ namespace Emas
             }
 
             bool changed = filtering != _filtering || signature != _signature;
-            if (changed && _history != null)
+            if (changed)
             {
-                // Do not fit across a change of estimator, order or configuration.
-                _history.Clear();
-                _motion = new MotionData(_history);
+                _positionReceivedTime = null;
+                _rotationReceivedTime = null;
+                if (_history != null)
+                {
+                    // Do not fit across a change of estimator, order or configuration.
+                    _history.Clear();
+                    _motion = new MotionData(_history);
+                }
             }
 
             _signature = signature;
@@ -214,6 +223,8 @@ namespace Emas
             Array.Clear(_seen, 0, _seen.Length);
             _rawPositionVersion = -1;
             _rawRotationVersion = -1;
+            _positionReceivedTime = null;
+            _rotationReceivedTime = null;
         }
         private void Apply(FilterState state, CoordinateSystem axes, double timestamp)
         {
@@ -243,6 +254,32 @@ namespace Emas
             bool rotationChanged = _rawRotationVersion != _spatial.RotationVersion
                 || (state.Rotation.HasValue && state.RotationTime.HasValue && !_history.NewestRotationTime.HasValue)
                 || !Nullable.Equals(_state.Rotation, state.Rotation) || !Nullable.Equals(_state.RotationTime, state.RotationTime);
+            // Filter-only channels have no SDK receipt. Start their arrival age when an estimate
+            // first appears or changes, and preserve that age while an equal estimate is held.
+            if (!_spatial.HasPosition)
+            {
+                if (!state.Position.HasValue)
+                {
+                    _positionReceivedTime = null;
+                }
+                else if (positionChanged || !_positionReceivedTime.HasValue)
+                {
+                    _positionReceivedTime = timestamp;
+                }
+            }
+
+            if (!_spatial.HasRotation)
+            {
+                if (!state.Rotation.HasValue)
+                {
+                    _rotationReceivedTime = null;
+                }
+                else if (rotationChanged || !_rotationReceivedTime.HasValue)
+                {
+                    _rotationReceivedTime = timestamp;
+                }
+            }
+
             if (positionChanged)
             {
                 _positionVersion++;

@@ -11,6 +11,15 @@ Import through Package Manager before opening a scene.
 
 Imported samples appear beneath `Assets/Samples/Emas/<version>/`, in a folder matching their displayed sample name.
 
+## Render pipeline setup
+
+The sample assets use the Built-in Render Pipeline and Standard materials. The included `Tests/Unity~` project uses that pipeline. In a URP or HDRP project, convert the imported sample materials before Play; unsupported shaders can appear magenta.
+
+- For URP, open **Window > Rendering > Render Pipeline Converter**, choose **Built-in Render Pipeline to URP**, and use **Material Upgrade** for the imported sample materials. See Unity's [converter guide](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@14.0/manual/features/rp-converter.html).
+- For HDRP, select the imported materials and use **Convert Selected Built-in Materials to HDRP** in the **HDRP Wizard**. Adjust sample lighting for that pipeline. See Unity's [HDRP conversion guide](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@14.0/manual/Render-Pipeline-Wizard.html#project-migration-quick-links).
+
+Review the selected assets before conversion and keep project changes in version control. These steps prepare sample rendering; Emas tracking and SDK mapping use the same APIs.
+
 Package-wide guides live in the installed package's `Documentation~` folder; sample-relative source links work after import too.
 
 Every scene uses a reusable tracking prefab with Realm Setup and Anchor Setup components. Ghost roots, views, blueprints with inline variants, materials, cameras and environments are saved as inspectable assets or scene objects. Customize those assets in the Inspector; the small source components connect SDK data to traits already configured on the Ghost roots. Play Mode creates only the tracked instances.

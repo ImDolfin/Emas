@@ -8,7 +8,8 @@ namespace Emas
     /// for position and rotation extrapolation; future-only motion is unavailable. Pose properties retain
     /// the latest filtered observations and their own timestamps, which may differ from ObservationTime.
     /// Null motion means unavailable; a supplied zero remains available and overrides estimation.
-    /// History readers expose the current estimation window, valid during the strategy call. Presentation/estimator
+    /// History readers expose the current estimation window: filtered observations when filters are active,
+    /// raw observations otherwise. They are valid during the strategy call. Presentation/estimator
     /// resets restart that window while older SDK motion may remain available for playback and interpolation.</remarks>
     public readonly struct ExtrapolationContext
     {
@@ -25,11 +26,11 @@ namespace Emas
         /// <value>A normalized quaternion represented by RotationSpace; null before orientation input.</value>
         public Quaternion? Rotation { get; }
 
-        /// <summary>Gets the original timestamp of Position.</summary>
+        /// <summary>Gets the SDK-clock time represented by Position.</summary>
         /// <value>Shared SDK time, or null for an untimed or unavailable position.</value>
         public Timestamp? PositionTime { get; }
 
-        /// <summary>Gets the original timestamp of Rotation.</summary>
+        /// <summary>Gets the SDK-clock time represented by Rotation.</summary>
         /// <value>Shared SDK time, or null for an untimed or unavailable orientation.</value>
         public Timestamp? RotationTime { get; }
 
@@ -51,7 +52,7 @@ namespace Emas
         public Double3? Velocity { get; }
 
         /// <summary>Gets SDK or filter-provided acceleration sampled at ObservationTime.</summary>
-        /// <value>Source distance units per second squared, or ECEF metres per second squared; null when no eligible SDK value exists.</value>
+        /// <value>Source distance units per second squared, or ECEF metres per second squared; null when no eligible input or filter estimate exists.</value>
         /// <remarks>Strategies can estimate missing acceleration using the filtered history readers without changing this value.</remarks>
         public Double3? Acceleration { get; }
 
@@ -140,9 +141,9 @@ namespace Emas
 
         /// <summary>Reads a retained timestamped source position for strategy-specific motion estimation.</summary>
         /// <param name="lookback">Zero for the newest eligible sample, one for its predecessor, and so on.</param>
-        /// <param name="time">The sample's original SDK timestamp, or default when unavailable.</param>
+        /// <param name="time">The SDK-clock time represented by the sample, or default when unavailable.</param>
         /// <param name="position">Cartesian source coordinates or ECEF metres, or default when unavailable.</param>
-        /// <returns>True when the filtered sample is in the current estimation window at or before ObservationTime.</returns>
+        /// <returns>True when a sample is in the current estimation window at or before ObservationTime.</returns>
         /// <remarks>Use on the main thread during the strategy call. This reads the entity's live bounded history;
         /// do not retain it as a snapshot. Untimed contexts have no cutoff. No interpolation, allocation or mutation occurs.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">Lookback is negative.</exception>
@@ -154,12 +155,12 @@ namespace Emas
             return _history != null && _history.ReadPosition(lookback, ObservationTime, out time, out position);
         }
 
-        /// <summary>Reads a retained timestamped filtered velocity for strategy-specific acceleration estimation.</summary>
+        /// <summary>Reads a retained timestamped velocity for strategy-specific acceleration estimation.</summary>
         /// <param name="lookback">Zero for the newest eligible sample; positive values read earlier samples.</param>
-        /// <param name="time">The original SDK timestamp, or default when unavailable.</param>
+        /// <param name="time">The SDK-clock time represented by the sample, or default when unavailable.</param>
         /// <param name="velocity">Source units per second or ECEF metres per second; default when unavailable.</param>
-        /// <returns>True when the raw SDK sample is in the current estimation window at or before ObservationTime.</returns>
-        /// <remarks>Use only during the strategy call on the main thread. Estimates are not stored as SDK observations.
+        /// <returns>True when a sample is in the current estimation window at or before ObservationTime.</returns>
+        /// <remarks>Use only during the strategy call on the main thread. Strategy estimates do not replace these observations.
         /// Untimed contexts have no cutoff. Reading the bounded live history allocates no memory and changes no state.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">Lookback is negative.</exception>
         public bool TryGetVelocitySample(int lookback, out Timestamp time, out Double3 velocity)
@@ -172,9 +173,9 @@ namespace Emas
 
         /// <summary>Reads a retained timestamped orientation for strategy-specific angular-motion estimation.</summary>
         /// <param name="lookback">Zero for the newest eligible orientation; positive values read earlier ones.</param>
-        /// <param name="time">The original SDK timestamp, or default when unavailable.</param>
+        /// <param name="time">The SDK-clock time represented by the sample, or default when unavailable.</param>
         /// <param name="rotation">The quaternion in RotationSpace, or identity when unavailable.</param>
-        /// <returns>True when the raw orientation is in the current estimation window at or before ObservationTime.</returns>
+        /// <returns>True when an orientation is in the current estimation window at or before ObservationTime.</returns>
         /// <remarks>Use only during the strategy call on the main thread. Untimed contexts have no cutoff.
         /// This is a bounded live history view, not a retained snapshot; reads neither interpolate nor mutate samples.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">Lookback is negative.</exception>
@@ -186,15 +187,15 @@ namespace Emas
             return _history != null && _history.ReadRotation(lookback, ObservationTime, out time, out rotation);
         }
 
-        /// <summary>Reads a retained timestamped filtered angular rate for strategy-specific angular-acceleration estimation.</summary>
+        /// <summary>Reads a retained timestamped angular rate for strategy-specific angular-acceleration estimation.</summary>
         /// <param name="lookback">Zero for the newest eligible rate; positive values read earlier rates.</param>
-        /// <param name="time">The original SDK timestamp, or default when unavailable.</param>
+        /// <param name="time">The SDK-clock time represented by the sample, or default when unavailable.</param>
         /// <param name="angularVelocity">Body rates in model right/up/forward axes, or world rates in right-handed ECEF XYZ;
         /// units are radians per second. Default when unavailable.</param>
-        /// <returns>True when the raw SDK rate is in the current estimation window at or before ObservationTime.</returns>
+        /// <returns>True when a rate is in the current estimation window at or before ObservationTime.</returns>
         /// <remarks>Use only during the strategy call on the main thread. World SDK samples remain ECEF even when
         /// AngularVelocity has been converted to local tangent axes. Frame changes clear the channel's history.
-        /// Untimed contexts have no cutoff. This bounded live view allocates no memory and does not include estimated rates.</remarks>
+        /// Untimed contexts have no cutoff. This bounded live view allocates no memory and excludes rates estimated only inside a strategy.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">Lookback is negative.</exception>
         public bool TryGetAngularVelocitySample(int lookback, out Timestamp time, out Double3 angularVelocity)
         {

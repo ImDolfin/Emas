@@ -9,6 +9,8 @@ namespace Emas
     /// Author a plain Ghost with traits; subclass only for combined entity behavior. Emas owns identity and
     /// lifetime, names the GameObject by entity ID, and activates it after initialization. Awake can precede source
     /// binding. Views are optional children; root contracts exclude children.
+    /// External destruction ends this entity's lifetime at the next Realm update or report of its identity.
+    /// A later detection creates a new Ghost and Presence with the same Key.
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Emas/Ghost")]

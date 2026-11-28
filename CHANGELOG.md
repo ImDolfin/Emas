@@ -2,6 +2,11 @@
 
 ## 0.3.0
 
+- Present missing pose channels supplied by observation filters, including followed references, while retaining raw SDK availability and observation-based range checks. Reset live tuning only for channels whose availability changes.
+- Make Relative world controls safe while its detector is stopped or detached. Retain configuration for restart and release the stopped sample SDK.
+- Allocate each pose/motion history buffer on its first timed observation and reuse allocated capacity after resets. Untimed and unused channels retain no sample arrays.
+- Clarify filtered strategy history, independent PacketCorrection controls and sample material conversion for URP/HDRP.
+- Remove destroyed Ghosts from tracking and end their Presence lifetime. A later report or Prepare creates a new root with the same Key. Preserve query departure/arrival ordering and clean up prepared roots and surviving objects when only the Ghost component is destroyed.
 - Reuse root contract lookups for sealed MonoBehaviours marked DisallowMultipleComponent. Preserve late additions, inactive and disabled providers, destruction and replacement; interfaces and other component contracts retain live ambiguity checks.
 - Reuse live spatial and processing component lookups, and prepare shared signed-axis mappings for Mono updates. Preserve runtime component additions and replacements, serialized axes and handedness.
 - Add brief README examples for custom extrapolation strategies and filters, including registration, execution order and state reset guidance.

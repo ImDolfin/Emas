@@ -130,7 +130,7 @@ realm.InterpolationDelay = 0.1f; // Shared playback delay in seconds; default is
 
 Timed channels play at estimated SDK time minus this delay. Positions interpolate in doubles; rotations use the shortest quaternion arc. Multiple observations between updates are retained. Choose a delay covering delivery variation; it adds latency to the unknown transport delay and cannot reconstruct unseen motion.
 
-Each channel retains at most 128 observations. Playback before retained history holds the oldest sample; playback beyond the newest uses enabled Extrapolation up to its horizon, then holds. Untimed channels remain immediate. Motion is sampled on the same playback timeline. Attachments inherit their parent's result.
+Each channel retains at most 128 observations. Its buffer is allocated when the first timed observation arrives; untimed channels reserve no sample arrays. Clearing history retains any allocated capacity for reuse. Playback before retained history holds the oldest sample; playback beyond the newest uses enabled Extrapolation up to its horizon, then holds. Untimed channels remain immediate. Motion is sampled on the same playback timeline. Attachments inherit their parent's result.
 
 Start with a short gap horizon such as 0.05 seconds and compare buffered/immediate playback using the samples. Buffers reduce packet stepping; smoothing separately reduces measurement noise. Neither guarantees exact alignment during missing data or unobserved maneuvers.
 
@@ -160,6 +160,8 @@ smoothing.RotationHalfLife = 0.05f;
 Derive from `Filter` and override `Process(FilterState, FilterContext)`. Keep per-Ghost estimator state in that component and clear it in `OnReset`. A future Kalman filter can return its posterior pose, velocity and acceleration here, retaining the SDK time represented by each estimate. Prediction then advances that state to the Realm target.
 
 FilterState carries nullable pose/motion channels with independent SDK timestamps. Body angular rates use model right/up/forward axes with Quaternion.AngleAxis signs; world rates use right-handed ECEF axes. FilterContext supplies coordinate metadata, local unscaled time and a helper for conversion to quaternion world angular velocity. Missing motion permits strategy estimation; explicit zero motion remains an override.
+
+An estimator may supply a missing pose channel, such as heading derived from positions or a position estimated from other observations. Presentation uses those channel-validity results. Raw Spatial values and `HasPosition`/`HasRotation` continue to describe SDK input, and the observed-pose debugger continues to show that input. Disabling the estimator removes channels that have no raw input.
 
 Filters receive coherent timestamp groups from retained SDK batches before prediction, and held-input updates let correction error decay between packets. Never mutate Spatial or its history from Process. Return finite observations and coherent times. An unrepresentable result falls back to the preceding valid filter output; other application exceptions propagate. Strategies read only filtered fitting history when filters are active. Disabled filters preserve the ordinary raw-history path.
 
@@ -357,7 +359,7 @@ public sealed class CustomVelocity : IExtrapolationStrategy
 }
 ```
 
-Each context contains filtered poses with their own timestamps, time-aligned observation pose/motion, supplied/estimated provenance, world/body angular convention and coordinate metadata. Both contexts are captured before the call. TryGetPositionSample, TryGetVelocitySample, TryGetRotationSample and TryGetAngularVelocitySample expose retained filtered observations at or before ObservationTime for strategy-specific estimation. Read these bounded live views only during the strategy call; they allocate no memory and do not mutate or interpolate observations. SDK world angular samples remain ECEF even when the prepared AngularVelocity was converted to tangent axes. Newest motion timestamps may be later than effective sampled motion. Emas owns interpolation, timing limits and per-root histories.
+Each context contains filtered poses with their own timestamps, time-aligned observation pose/motion, supplied/estimated provenance, world/body angular convention and coordinate metadata. Both contexts are captured before the call. TryGetPositionSample, TryGetVelocitySample, TryGetRotationSample and TryGetAngularVelocitySample expose the current estimation history at or before ObservationTime: filtered observations when filters are active, raw observations otherwise. Read these bounded live views only during the strategy call; they allocate no memory and do not mutate or interpolate observations. World angular samples remain ECEF even when the prepared AngularVelocity was converted to tangent axes. Newest motion timestamps may be later than effective sampled motion. Emas owns interpolation, timing limits and per-root histories.
 
 A `[Serializable]` concrete class with a public parameterless constructor appears in the selector with its serialized settings. Runtime-only implementations need no serialization attribute. Null assignment is rejected; missing serialized references use the default strategy. Replace instances for a blended live transition; in-place setting edits are immediate. Finite-result overflows reported as `ArgumentOutOfRangeException` fall back to observed pose; other application exceptions propagate.
 
@@ -443,7 +445,7 @@ To isolate maneuver drift, disable Extrapolation on the reference only and wait 
 
 If it disappears, check supplied angular-rate signs, units and body/world axes. `ClearAngularVelocity()` selects estimation from timed attitudes instead of supplied rates; noisy attitudes can make this estimate noisy too.
 
-When using Constant Acceleration with Smoothing disabled, no packet correction or rotation filter is active. Prediction still uses estimated relative packet age, which can be close to zero for the freshest stream. The maximum horizon is a cap, not a fixed lead or a correction for unknown absolute latency.
+To isolate Constant Acceleration from observation filtering, disable Smoothing, PacketCorrection and any custom Filter traits on the tested Ghost. These filters run independently of the prediction strategy; disabling Smoothing alone leaves other enabled filters active. Prediction still uses estimated relative packet age, which can be close to zero for the freshest stream. The maximum horizon is a cap, not a fixed lead or a correction for unknown absolute latency.
 
 The Editor controls only read existing state. For application diagnostics, call `spatial.TryGetObservedUnityPose(out Pose pose)` on the main thread after `Realm.Update()`. It projects Cartesian, geographic and ECEF observations, including custom body axes, through the cached reference and its range limit. False means the observation cannot currently be projected. Reads preserve observations, filters and transforms.
 

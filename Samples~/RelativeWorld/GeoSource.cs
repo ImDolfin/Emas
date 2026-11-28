@@ -49,6 +49,7 @@ namespace Emas.RelativeWorld
         /// Automatic time is independent of Unity time scale and frame-duration clamping. Changing modes preserves
         /// SDK positions and queued observation timestamps, but rebases this sample's shared Realm clock so a manual
         /// pause or jump cannot leave resumed packets permanently older than the extrapolation clock.
+        /// While stopped, only the configuration changes; it applies when the source starts again.
         /// </remarks>
         public bool AutomaticAdvance
         {
@@ -56,7 +57,7 @@ namespace Emas.RelativeWorld
             set
             {
                 _automaticAdvance = value;
-                if (_sdk != null && Realm != null)
+                if (_sdk != null && Detector.IsActive)
                 {
                     SynchronizeClockMode(Time.realtimeSinceStartupAsDouble);
                     Advance(0.0);
@@ -66,7 +67,7 @@ namespace Emas.RelativeWorld
 
         /// <summary>Enables deterministic observation noise and packet delay; disabling immediately restores clean input.</summary>
         /// <value>True for packet simulation, or false for immediate clean observations; defaults to true.</value>
-        /// <remarks>Changing this setting discards pending simulated packets. Before the first attachment, it only updates configuration.</remarks>
+        /// <remarks>Changing this setting discards pending simulated packets while active. While stopped, it only updates configuration for the next start.</remarks>
         public bool SimulateJitterAndDelay
         {
             get => _simulateJitterAndDelay;
@@ -79,7 +80,8 @@ namespace Emas.RelativeWorld
 
         /// <summary>Gets or sets northward travel speed in kilometres per hour without changing the current position.</summary>
         /// <value>A finite, nonnegative speed; zero stops northward travel while the bird continues its orbit.</value>
-        /// <remarks>Defaults to 360 km/h (100 m/s). Subsequent observations carry the new velocity; queued packets retain their captured data.</remarks>
+        /// <remarks>Defaults to 360 km/h (100 m/s). Subsequent observations carry the new velocity; queued packets retain their captured data.
+        /// While stopped, the configured speed applies when the source starts again.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">The speed is negative or non-finite.</exception>
         public float SpeedKilometersPerHour
         {
@@ -98,14 +100,14 @@ namespace Emas.RelativeWorld
         /// <summary>Advances the simulation and delivers due packets; the next realm update reads the latest delivered snapshot.</summary>
         /// <param name="seconds">Additional simulated time in seconds.</param>
         /// <remarks>
-        /// Disable <see cref="AutomaticAdvance"/> for deterministic manual stepping. Does nothing before attachment.
+        /// Disable <see cref="AutomaticAdvance"/> for deterministic manual stepping. Does nothing while stopped or detached.
         /// Large jumps discard missed captures instead of replaying an unbounded backlog.
         /// </remarks>
-        /// <exception cref="ArgumentOutOfRangeException">An attached source receives a negative or non-finite time step.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">An active source receives a negative or non-finite time step.</exception>
         public void Advance(double seconds)
         {
             // Apply Inspector edits before advancing so the next sample uses the current settings.
-            if (_sdk != null)
+            if (_sdk != null && Detector.IsActive)
             {
                 ConfigureSimulation();
                 _sdk.Advance(seconds);
@@ -115,10 +117,11 @@ namespace Emas.RelativeWorld
 
         /// <summary>Changes the SDK attachment state; the next realm update attaches or detaches both bird feet.</summary>
         /// <param name="attached">True to follow the bird; false to hold each foot's current absolute world pose.</param>
-        /// <remarks>State changes publish immediately and discard queued attachment state. They consume one microsecond on the simulated SDK clock.</remarks>
+        /// <remarks>State changes publish immediately and discard queued attachment state while active. They consume one microsecond on the simulated SDK clock.
+        /// Does nothing while stopped or detached; attachment commands are not queued for a later start.</remarks>
         public void SetBirdFeetAttached(bool attached)
         {
-            if (_sdk != null)
+            if (_sdk != null && Detector.IsActive)
             {
                 ConfigureSimulation();
                 _sdk.SetBirdFeetAttached(attached);
@@ -147,6 +150,13 @@ namespace Emas.RelativeWorld
             _lastArrivalTime = arrivalTime;
             // deltaTime can be scaled or limited after slow frames. Use real time to match the Realm's clock.
             Advance(seconds);
+        }
+
+        /// <summary>Releases the stopped attachment's simulation while retaining configuration for the next start.</summary>
+        protected override void OnStop()
+        {
+            // Each attachment starts a fresh SDK, so stopped controls must not retain or publish its old readings.
+            _sdk = null;
         }
 
         [ContextMenu("Attach bird feet")]

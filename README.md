@@ -14,6 +14,8 @@ Emas provides entity identity and lifecycle, reusable data traits, queries, opti
 
 The sample includes configured tracking, Ghost and view prefabs. Start with [Getting started](Documentation~/GettingStarted.md) to build the same integration.
 
+Samples use Built-in Standard materials. For URP or HDRP, follow the [sample material conversion steps](Samples~/README.md#render-pipeline-setup) before Play.
+
 ## The five roles
 
 | Role | What it does |

@@ -11,6 +11,8 @@ namespace Emas
         private Double3 _observation;
         private Quaternion _rotation = Quaternion.identity;
         private bool _hasPose;
+        private bool _hasPosition;
+        private bool _hasRotation;
         private PresentationPose _filtered;
         private PresentationPose _target;
         private Double3 _velocity;
@@ -27,6 +29,8 @@ namespace Emas
         internal Double3 Observation => _observation;
         internal Quaternion Rotation => _rotation;
         internal bool HasPose => _hasPose;
+        internal bool HasPosition => _hasPosition;
+        internal bool HasRotation => _hasRotation;
 
         internal void Prepare(Spatial spatial, SpatialClock clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes)
         {
@@ -67,6 +71,12 @@ namespace Emas
                 prediction = new Prediction(position, rotation);
             }
 
+            bool hasPosition = processor != null ? processor.Input.HasPosition : spatial.HasPosition;
+            bool hasRotation = processor != null ? processor.Input.HasRotation : spatial.HasRotation;
+            Timestamp? positionTime = !spatial.HasPosition && processor != null ? processor.Input.PositionTime : spatial.PositionTime;
+            Timestamp? rotationTime = !spatial.HasRotation && processor != null ? processor.Input.RotationTime : spatial.RotationTime;
+            double positionReceivedTime = processor != null ? processor.Input.PositionReceivedTime : spatial.PositionReceivedTime;
+            double rotationReceivedTime = processor != null ? processor.Input.RotationReceivedTime : spatial.RotationReceivedTime;
             PresentationPose current = new PresentationPose(prediction.Position, prediction.Rotation);
             PresentationPose previous = _filtered;
             double elapsed = _timestamp.HasValue ? Math.Max(0d, timestamp - _timestamp.Value) : 0;
@@ -74,11 +84,11 @@ namespace Emas
             {
                 try
                 {
-                    double positionStep = TargetStep(spatial.PositionTime,
-                        _positionTime, spatial.PositionReceivedTime, _positionReceivedTime,
+                    double positionStep = TargetStep(positionTime,
+                        _positionTime, positionReceivedTime, _positionReceivedTime,
                         _positionOffset, elapsed, _tuning.Settings.MaximumExtrapolation);
-                    double rotationStep = TargetStep(spatial.RotationTime,
-                        _rotationTime, spatial.RotationReceivedTime, _rotationReceivedTime,
+                    double rotationStep = TargetStep(rotationTime,
+                        _rotationTime, rotationReceivedTime, _rotationReceivedTime,
                         _rotationOffset, elapsed, _tuning.Settings.MaximumExtrapolation);
                     // Live configuration edits blend from a cached trajectory. They never run
                     // filters or either strategy again and never feed this offset into observations.
@@ -97,14 +107,18 @@ namespace Emas
             _angularVelocity = processor != null ? processor.Trajectory.AngularVelocity : prediction.AngularVelocity;
             _positionOffset = processor != null ? processor.PositionOffset : 0;
             _rotationOffset = processor != null ? processor.RotationOffset : 0;
-            _positionTime = spatial.PositionTime;
-            _rotationTime = spatial.RotationTime;
-            _positionReceivedTime = spatial.PositionReceivedTime;
-            _rotationReceivedTime = spatial.RotationReceivedTime;
+            _positionTime = positionTime;
+            _rotationTime = rotationTime;
+            _positionReceivedTime = positionReceivedTime;
+            _rotationReceivedTime = rotationReceivedTime;
             _timestamp = timestamp;
-            current = _tuning.Apply(previous, current, settings, timestamp);
+            // A newly available channel must not blend from an unavailable default pose.
+            current = _tuning.Apply(previous, current, settings, timestamp,
+                _hasPosition != hasPosition, _hasRotation != hasRotation);
             _position = current.Position;
             _rotation = current.Rotation;
+            _hasPosition = hasPosition;
+            _hasRotation = hasRotation;
             _hasPose = true;
         }
 
@@ -113,12 +127,16 @@ namespace Emas
             _position = spatial.Position;
             _observation = spatial.Position;
             _rotation = spatial.Rotation;
+            _hasPosition = spatial.HasPosition;
+            _hasRotation = spatial.HasRotation;
             _hasPose = true;
         }
 
         internal void Reset()
         {
             _hasPose = false;
+            _hasPosition = false;
+            _hasRotation = false;
             ResetTuning();
         }
 

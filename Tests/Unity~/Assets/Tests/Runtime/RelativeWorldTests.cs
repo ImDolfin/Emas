@@ -154,6 +154,73 @@ namespace Emas.Tests.Samples
         }
 
         /// <summary>
+        /// A failed attachment retains its Realm for diagnostics but accepts only configuration edits until restart.
+        /// Stopped controls do not publish old SDK readings, and explicit restart applies the retained settings.
+        /// </summary>
+        [Test]
+        public void RelativeWorld_FailedSourceControlsRemainSafeUntilRestart()
+        {
+            GameObject owner = new GameObject("Geo source failure controls");
+            owner.SetActive(false);
+            try
+            {
+                Emas.RelativeWorld.GeoSource source = owner.AddComponent<Emas.RelativeWorld.GeoSource>();
+                source.AutomaticAdvance = false;
+                source.SimulateJitterAndDelay = false;
+                using (Realm realm = new Realm())
+                {
+                    bool fail = false;
+                    realm.RegisterPresenceInitializer<Ghost>(CarKind, (presence, root) =>
+                    {
+                        if (fail)
+                        {
+                            throw new System.InvalidOperationException("sample initializer failed");
+                        }
+                    });
+                    Anchor anchor = realm.GetOrCreateAnchor("control-failure", source.Detector);
+                    Assert.That(realm.Query().OfKind(CarKind).Count, Is.EqualTo(2));
+
+                    // A later parking bay fails initialization after the source has delivered data.
+                    fail = true;
+                    LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex(
+                        "Emas: anchor 'control-failure', source 'GeoSource' \\(ComponentDetector\\), operation 'Detect', kind 'relative\\.car', entity 'parked-1'\\. InvalidOperationException: sample initializer failed"));
+                    Assert.Throws<System.InvalidOperationException>(() => source.Advance(1.0));
+                    Assert.That(source.Detector.IsAttached, Is.True);
+                    Assert.That(source.Detector.IsActive, Is.False);
+                    Assert.That(source.Realm, Is.SameAs(realm));
+                    Assert.That(realm.Ghosts, Is.Empty);
+
+                    // A retained Realm must not make stopped controls advance or publish the old SDK.
+                    Assert.DoesNotThrow(() =>
+                    {
+                        source.Advance(0.5);
+                        source.SetBirdFeetAttached(false);
+                        source.SpeedKilometersPerHour = 72f;
+                        source.SimulateJitterAndDelay = true;
+                        source.AutomaticAdvance = true;
+                        source.AutomaticAdvance = false;
+                        source.SimulateJitterAndDelay = false;
+                    });
+                    Assert.That(realm.Ghosts, Is.Empty);
+
+                    // Explicit recovery starts a fresh attachment with the stored control settings.
+                    fail = false;
+                    anchor.RestartDetector(source.Detector);
+                    Assert.That(source.Detector.IsActive, Is.True);
+                    Assert.That(source.Detector.LastError, Is.Null);
+                    Assert.That(source.AutomaticAdvance, Is.False);
+                    Assert.That(source.SimulateJitterAndDelay, Is.False);
+                    Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(72f));
+                    Assert.That(realm.Query().OfKind(CarKind).Count, Is.EqualTo(2));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        /// <summary>
         /// Stationary roadside cars pass on alternating sides; scoped query consumers report parking arrivals/departures and measured bird distance across a setup restart, while driving speed preserves distance and matching velocity.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
@@ -471,6 +538,20 @@ namespace Emas.Tests.Samples
             AssertFeetAttached(attachedBird, left, Foot(realm, "bird-right-foot"));
 
             source.enabled = false;
+            Assert.That(source.Detector.IsActive, Is.False);
+            Assert.That(source.Realm, Is.Null);
+            // Scene controls can change configuration while the detector is detached without publishing.
+            Assert.DoesNotThrow(() =>
+            {
+                source.Advance(0.5);
+                source.SetBirdFeetAttached(false);
+                source.SpeedKilometersPerHour = 72f;
+                source.SimulateJitterAndDelay = true;
+                source.AutomaticAdvance = true;
+                source.AutomaticAdvance = false;
+                source.SimulateJitterAndDelay = false;
+            });
+            Assert.That(realm.Ghosts, Is.Empty);
             source.enabled = true;
             realm.Update();
             // Restart only the source clock and check that the same Realm forgets the old sample age.
@@ -478,6 +559,11 @@ namespace Emas.Tests.Samples
             Ghost restarted = Car(realm, "origin");
             Spatial restartedSpatial = restarted.GetRequired<Spatial>();
             Assert.That(restartedSpatial.PositionTime, Is.EqualTo(new Timestamp(0, 0)));
+            Assert.That(source.AutomaticAdvance, Is.False);
+            Assert.That(source.SimulateJitterAndDelay, Is.False);
+            Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(72f));
+            Assert.That(Double3.Distance(restartedSpatial.Velocity, default(Double3)), Is.EqualTo(20d).Within(0.001));
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => source.Advance(-1d));
             double extrapolationRange = source.SpeedKilometersPerHour / 3.6 * restarted.GetRequired<Extrapolation>().MaximumExtrapolation;
             Assert.That(Double3.Distance(realm.ReferenceFrame.Position, restartedSpatial.Position), Is.LessThan(extrapolationRange * 0.25),
                 "Restarting just the source resets its clock; the origin must not immediately extrapolate by the full horizon.");

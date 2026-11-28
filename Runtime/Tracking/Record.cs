@@ -7,6 +7,8 @@ namespace Emas
     {
         internal readonly Key Key;
         internal readonly Ghost Ghost;
+        // Keep the owned container available when only its Ghost component is destroyed.
+        internal readonly UnityEngine.GameObject RootObject;
         internal IdentityMap IdentityMap;
         internal Presence Presence;
         internal PresenceDetector Owner;
@@ -50,6 +52,7 @@ namespace Emas
         {
             Key = ghost.Key;
             Ghost = ghost;
+            RootObject = ghost.gameObject;
             Owner = owner;
             ManifestationBlueprint = blueprint;
             RegistrationGeneration = owner == null ? 0 : owner.RegistrationGeneration;

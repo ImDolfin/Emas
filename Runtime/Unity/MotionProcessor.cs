@@ -99,8 +99,10 @@ namespace Emas
             PredictionInput spatial = Input;
             // Manual timing is anchored to the original SDK creation time. Filter age is
             // added through the effective input time, rather than shifting the Realm target.
-            double positionTime = PredictionTimestamp(clock, _spatial.PositionTime, spatial.PositionReceivedTime, timestamp, settings.PredictionTime);
-            double rotationTime = PredictionTimestamp(clock, _spatial.RotationTime, spatial.RotationReceivedTime, timestamp, settings.PredictionTime);
+            Timestamp? positionSampleTime = _spatial.HasPosition ? _spatial.PositionTime : spatial.PositionTime;
+            Timestamp? rotationSampleTime = _spatial.HasRotation ? _spatial.RotationTime : spatial.RotationTime;
+            double positionTime = PredictionTimestamp(clock, positionSampleTime, spatial.PositionReceivedTime, timestamp, settings.PredictionTime);
+            double rotationTime = PredictionTimestamp(clock, rotationSampleTime, spatial.RotationReceivedTime, timestamp, settings.PredictionTime);
             double positionOffset = clock.Age(spatial.PositionTime, spatial.PositionReceivedTime, positionTime);
             double rotationOffset = clock.Age(spatial.RotationTime, spatial.RotationReceivedTime, rotationTime);
             Double3 position = spatial.Position;
@@ -122,9 +124,10 @@ namespace Emas
                 spatial.History.SampleRotation(rotationOffset, out rotation);
             }
 
-            // Visibility follows the accepted observation, independently of filtering and prediction.
-            observation = _spatial.Position;
-            if (buffered && _spatial.PositionTime.HasValue)
+            // Preserve raw-observation range checks when present. A filter can supply the only
+            // position channel, whose sampled estimate then defines its observation for visibility.
+            observation = _spatial.HasPosition ? _spatial.Position : position;
+            if (buffered && _spatial.HasPosition && _spatial.PositionTime.HasValue)
             {
                 _spatial.History.SamplePosition(clock.OffsetFrom(_spatial.PositionTime.Value, positionTime, settings.InterpolationDelay), out observation);
             }
@@ -158,10 +161,10 @@ namespace Emas
 
             Trajectory = prediction;
             // Live tuning follows accepted packet times, independently of an older filter estimate.
-            PositionOffset = clock.Age(_spatial.PositionTime, spatial.PositionReceivedTime, positionTime)
-                - (buffered && _spatial.PositionTime.HasValue ? settings.InterpolationDelay : 0);
-            RotationOffset = clock.Age(_spatial.RotationTime, spatial.RotationReceivedTime, rotationTime)
-                - (buffered && _spatial.RotationTime.HasValue ? settings.InterpolationDelay : 0);
+            PositionOffset = clock.Age(positionSampleTime, spatial.PositionReceivedTime, positionTime)
+                - (buffered && positionSampleTime.HasValue ? settings.InterpolationDelay : 0);
+            RotationOffset = clock.Age(rotationSampleTime, spatial.RotationReceivedTime, rotationTime)
+                - (buffered && rotationSampleTime.HasValue ? settings.InterpolationDelay : 0);
             return prediction;
         }
 

@@ -690,12 +690,15 @@ namespace Emas
         internal void UpdateFollowedPose(Spatial spatial)
         {
             // Check geographic input before replacing the last valid saved reference pose.
-            _isReferenceAvailable = spatial != null && spatial.enabled && spatial.HasPosition;
+            _isReferenceAvailable = spatial != null && spatial.enabled && spatial.HasPresentationPosition;
             if (_isReferenceAvailable && _space == ReferenceSpace.Geographic)
             {
                 try
                 {
-                    spatial.BasisAt(spatial.Position);
+                    if (spatial.HasPosition)
+                    {
+                        spatial.BasisAt(spatial.Position);
+                    }
                     spatial.BasisAt(spatial.PresentationPosition);
                 }
                 catch (ArgumentOutOfRangeException)
@@ -719,7 +722,7 @@ namespace Emas
             }
 
             // Position-only updates keep the previous rotation and whether it uses local or ECEF axes.
-            if (spatial.HasRotation)
+            if (spatial.HasPresentationRotation)
             {
                 _rotation = spatial.PresentationRotation;
                 _rotationSpace = spatial.RotationSpace;

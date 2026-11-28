@@ -1,5 +1,7 @@
 # Quick start
 
+These assets use Built-in Standard materials. Convert imported materials for [URP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@14.0/manual/features/rp-converter.html) or [HDRP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@14.0/manual/Render-Pipeline-Wizard.html#project-migration-quick-links) before running this sample.
+
 Open `QuickStart.unity` and press Play. One teal cube moves along the position guide. Disable and re-enable **Tracking** to stop and recreate the realm and detector.
 
 ## Inspect the setup

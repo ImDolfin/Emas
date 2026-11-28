@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Emas
 {
     // Store each SDK input separately. Keep full timestamp precision.
-    // Each circular buffer holds 128 samples. Reading and adding samples need no new memory.
+    // Each channel allocates its 128-sample buffer on the first timed sample, then reuses it.
     internal sealed class PoseHistory
     {
         private readonly struct RotationSample
@@ -33,7 +33,7 @@ namespace Emas
 
         private sealed class VectorHistory
         {
-            private readonly VectorSample[] _samples = new VectorSample[Capacity];
+            private VectorSample[] _samples;
             private int _start;
             private int _count;
 
@@ -46,6 +46,12 @@ namespace Emas
                 if (_count > 0 && time.CompareTo(At(_count - 1).Time) <= 0)
                 {
                     return;
+                }
+
+                // Untimed and unused channels do not need a sample buffer.
+                if (_samples == null)
+                {
+                    _samples = new VectorSample[Capacity];
                 }
 
                 int index = (_start + _count) % Capacity;
@@ -260,7 +266,7 @@ namespace Emas
         private readonly VectorHistory _velocities = new VectorHistory();
         private readonly VectorHistory _accelerations = new VectorHistory();
         private readonly VectorHistory _angularVelocities = new VectorHistory();
-        private readonly RotationSample[] _rotations = new RotationSample[Capacity];
+        private RotationSample[] _rotations;
         private int _rotationStart;
         private int _rotationCount;
         private Timestamp? _positionEstimateStart;
@@ -340,6 +346,12 @@ namespace Emas
             if (_rotationCount > 0 && time.CompareTo(RotationAt(_rotationCount - 1).Time) <= 0)
             {
                 return;
+            }
+
+            // Keep this channel independent of position and optional motion histories.
+            if (_rotations == null)
+            {
+                _rotations = new RotationSample[Capacity];
             }
 
             int index = (_rotationStart + _rotationCount) % Capacity;

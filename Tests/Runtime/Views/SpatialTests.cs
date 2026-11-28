@@ -2497,7 +2497,7 @@ namespace Emas.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => extrapolation.MaximumExtrapolation = -1);
         }
 
-        /// <summary>Accepted burst observations interpolate pose and preserve supplied maneuver motion with smoothing active; gap motion uses the latest pose's timeline, stale packets are ignored and restarted clocks discard history.</summary>
+        /// <summary>Empty and untimed channels transition to bounded burst history without losing interpolation or supplied maneuver motion; stale packets are ignored and restarted clocks discard history.</summary>
         /// <returns>An iterator that crosses buffered velocity observations and independently timed motion inside a extrapolation gap.</returns>
         [UnityTest]
         public IEnumerator BufferedTimeline_InterpolatesBurstChannelsAndResetsWithTheSdkClock()
@@ -2507,11 +2507,36 @@ namespace Emas.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => _realm.InterpolationDelay = -0.01f);
             Assert.Throws<ArgumentOutOfRangeException>(() => _realm.InterpolationDelay = float.NaN);
             Assert.Throws<ArgumentOutOfRangeException>(() => _realm.InterpolationDelay = float.PositiveInfinity);
-            _realm.InterpolationDelay = 5;
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e9, 0, 0) };
             TestGhost ghost = _source.Publish("buffered");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             ghost.gameObject.AddComponent<Extrapolation>().enabled = false;
+
+            // Empty histories can be read and cleared before any channel supplies timed data.
+            spatial.ClearVelocity();
+            spatial.ClearAcceleration();
+            spatial.ClearAngularVelocity();
+            spatial.ResetPresentation();
+            _realm.Update();
+            Assert.That(spatial.IsInRange, Is.False);
+            spatial.SetCartesianPosition(new Double3(1e9 + 20, 0, 0));
+            spatial.SetSourceRotation(Quaternion.Euler(0, 45, 0));
+            _realm.Update();
+            AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
+            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 45, 0));
+            Assert.That(spatial.PositionTime, Is.Null);
+            Assert.That(spatial.RotationTime, Is.Null);
+            spatial.ResetPresentation();
+
+            // Overflow the retained window before the recent pair so interpolation also crosses reused slots.
+            _realm.InterpolationDelay = 5;
+            for (int index = 0; index < 200; index++)
+            {
+                Timestamp older = new Timestamp(800 + index, 0);
+                spatial.SetCartesianPosition(new Double3(1e9 - (200 - index) * 100, 0, 0), older);
+                spatial.SetSourceRotation(Quaternion.Euler(0, 350 - (200 - index) * 2, 0), older);
+            }
+
             Timestamp first = new Timestamp(1000, 0);
             Timestamp latest = new Timestamp(1010, 0);
             Quaternion firstRotation = Quaternion.Euler(0, 350, 0);

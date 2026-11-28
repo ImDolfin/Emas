@@ -1,5 +1,7 @@
 # Relative world
 
+These assets use Built-in Standard materials. Convert imported materials for [URP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@14.0/manual/features/rp-converter.html) or [HDRP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@14.0/manual/Render-Pipeline-Wizard.html#project-migration-quick-links) before running this sample.
+
 Open `RelativeWorld.unity` and press Play. The green reference car drives north at **100 m/s (360 km/h)** while remaining fixed in Unity. Orange parked cars pass it, road markings scroll, and a white bird circles overhead. Its orange feet are separate tracked entities attached to the bird.
 
 ## Inspect the setup
@@ -37,6 +39,8 @@ At 360 km/h, 60 Hz observations are about 1.67 m apart. Delivery delay represent
 Change speed from 360 to zero and back to compare abrupt maneuvers. Travel already accumulated is preserved; delayed packets retain their original pose/velocity. Live tuning blends setting differences over 0.25 unscaled seconds. `Spatial.ResetPresentation()` handles intentional teleports.
 
 Automatic Advance uses real elapsed time independently of Unity time scale. For deterministic stepping, set `geoSource.AutomaticAdvance = false`, then call `Advance(seconds)` and `realm.Update()`. Clock-mode changes preserve travel and rebase this sample-owned Realm clock. Large manual jumps bound capture work rather than replaying an unlimited backlog.
+
+While the detector is stopped, `Advance` and attachment controls do nothing. Speed, jitter and automatic-advance edits remain stored and apply when it starts again. Restart creates a fresh sample SDK and resets its shared clock.
 
 ## SDK and reference coordinates
 
