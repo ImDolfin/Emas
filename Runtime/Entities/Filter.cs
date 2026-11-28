@@ -12,10 +12,14 @@ namespace Emas
     {
         private double? _time;
         private int _resetVersion;
+        private bool _resetFailed;
+        private bool _resetting;
 
         internal sealed override bool NeedsRefresh => false;
 
         internal int SettingsVersion => unchecked(ConfigurationVersion * 397 ^ _resetVersion);
+
+        internal bool HasResetFailure => _resetFailed;
 
         /// <summary>Gets a value that changes when this filter's configuration changes.</summary>
         /// <value>A configuration hash for live presentation transitions; the default is zero.</value>
@@ -23,19 +27,42 @@ namespace Emas
 
         /// <summary>Discards this filter's state, retaining raw SDK inputs and component configuration.</summary>
         /// <remarks>The next filter evaluation starts from its input. Call after an estimator discontinuity.</remarks>
+        /// <exception cref="InvalidOperationException">Called recursively from this filter's OnReset hook.</exception>
         public void Reset()
         {
-            ClearState();
-            _resetVersion++;
-            Spatial spatial = GetComponent<Spatial>();
-            if (spatial != null)
+            if (_resetting)
             {
-                spatial.ResetTuning();
+                throw new InvalidOperationException("A filter cannot reset itself from OnReset.");
+            }
+
+            _resetFailed = false;
+            try
+            {
+                ClearState();
+            }
+            finally
+            {
+                // Invalidate cached presentation even when an application reset hook fails.
+                _resetVersion++;
+                if (this != null)
+                {
+                    Spatial spatial = GetComponent<Spatial>();
+                    if (spatial != null)
+                    {
+                        spatial.ResetTuning();
+                    }
+                }
             }
         }
 
         internal FilterState Apply(FilterState input, Spatial spatial, CoordinateSystem axes, double timestamp)
         {
+            if (_resetFailed)
+            {
+                // Retry a failed reset only when processing resumes, rather than from every cleanup path.
+                Reset();
+            }
+
             double elapsed = _time.HasValue ? Math.Max(0d, timestamp - _time.Value) : 0;
             FilterState result = Process(input, new FilterContext(spatial, axes, timestamp, elapsed));
             result.Validate();
@@ -46,7 +73,25 @@ namespace Emas
         internal void ClearState()
         {
             _time = null;
-            OnReset();
+            if (_resetFailed || _resetting)
+            {
+                return;
+            }
+
+            _resetting = true;
+            try
+            {
+                OnReset();
+            }
+            catch
+            {
+                _resetFailed = true;
+                throw;
+            }
+            finally
+            {
+                _resetting = false;
+            }
         }
 
         internal void Deactivate()

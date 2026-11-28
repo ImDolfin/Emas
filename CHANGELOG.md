@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Isolate Ghost initializer, bound reader, trait Apply, Ghost.OnUpdate and custom presentation failures per entity. Keep healthy siblings and their detector running, release partial bindings, retain errors on Ghost/Presence and show them in the Inspectors. Reject recursive reporting and continue cleanup when a trait reset fails.
 - Present missing pose channels supplied by observation filters, including followed references, while retaining raw SDK availability and observation-based range checks. Reset live tuning only for channels whose availability changes.
 - Make Relative world controls safe while its detector is stopped or detached. Retain configuration for restart and release the stopped sample SDK.
 - Allocate each pose/motion history buffer on its first timed observation and reuse allocated capacity after resets. Untimed and unused channels retain no sample arrays.

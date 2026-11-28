@@ -63,10 +63,15 @@ Repeated detection refreshes activity. Trait reads do not. Use inactivity expiry
 | --- | --- |
 | `Key` / `Name` / `Variant` | Full identity, display metadata and selected appearance. |
 | `Root` / `IsAvailable` / `IsRemoved` | Root reference, current availability and final lifetime state. |
+| `LastError` / `LastErrorContext` | Original entity callback failure and captured source/operation/identity. Retained after removal; cleared when a new detector attachment reports the tracked entity. Also available on `Ghost`. |
 | `Source` | Weak application object; null when absent, collected or destroyed. Resolve inside readers. |
 | `Capabilities` / `HasCapability<T>()` | Validated, deduplicated interface metadata. Does not create components or guarantee root contracts. |
 
 Initializers rerun on source/capability changes, rediscovery and handover. Label/Variant changes alone do not. Existing readers are released on disappearance, handover and removal.
+
+An exception in a Ghost initializer, bound reader, trait `Apply`, `Ghost.OnUpdate`, filter or prediction strategy leaves only that entity unavailable. Its root stays inactive and out of queries. Healthy entities in the same detector continue. Emas clears partial bindings and saves the exception and context on `Presence` and `Ghost`; cleanup errors do not replace the original error. The Console entry selects the failed root. Realm Setup lists retained failures, and the Ghost Inspector shows the full error.
+
+Repeated detections update activity, metadata and the weak source without rerunning failed callbacks. Correct the implementation and start a new attachment. Normal initialization rebuilds bindings and clears the retained error when the new attachment reports the entity. Do not report the same entity from its initializer or binding cleanup; Emas rejects that recursion. Direct calls to application methods remain the application's responsibility. Emas cannot undo arbitrary external side effects performed by a callback.
 
 | Ghost/trait member | Contract |
 | --- | --- |

@@ -274,10 +274,10 @@ namespace Emas
             }
         }
 
-        internal static void LogError(Exception exception, string context)
+        internal static void LogError(Exception exception, string context, UnityEngine.Object target = null)
         {
             // Format the error ourselves so Unity keeps the source and operation on the first line.
-            UnityEngine.Debug.LogFormat(UnityEngine.LogType.Exception, UnityEngine.LogOption.NoStacktrace, null,
+            UnityEngine.Debug.LogFormat(UnityEngine.LogType.Exception, UnityEngine.LogOption.NoStacktrace, target,
                 "Emas: {0}. {1}: {2}\n{3}", context, exception.GetType().Name, exception.Message, exception);
         }
 
@@ -447,8 +447,9 @@ namespace Emas
         /// <remarks>
         /// Initializers bind existing root traits; capability metadata does not add components or guarantee contracts.
         /// Detection records activity and cancels grace. Source/capability changes reinitialize; labels and variants do
-        /// not. Availability finalizes at successful startup or the next update. Initialization failures stop the
-        /// attachment; startup failures roll back.
+        /// not. Availability finalizes at successful startup or the next update. An initializer exception leaves
+        /// only its entity unavailable with Presence.LastError retained. Further reports update metadata without
+        /// rerunning it. Correct the code and start a new attachment to rebuild its bindings.
         /// </remarks>
         /// <exception cref="ArgumentException">An identity is invalid, or a capability is null or is not an interface type.</exception>
         /// <exception cref="InvalidOperationException">The detector is inactive, another detector owns the identity, or the root type is incompatible.</exception>

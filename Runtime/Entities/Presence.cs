@@ -20,6 +20,8 @@ namespace Emas
         private WeakReference<object> _source;
         private bool _available;
         private bool _removed;
+        private Exception _lastError;
+        private string _lastErrorContext;
 
         /// <summary>Gets the stable anchor, kind and entity identity.</summary>
         /// <value>The identity retained for this handle's lifetime, including after removal.</value>
@@ -88,6 +90,15 @@ namespace Emas
                 return _available;
             }
         }
+
+        /// <summary>Gets the callback failure that left this entity unavailable.</summary>
+        /// <value>The original exception, or null when no entity failure is retained.</value>
+        /// <remarks>Matches Root.LastError while tracked and remains readable after removal. A new detector attachment clears it when reporting this entity.</remarks>
+        public Exception LastError => _lastError;
+
+        /// <summary>Gets the source, operation and identity captured with the entity failure.</summary>
+        /// <value>The context for LastError, or null when no entity failure is retained.</value>
+        public string LastErrorContext => _lastErrorContext;
 
         /// <summary>Gets whether this presence has been removed from its realm.</summary>
         /// <value>True after permanent removal; later detection of the same key creates a different handle.</value>
@@ -219,6 +230,12 @@ namespace Emas
         internal void SetAvailable(bool available)
         {
             _available = available;
+        }
+
+        internal void SetError(Exception exception, string context)
+        {
+            _lastError = exception;
+            _lastErrorContext = context;
         }
 
         internal void MarkRemoved()

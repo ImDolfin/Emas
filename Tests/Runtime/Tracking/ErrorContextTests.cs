@@ -10,11 +10,13 @@ namespace Emas.Tests
     {
         private sealed class ArrivalDetector : PresenceDetector
         {
+            internal Action Updating;
             internal Action Stopping;
 
             /// <summary>Publishes the vehicle used to test error context during initialization.</summary>
             protected override void OnUpdate()
             {
+                Updating?.Invoke();
                 Detect("42", VehicleKind);
             }
 
@@ -61,36 +63,38 @@ namespace Emas.Tests
             ArrivalDetector source = new ArrivalDetector { Name = " " };
             _realm.GetOrCreateAnchor("vehicles", source);
             ExpectedErrors.Verify(_realm.Update, "vehicles.*ArrivalDetector.*Update traits.*trait rejected item");
-            Assert.That(source.LastError, Is.SameAs(failure));
-            Assert.That(source.LastErrorContext, Does.Contain("anchor 'vehicles'").And.Contain("source 'ArrivalDetector'"));
-            Assert.That(source.LastErrorContext, Does.Contain("operation 'Update traits'").And.Contain("kind 'car'").And.Contain("entity '42'"));
+            Assert.That(_realm.TryGetPresence(new Key("vehicles", VehicleKind, "42"), out Presence presence), Is.True);
+            Assert.That(presence.LastError, Is.SameAs(failure));
+            Assert.That(presence.Root.LastError, Is.SameAs(failure));
+            Assert.That(presence.LastErrorContext, Does.Contain("anchor 'vehicles'").And.Contain("source 'ArrivalDetector'"));
+            Assert.That(presence.LastErrorContext, Does.Contain("operation 'Update traits'").And.Contain("kind 'car'").And.Contain("entity '42'"));
+            Assert.That(source.IsActive, Is.True);
+            Assert.That(source.LastError, Is.Null);
             // Changing the name later must not change the saved error details.
-            string recorded = source.LastErrorContext;
+            string recorded = presence.LastErrorContext;
             source.Name = "Renamed";
-            Assert.That(source.LastErrorContext, Is.EqualTo(recorded));
+            _realm.Update();
+            Assert.That(presence.LastErrorContext, Is.EqualTo(recorded));
         }
 
         /// <summary>
-        /// Primary trait context survives a second failure during cleanup and clears on restart.
+        /// A detector lifecycle failure still stops its attachment, preserves primary context through cleanup and clears on restart.
         /// </summary>
         [Test]
         public void Cleanup_PreservesPrimaryContextAndRestartClearsIt()
         {
             bool failing = true;
             InvalidOperationException primary = new InvalidOperationException("report failed");
-            _realm.RegisterPresenceInitializer<TextGhost>(VehicleKind, (presence, root) =>
-                root.GetComponent<TextTrait>().Bind(() =>
+            ArrivalDetector source = new ArrivalDetector
+            {
+                Name = "Shared SDK",
+                Updating = () =>
                 {
                     if (failing)
                     {
                         throw primary;
                     }
-
-                    return "42";
-                }));
-            ArrivalDetector source = new ArrivalDetector
-            {
-                Name = "Shared SDK",
+                },
                 Stopping = () =>
                 {
                     if (failing)
@@ -100,8 +104,8 @@ namespace Emas.Tests
                 }
             };
             Anchor anchor = _realm.GetOrCreateAnchor("vehicles", source);
-            ExpectedErrors.Verify(_realm.Update, "operation 'Update traits'.*entity '42'.*report failed", "operation 'OnStop'.*cleanup failed");
-            Assert.That(source.LastErrorContext, Does.Contain("Update traits").And.Contain("42"));
+            ExpectedErrors.Verify(_realm.Update, "operation 'OnUpdate'.*report failed", "operation 'OnStop'.*cleanup failed");
+            Assert.That(source.LastErrorContext, Does.Contain("OnUpdate"));
             Assert.That(source.LastError, Is.SameAs(primary));
             Assert.That(source.IsAttached, Is.True);
             Assert.That(source.IsActive, Is.False);

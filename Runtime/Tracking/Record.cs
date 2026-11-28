@@ -18,6 +18,8 @@ namespace Emas
         internal bool SpatialVisible = true;
         internal bool ViewRequested;
         internal bool PresenceInitialized;
+        internal long? InitializingOwnership;
+        internal bool ClearingBindings;
         internal bool IsMissing;
         internal double MissingUntil;
         internal bool PendingActivation;

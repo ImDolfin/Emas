@@ -31,6 +31,8 @@ namespace Emas
         private GhostPartResolver _partResolver;
         private List<Trait> _traitBuffer;
         private IReadOnlyList<Trait> _traits = Array.AsReadOnly(Array.Empty<Trait>());
+        private Exception _lastError;
+        private string _lastErrorContext;
 
         /// <summary>Gets the identity assigned by the owning realm.</summary>
         /// <value>The anchor, kind and entity IDs; the identity is incomplete before realm initialization.</value>
@@ -72,6 +74,15 @@ namespace Emas
                 return _isAvailable;
             }
         }
+
+        /// <summary>Gets the callback failure that left this entity unavailable.</summary>
+        /// <value>The original exception, or null when no entity failure is retained.</value>
+        /// <remarks>Retained until a new detector attachment reports this entity. Repeated reports do not rerun failed callbacks.</remarks>
+        public Exception LastError => _lastError;
+
+        /// <summary>Gets the source, operation and identity captured with the entity failure.</summary>
+        /// <value>The context for LastError, or null when no entity failure is retained.</value>
+        public string LastErrorContext => _lastErrorContext;
 
         /// <summary>Gets a read-only snapshot of the root's current trait components.</summary>
         /// <value>All root traits, including disabled and unbound traits, without child or view traits.</value>
@@ -184,6 +195,12 @@ namespace Emas
             _isAvailable = available;
         }
 
+        internal void SetError(Exception exception, string context)
+        {
+            _lastError = exception;
+            _lastErrorContext = context;
+        }
+
         /// <summary>Updates source-provided display metadata.</summary>
         /// <param name="nameValue">The new name, or null to retain the current name.</param>
         /// <param name="variantValue">The new variant, or null to retain the current variant.</param>
@@ -205,7 +222,8 @@ namespace Emas
         /// The realm calls this once per Update for each enabled, owned Ghost that is available or awaiting activation.
         /// It may run before the root's first activation. Prepared or disappeared Ghosts do not update.
         /// Startup finalization and view requests do not invoke this hook. Ordering between Ghost hooks is unspecified.
-        /// An exception stops the owning detector and removes its population, as with trait update failures.
+        /// An exception leaves only this entity unavailable, releases its readers and retains LastError.
+        /// Correct the code and start a new attachment to run initialization again.
         /// </remarks>
         protected virtual void OnUpdate()
         {

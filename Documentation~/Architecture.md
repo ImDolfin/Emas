@@ -72,7 +72,8 @@ Range suppression affects views, renderers and colliders; tracking and queries c
 
 | Event | Result |
 | --- | --- |
-| Detector, dispatch, trait or Ghost-hook exception | Stop that attachment and remove its population; other detectors continue. Read `LastError` and `LastErrorContext`, then explicitly restart or replace. |
+| Detector lifecycle or dispatch exception | Stop that attachment and remove its population; other detectors continue. Read detector `LastError` and `LastErrorContext`, then explicitly restart or replace. |
+| Ghost initializer, trait reader/Apply, Ghost hook or custom presentation exception | Leave only that entity unavailable and inactive. Release partial bindings and retain its original error on Ghost and Presence. Healthy siblings continue in the same detector. Reports do not rerun failed callbacks. Correct the implementation and start a new attachment. A failed followed reference freezes at its last known pose. |
 | Successful restart/replacement | Reuse compatible roots and handles reported during startup handover; remove unreported identities after queued startup work and the next update complete. |
 | Failed restart/replacement | Remove the population; leave the failed detector attached for retry or removal. |
 | Failed initial attachment | Roll back newly created records and restore prepared identities to unowned/unavailable. Multi-detector attachment rolls back newly attached detectors in reverse order. |
@@ -86,6 +87,8 @@ Disposal is idempotent. Disposed-Realm reads are empty and `Update()` does nothi
 ## Callback safety and internal boundaries
 
 Application callbacks can remove, restart or create objects. Traversal snapshots membership and rechecks the current record/attachment after callbacks. Identity removal happens before Unity destruction callbacks, so cleanup from an old lifetime cannot remove a replacement with the same Key.
+
+Initializer recursion for the same entity is rejected before metadata or bindings change. Availability and ownership versions are invalidated before binding cleanup. Readers are released before processing resets; a failed reset is logged without aborting cleanup of the remaining traits or roots. Retained errors also appear in the Ghost and Realm Setup Inspectors after the Console is cleared.
 
 `CommandQueue<T>` provides FIFO sequence tracking and a reentrancy guard. Detector dispatch drains a bounded entry batch. `SceneChangeQueue` uses a separate queue that drains nested activation/destruction changes after the current scene operation returns. This keeps scene cleanup independent of pending detector work.
 

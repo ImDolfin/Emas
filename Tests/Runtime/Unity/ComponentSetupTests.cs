@@ -303,18 +303,29 @@ namespace Emas.Tests
             Assert.That(_setup.Realm.Query().Count, Is.EqualTo(1));
         }
 
-        /// <summary>Initializer failure during restart rolls back detection and still invokes detector cleanup.</summary>
+        /// <summary>An authored initializer failure retains its diagnostics and identity; a new attachment rebuilds bindings after the cause is corrected.</summary>
         [Test]
-        public void InitializerFailure_CleansUpTheAttachment()
+        public void InitializerFailure_RetainsDiagnosticsUntilNewAttachment()
         {
             _source.gameObject.SetActive(true);
             _initializer.Fail = true;
             Anchor anchor = _source.GetComponent<AnchorSetup>().Anchor;
-            Assert.Throws<InvalidOperationException>(() => anchor.RestartDetector(_source.Detector));
-            Assert.That(_source.Detector.IsActive, Is.False);
-            Assert.That(_source.Detector.LastErrorContext, Does.Contain("Detect"));
+            Presence original = _source.Current;
+            ExpectedErrors.Verify(() => anchor.RestartDetector(_source.Detector), "Initialize Ghost.*mapping failed");
+            Assert.That(_source.Detector.IsActive, Is.True);
+            Assert.That(_source.Detector.LastError, Is.Null);
+            Assert.That(_source.Current, Is.SameAs(original));
+            Assert.That(original.LastErrorContext, Does.Contain("Initialize Ghost"));
             Assert.That(_setup.Realm.Query().Count, Is.Zero);
-            Assert.That(_source.Stops, Is.EqualTo(2));
+            Assert.That(_source.Stops, Is.EqualTo(1));
+            _initializer.Fail = false;
+            anchor.RestartDetector(_source.Detector);
+            _setup.Realm.Update();
+            Assert.That(_source.Current, Is.SameAs(original));
+            Assert.That(original.IsAvailable, Is.True);
+            Assert.That(original.Root.GetComponent<TextTrait>().Value, Is.EqualTo("first"));
+            Assert.That(original.LastError, Is.Null);
+            Assert.That(original.LastErrorContext, Is.Null);
         }
     }
 }

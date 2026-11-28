@@ -70,12 +70,28 @@ namespace Emas
             for (int recordIndex = 0; recordIndex < records.Count; recordIndex++)
             {
                 Record record = records[recordIndex];
-                if (record.Ghost != null)
+                if (!_realm.IsDisposed && _identities.Contains(record) && record.Ghost != null)
                 {
                     Spatial spatial = record.Spatial;
                     if (spatial != null)
                     {
-                        spatial.ResetTime(timestamp);
+                        PresenceDetector owner = record.Owner;
+                        long generation = record.RegistrationGeneration;
+                        long ownership = record.OwnershipVersion;
+                        _realm.BeginEntityCallback();
+                        try
+                        {
+                            spatial.ResetTime(timestamp);
+                        }
+                        catch (Exception exception)
+                        {
+                            // A broken estimator must not prevent the other roots from resetting their SDK clocks.
+                            _realm.FailGhost(record, owner, generation, ownership, exception, "Reset spatial time");
+                        }
+                        finally
+                        {
+                            _realm.EndEntityCallback();
+                        }
                     }
                 }
             }
@@ -123,8 +139,15 @@ namespace Emas
 
                 if (spatial != null)
                 {
-                    spatial.PreparePresentation(_clock, timestamp, interpolationDelay, frame.Coordinates);
-                    _preparedReference = reference;
+                    if (PreparePresentation(reference, timestamp, interpolationDelay, frame.Coordinates, false))
+                    {
+                        _preparedReference = reference;
+                    }
+                    else
+                    {
+                        // Freeze the last reference pose if its application processing fails.
+                        spatial = null;
+                    }
                 }
 
                 frame.UpdateFollowedPose(spatial);
@@ -146,8 +169,33 @@ namespace Emas
                     double? distance = _realm.PoseProcessingDistance;
                     bool directPose = distance.HasValue && spatial.HasPosition
                         && !projection.IsWithinDistance(spatial.Position, distance.Value);
-                    spatial.PreparePresentation(_clock, timestamp, interpolationDelay, projection.Coordinates, directPose);
+                    PreparePresentation(record, timestamp, interpolationDelay, projection.Coordinates, directPose);
                 }
+            }
+        }
+
+        private bool PreparePresentation(Record record, double timestamp, float interpolationDelay,
+            CoordinateSystem coordinates, bool directPose)
+        {
+            PresenceDetector owner = record.Owner;
+            long generation = record.RegistrationGeneration;
+            long ownership = record.OwnershipVersion;
+            _realm.BeginEntityCallback();
+            try
+            {
+                record.Spatial.PreparePresentation(_clock, timestamp, interpolationDelay, coordinates, directPose);
+                return CanProject(record) && record.Owner == owner
+                    && record.RegistrationGeneration == generation && record.OwnershipVersion == ownership;
+            }
+            catch (Exception exception)
+            {
+                // Custom filters and prediction strategies belong to this entity's failure boundary.
+                _realm.FailGhost(record, owner, generation, ownership, exception, "Prepare presentation");
+                return false;
+            }
+            finally
+            {
+                _realm.EndEntityCallback();
             }
         }
 
@@ -272,8 +320,11 @@ namespace Emas
             }
 
             Spatial spatial = record.Spatial;
-            // If one root cannot be placed, keep it tracked so a later update can recover.
+            PresenceDetector owner = record.Owner;
+            long generation = record.RegistrationGeneration;
+            long ownership = record.OwnershipVersion;
             bool visible = true;
+            _realm.BeginEntityCallback();
             try
             {
                 if (spatial != null && spatial.enabled)
@@ -302,7 +353,23 @@ namespace Emas
             catch (Exception exception)
             {
                 visible = false;
-                PresenceDetector.LogError(exception, "spatial projection for " + record.Key);
+                if (HasFilterResetFailure(record))
+                {
+                    _realm.FailGhost(record, owner, generation, ownership, exception, "Project spatial");
+                }
+                else
+                {
+                    // Coordinate/reference mismatches can recover after input or reference edits.
+                    PresenceDetector.LogError(exception, "spatial projection for " + record.Key);
+                    if (spatial != null)
+                    {
+                        spatial.SetInRange(false);
+                    }
+                }
+            }
+            finally
+            {
+                _realm.EndEntityCallback();
             }
 
             // Update view visibility only when the root's display state changes.
@@ -320,6 +387,22 @@ namespace Emas
             return !_realm.IsDisposed && _identities.Contains(record) && record.Ghost != null && record.Owner != null
                 && record.Owner.IsRegistration(_realm, record.RegistrationGeneration)
                 && (record.Ghost.IsAvailable || record.PendingActivation);
+        }
+
+        private static bool HasFilterResetFailure(Record record)
+        {
+            if (record.Ghost != null)
+            {
+                foreach (Trait trait in record.Ghost.Traits)
+                {
+                    if (trait is Filter filter && filter.HasResetFailure)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
     }
 }

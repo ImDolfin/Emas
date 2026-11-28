@@ -11,6 +11,15 @@ namespace Emas.Tests.Samples
     /// </summary>
     public sealed class RelativeWorldTests
     {
+        private sealed class ConflictingDetector : PresenceDetector
+        {
+            /// <summary>Claims the next parking bay so the sample detector encounters an ownership error.</summary>
+            protected override void OnStart()
+            {
+                GetOrCreate<Ghost>("parked-1", CarKind);
+            }
+        }
+
         private sealed class SampleMotionMetrics
         {
             private double _duration;
@@ -169,26 +178,19 @@ namespace Emas.Tests.Samples
                 source.SimulateJitterAndDelay = false;
                 using (Realm realm = new Realm())
                 {
-                    bool fail = false;
-                    realm.RegisterPresenceInitializer<Ghost>(CarKind, (presence, root) =>
-                    {
-                        if (fail)
-                        {
-                            throw new System.InvalidOperationException("sample initializer failed");
-                        }
-                    });
                     Anchor anchor = realm.GetOrCreateAnchor("control-failure", source.Detector);
                     Assert.That(realm.Query().OfKind(CarKind).Count, Is.EqualTo(2));
 
-                    // A later parking bay fails initialization after the source has delivered data.
-                    fail = true;
+                    // Membership errors still stop the detector; entity callback failures are isolated separately.
+                    ConflictingDetector competitor = new ConflictingDetector();
+                    anchor.AddDetector(competitor);
                     LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex(
-                        "Emas: anchor 'control-failure', source 'GeoSource' \\(ComponentDetector\\), operation 'Detect', kind 'relative\\.car', entity 'parked-1'\\. InvalidOperationException: sample initializer failed"));
+                        "Emas: anchor 'control-failure', source 'GeoSource' \\(ComponentDetector\\), operation 'Detect', kind 'relative\\.car', entity 'parked-1'\\. InvalidOperationException: The ghost is owned by another source"));
                     Assert.Throws<System.InvalidOperationException>(() => source.Advance(1.0));
                     Assert.That(source.Detector.IsAttached, Is.True);
                     Assert.That(source.Detector.IsActive, Is.False);
                     Assert.That(source.Realm, Is.SameAs(realm));
-                    Assert.That(realm.Ghosts, Is.Empty);
+                    Assert.That(realm.Ghosts.Count, Is.EqualTo(1));
 
                     // A retained Realm must not make stopped controls advance or publish the old SDK.
                     Assert.DoesNotThrow(() =>
@@ -201,10 +203,10 @@ namespace Emas.Tests.Samples
                         source.AutomaticAdvance = false;
                         source.SimulateJitterAndDelay = false;
                     });
-                    Assert.That(realm.Ghosts, Is.Empty);
+                    Assert.That(realm.Ghosts.Count, Is.EqualTo(1));
 
                     // Explicit recovery starts a fresh attachment with the stored control settings.
-                    fail = false;
+                    anchor.RemoveDetector(competitor);
                     anchor.RestartDetector(source.Detector);
                     Assert.That(source.Detector.IsActive, Is.True);
                     Assert.That(source.Detector.LastError, Is.Null);

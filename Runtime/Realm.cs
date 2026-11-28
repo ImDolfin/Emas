@@ -452,6 +452,8 @@ namespace Emas
         /// Register before roots of this Kind exist. Bind authored traits using the already assigned Presence.Source.
         /// Initialization repeats on source/capability changes, rediscovery and handover. An Anchor's GhostInitializer
         /// overrides this registration. The callback runs before trait reads and availability.
+        /// Exceptions leave only that entity unavailable, clear its bindings and retain Presence.LastError.
+        /// Correct the code and start a new attachment. Repeated detection does not rerun a failed initializer.
         /// </remarks>
         /// <exception cref="ArgumentException">The kind is invalid.</exception>
         /// <exception cref="ArgumentNullException">The initializer is null.</exception>
@@ -786,6 +788,12 @@ namespace Emas
             }
             catch (Exception exception)
             {
+                if (_population.IsInvokingEntityCallback)
+                {
+                    // Let the outer entity boundary contain errors from initializers and binding cleanup.
+                    throw;
+                }
+
                 string context = PresenceDetector.DescribeError(sourceContext, "Detect", kind, entityId);
                 detector.RecordError(exception, generation, context);
                 // OnStart, OnUpdate and Dispatch callers handle their own errors and undo failed startup.
@@ -868,6 +876,22 @@ namespace Emas
         internal void MarkUnavailable(PresenceDetector owner)
         {
             _population.MarkUnavailable(owner);
+        }
+
+        internal void FailGhost(Record record, PresenceDetector owner, long generation, long ownership,
+            Exception exception, string operation)
+        {
+            _population.Fail(record, owner, generation, ownership, exception, operation);
+        }
+
+        internal void BeginEntityCallback()
+        {
+            _population.BeginEntityCallback();
+        }
+
+        internal void EndEntityCallback()
+        {
+            _population.EndEntityCallback();
         }
 
         internal void NotifyAnchorDestroyed(Anchor anchor)

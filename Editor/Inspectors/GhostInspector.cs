@@ -101,7 +101,8 @@ namespace Emas.Editor
             bool tracked = key.Kind.IsValid;
             using (InspectorLayout.Section("Identity", "Read-only metadata supplied by the detector."))
             {
-                InspectorLayout.ReadOnly("Status", !tracked ? "Not tracked" : ghost.IsAvailable ? "Available" : "Pending / unavailable");
+                InspectorLayout.ReadOnly("Status", !tracked ? "Not tracked" : ghost.LastError != null ? "Failed / unavailable"
+                    : ghost.IsAvailable ? "Available" : "Pending / unavailable");
                 if (tracked)
                 {
                     InspectorLayout.ReadOnly("Anchor ID", key.AnchorId);
@@ -110,6 +111,11 @@ namespace Emas.Editor
                     InspectorLayout.ReadOnly("Display name", ghost.Name);
                     InspectorLayout.ReadOnly("Variant", ghost.Variant == Variant.None ? "None (default)" : ghost.Variant.ToString());
                 }
+            }
+
+            if (ghost.LastError != null)
+            {
+                EditorGUILayout.HelpBox(ghost.LastErrorContext + "\n" + ghost.LastError, MessageType.Error);
             }
 
             Spatial spatial;

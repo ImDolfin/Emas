@@ -61,7 +61,7 @@ Shared-clock coverage checks calibrated median packet-age diagnostics, cached re
 | Area | Contracts |
 | --- | --- |
 | Entities | Identity, variants, root-only contract lookup, duplicate/missing diagnostics, inactive trait access, membership snapshots and double-precision/time values. |
-| Tracking | Detection, initialization, availability, inactivity/grace, dispatch generations, bounded queues, rollback, explicit recovery, compatible handover and population replacement during update callbacks. |
+| Tracking | Detection, initialization, availability, inactivity/grace, dispatch generations, bounded queues, rollback, entity failure isolation with healthy siblings, retained diagnostics, partial-binding cleanup, recursive initializer rejection, initialization on a fresh attachment, compatible handover and population replacement during update callbacks. |
 | Queries | Available-root filtering, immutable descriptions, global Realm scope, paired membership notifications, live component membership and subscription cleanup. |
 | Views | Blueprint snapshots, named/fallback appearance selection, requested-view lifetime, isolated presentation failures and shared projection during manifestation. |
 | Spatial | Coordinate handedness, WGS84/ECEF conversion, independent pose channels, followed references, passive observed-pose projection, attachments, range suppression and recovery. |

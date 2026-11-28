@@ -45,7 +45,6 @@ namespace Emas
         internal void Reset()
         {
             // Keep accepted inputs. Restart the filtered estimation window and per-instance filter state.
-            Input.Reset();
             _hasContext = false;
             _hasAlternateContext = false;
             _positionVersion = -1;
@@ -56,6 +55,8 @@ namespace Emas
             {
                 spatial.History.RestartEstimation();
             }
+            // Clear Emas caches before filter reset hooks can fail or inspect the new state.
+            Input.Reset();
         }
 
         internal void Prepare(Spatial spatial, double timestamp, CoordinateSystem sourceAxes)

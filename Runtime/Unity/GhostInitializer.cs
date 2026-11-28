@@ -60,7 +60,8 @@ namespace Emas
         /// <remarks>
         /// Runs on Unity's main thread and may run again for the same root when its source or ownership changes.
         /// Reinitializing an already-available root does not make it unavailable.
-        /// Bind existing traits here; the realm reads them after initialization. Exceptions fail the owning detector's publication.
+        /// Bind existing traits here; the realm reads them after initialization. An exception leaves only this entity
+        /// unavailable and releases its bindings. Inspect Presence.LastError, correct the code and start a new attachment.
         /// </remarks>
         protected abstract void Initialize(Presence presence, Ghost ghost);
     }

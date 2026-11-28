@@ -203,14 +203,6 @@ namespace Emas
 
         internal void Reset()
         {
-            for (int index = 0; index < _filters.Count; index++)
-            {
-                if (_filters[index] != null)
-                {
-                    _filters[index].ClearState();
-                }
-            }
-
             _history?.Clear();
             if (_history != null)
             {
@@ -225,7 +217,33 @@ namespace Emas
             _rawRotationVersion = -1;
             _positionReceivedTime = null;
             _rotationReceivedTime = null;
+
+            // Reset application estimators only after the accepted-input caches are consistent.
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
+            for (int index = 0; index < _filters.Count; index++)
+            {
+                Filter filter = _filters[index];
+                if (filter == null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    filter.ClearState();
+                }
+                catch (Exception exception)
+                {
+                    if (failure == null)
+                    {
+                        failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+                    }
+                }
+            }
+
+            failure?.Throw();
         }
+
         private void Apply(FilterState state, CoordinateSystem axes, double timestamp)
         {
             for (int index = 0; index < _filters.Count; index++)

@@ -149,28 +149,45 @@ namespace Emas.Tests
             Assert.That(ghost.UpdateCount, Is.EqualTo(2));
         }
 
-        /// <summary>A failing hook cleans up its detector population without preventing other detectors from updating.</summary>
+        /// <summary>A failing hook leaves only its entity unavailable while siblings and other detectors continue without rerunning the failed hook.</summary>
         [Test]
-        public void OnUpdate_FailureStopsOnlyTheOwningDetector()
+        public void OnUpdate_FailureIsolatesOnlyItsEntity()
         {
             Detector failing = new Detector();
             Detector healthy = new Detector();
-            _realm.GetOrCreateAnchor("failed", failing);
-            _realm.GetOrCreateAnchor("healthy", healthy);
+            _realm.GetOrCreateAnchor("sdk", failing, healthy);
             PipelineGhost bad = failing.Publish("bad");
             PipelineGhost sibling = failing.Publish("sibling");
             PipelineGhost good = healthy.Publish("good");
-            InvalidOperationException error = new InvalidOperationException("ghost calculation failed");
-            bad.Updating = () => { throw error; };
-            // Stop all Ghosts owned by the failed detector. The other detector must keep updating.
-            ExpectedErrors.Verify(_realm.Update, "operation 'Ghost.OnUpdate'.*entity 'bad'.*ghost calculation failed");
-            Assert.That(failing.IsActive, Is.False);
-            Assert.That(failing.LastError, Is.SameAs(error));
-            Assert.That(failing.LastErrorContext, Does.Contain("Ghost.OnUpdate").And.Contain("bad"));
-            Assert.That(sibling.IsAvailable, Is.False);
+            InvalidOperationException error = null;
+            bad.Updating = () =>
+            {
+                try
+                {
+                    // Invalid reporting inside a Ghost hook must reach the entity boundary before detector failure handling.
+                    failing.Arrive("good");
+                }
+                catch (InvalidOperationException exception)
+                {
+                    error = exception;
+                    throw;
+                }
+            };
+            // Keep the same detector running for its healthy sibling.
+            ExpectedErrors.Verify(_realm.Update, "operation 'Ghost.OnUpdate'.*entity 'bad'.*The ghost is owned by another source");
+            Assert.That(failing.IsActive, Is.True);
+            Assert.That(failing.LastError, Is.Null);
+            Assert.That(bad.LastError, Is.SameAs(error));
+            Assert.That(bad.LastErrorContext, Does.Contain("Ghost.OnUpdate").And.Contain("bad"));
+            Assert.That(sibling.IsAvailable, Is.True);
             Assert.That(healthy.IsActive, Is.True);
             Assert.That(good.UpdateCount, Is.EqualTo(1));
-            Assert.That(_realm.Query().Single(), Is.SameAs(good));
+            Assert.That(_realm.Query().Count, Is.EqualTo(2));
+            _realm.Update();
+            Assert.That(bad.UpdateCount, Is.EqualTo(1));
+            Assert.That(sibling.UpdateCount, Is.EqualTo(2));
+            Assert.That(bad.IsAvailable, Is.False);
+            Assert.That(bad.LastError, Is.SameAs(error));
         }
 
         /// <summary>Disposal during a Ghost callback prevents later callbacks and projection on destroyed population.</summary>

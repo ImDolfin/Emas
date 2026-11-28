@@ -166,6 +166,16 @@ namespace Emas.Editor
             {
                 InspectorLayout.ReadOnly("Anchors", realm.Anchors.Count.ToString());
                 InspectorLayout.ReadOnly("Available entities", realm.Query().Count.ToString());
+                // Failed roots remain tracked and selectable even after their Console entry is cleared.
+                foreach (IGhost tracked in realm.Ghosts)
+                {
+                    Ghost ghost = tracked as Ghost;
+                    if (ghost != null && ghost.LastError != null)
+                    {
+                        EditorGUILayout.HelpBox(ghost.LastErrorContext + "\n" + ghost.LastError.Message, MessageType.Error);
+                        EditorGUILayout.ObjectField("Failed entity", ghost, typeof(Ghost), true);
+                    }
+                }
                 InspectorLayout.ReadOnly("Interpolation delay (s)", realm.InterpolationDelay.ToString("G"));
                 InspectorLayout.ReadOnly("Processing distance (live)", realm.PoseProcessingDistance.HasValue
                     ? realm.PoseProcessingDistance.Value.ToString("G6") : "Unlimited");

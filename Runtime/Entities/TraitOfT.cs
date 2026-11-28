@@ -16,7 +16,8 @@ namespace Emas
         /// Bind in the registered Ghost initializer. Rebinding replaces the previous reader.
         /// The realm reads enabled traits before projection and availability notifications.
         /// Reads also run at successful detector startup; they do not count as detector activity for inactivity expiry.
-        /// A reader or Apply exception stops the owning detector and removes its population during normal updates.
+        /// A reader or Apply exception leaves only this entity unavailable and releases its bindings.
+        /// Ghost.LastError retains the exception. Correct the code and start a new attachment to bind readers again.
         /// Disappearance, source handover and removal release readers; rediscovery reruns initialization.
         /// </remarks>
         /// <exception cref="ArgumentNullException">The reader is null.</exception>

@@ -11,6 +11,11 @@ namespace Emas.Tests
     {
         private sealed class Detector : PresenceDetector
         {
+            internal Presence Report(string id)
+            {
+                return Detect(id, new Kind("filtered"));
+            }
+
             internal Ghost Publish(string id)
             {
                 return GetOrCreate<Ghost>(id, new Kind("filtered"));
@@ -128,6 +133,7 @@ namespace Emas.Tests
 
         private sealed class Probe : IExtrapolationStrategy
         {
+            internal Exception Failure;
             internal IExtrapolationStrategy Model = new ConstantAccelerationExtrapolation();
             internal int Calls;
             internal PredictionRequest Request;
@@ -139,11 +145,45 @@ namespace Emas.Tests
             /// <returns>The delegated full prediction.</returns>
             public Prediction Predict(PredictionRequest request)
             {
+                if (Failure != null)
+                {
+                    throw Failure;
+                }
                 Calls++;
                 Request = request;
                 request.PositionContext.TryGetPositionSample(0, out _, out HistoryPosition);
                 Result = Model.Predict(request);
                 return Result;
+            }
+        }
+
+        private sealed class FailingFilter : Filter
+        {
+            internal bool Fail;
+            internal bool FailProcessing = true;
+            internal Action Resetting;
+
+            /// <summary>Fails processing on demand to exercise the entity boundary.</summary>
+            /// <param name="input">Accepted observation state.</param>
+            /// <param name="context">Source coordinates and processing timing.</param>
+            /// <returns>The unchanged input while healthy.</returns>
+            protected override FilterState Process(FilterState input, FilterContext context)
+            {
+                if (Fail && FailProcessing)
+                {
+                    throw new InvalidOperationException("filter calculation failed");
+                }
+                return input;
+            }
+
+            /// <summary>Fails cleanup too so it cannot hide the primary error or stop cleanup of other roots.</summary>
+            protected override void OnReset()
+            {
+                if (Fail)
+                {
+                    Resetting?.Invoke();
+                    throw new InvalidOperationException("filter cleanup failed");
+                }
             }
         }
 
@@ -164,6 +204,116 @@ namespace Emas.Tests
         public void TearDown()
         {
             _realm.Dispose();
+        }
+
+        /// <summary>Filter and strategy exceptions isolate a followed entity, freeze its reference and retain the primary error even if cleanup fails.</summary>
+        /// <param name="failInStrategy">True to fail a prediction strategy; false to fail filter processing and cleanup.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ProcessingFailure_IsolatesReferenceAndPreservesPrimaryError(bool failInStrategy)
+        {
+            Ghost reference = _source.Publish("reference");
+            Spatial spatial = reference.gameObject.AddComponent<Spatial>();
+            spatial.SetCartesianPosition(new Double3(10, 0, 0));
+            FailingFilter filter = null;
+            Probe strategy = null;
+            if (failInStrategy)
+            {
+                strategy = new Probe();
+                reference.gameObject.AddComponent<Extrapolation>().Strategy = strategy;
+            }
+            else
+            {
+                filter = reference.gameObject.AddComponent<FailingFilter>();
+            }
+            Ghost healthy = _source.Publish("healthy");
+            Spatial peer = healthy.gameObject.AddComponent<Spatial>();
+            peer.SetCartesianPosition(new Double3(12, 0, 0));
+            _realm.ReferenceFrame.FollowedGhost = reference.Key;
+            _realm.Update();
+            Assert.That(healthy.transform.position.x, Is.EqualTo(2).Within(0.001f));
+
+            if (failInStrategy)
+            {
+                strategy.Failure = new InvalidOperationException("strategy calculation failed");
+            }
+            else
+            {
+                filter.Fail = true;
+                // A nested report from a failing reset hook must not reach the detector failure handler.
+                filter.Resetting = () => _source.Report("reference");
+            }
+            spatial.SetCartesianPosition(new Double3(20, 0, 0));
+            peer.SetCartesianPosition(new Double3(22, 0, 0));
+            if (failInStrategy)
+            {
+                ExpectedErrors.Verify(_realm.Update, "Prepare presentation.*strategy calculation failed");
+            }
+            else
+            {
+                ExpectedErrors.Verify(_realm.Update, "Prepare presentation.*filter calculation failed", "Clear trait bindings.*Cannot report an entity while its initializer or binding cleanup is running");
+            }
+            Assert.That(_source.IsActive, Is.True);
+            Assert.That(reference.IsAvailable, Is.False);
+            Assert.That(reference.LastError.Message, Does.Contain("calculation failed"));
+            Assert.That(_realm.ReferenceFrame.IsReferenceAvailable, Is.False);
+            Assert.That(healthy.IsAvailable, Is.True);
+            Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
+            _realm.Update();
+
+            if (failInStrategy)
+            {
+                strategy.Failure = null;
+            }
+            else
+            {
+                filter.Fail = false;
+            }
+            _realm.Update();
+            Assert.That(reference.IsAvailable, Is.False);
+            Assert.That(reference.LastError, Is.Not.Null);
+            Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
+        }
+
+        /// <summary>A reset hook failure during projection or SDK clock reset leaves healthy entities running and lets other clocks reset.</summary>
+        /// <param name="resetClock">True to reset all SDK clocks; false to trigger a reset by leaving the presentation range.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ResetFailure_IsolatesEntityAndCompletesOtherClockResets(bool resetClock)
+        {
+            Ghost bad = _source.Publish("bad reset");
+            Spatial spatial = bad.gameObject.AddComponent<Spatial>();
+            FailingFilter filter = bad.gameObject.AddComponent<FailingFilter>();
+            filter.FailProcessing = false;
+            spatial.SetCartesianPosition(new Double3(2, 0, 0), new Timestamp(10, 0));
+            Ghost healthy = _source.Publish("healthy");
+            Spatial peer = healthy.gameObject.AddComponent<Spatial>();
+            peer.SetCartesianPosition(new Double3(1, 0, 0), new Timestamp(10, 0));
+            _realm.ReferenceFrame.MaxDistance = 5;
+            _realm.Update();
+
+            filter.Fail = true;
+            if (resetClock)
+            {
+                ExpectedErrors.Verify(_realm.ResetSpatialTime, "Reset spatial time.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
+                Assert.That(peer.PositionTime, Is.Null, "The failed reset must not skip later entities.");
+            }
+            else
+            {
+                spatial.SetCartesianPosition(new Double3(20, 0, 0), new Timestamp(11, 0));
+                ExpectedErrors.Verify(_realm.Update, "Project spatial.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
+            }
+            Assert.That(_source.IsActive, Is.True);
+            Assert.That(_source.LastError, Is.Null);
+            Assert.That(bad.LastError.Message, Is.EqualTo("filter cleanup failed"));
+            Assert.That(bad.IsAvailable, Is.False);
+            Assert.That(bad.gameObject.activeSelf, Is.False);
+            Assert.That(healthy.IsAvailable, Is.True);
+            Assert.That(_realm.Query().Single(), Is.SameAs(healthy));
+            filter.Fail = false;
+            _realm.Update();
+            Assert.That(bad.IsAvailable, Is.False);
+            Assert.That(bad.LastError, Is.Not.Null);
         }
 
         /// <summary>Ordered custom filters feed pose and fitting history to one prediction without changing SDK values; attachments and distance bypass them.</summary>

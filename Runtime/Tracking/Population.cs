@@ -67,6 +67,9 @@ namespace Emas
         private readonly SceneChangeQueue _sceneChanges;
         private readonly Dictionary<string, IPresenceInitializer> _presenceInitializers =
             new Dictionary<string, IPresenceInitializer>(StringComparer.Ordinal);
+        private int _entityCallbackDepth;
+
+        internal bool IsInvokingEntityCallback => _entityCallbackDepth > 0;
 
         internal Population(Realm realm, IdentityMap identities, Func<double> elapsedSeconds,
             ViewManager views, Subscriptions subscriptions, SceneChangeQueue sceneChanges)
@@ -195,6 +198,11 @@ namespace Emas
             {
                 if (record.Ghost != null)
                 {
+                    if (record.InitializingOwnership == record.OwnershipVersion || record.ClearingBindings)
+                    {
+                        throw new InvalidOperationException("Cannot report an entity while its initializer or binding cleanup is running: " + key);
+                    }
+
                     return ReuseRoot<TGhost>(record, owner, variant, nameValue, blueprint);
                 }
 
@@ -236,30 +244,64 @@ namespace Emas
             // Keep the same Presence and check whether a changed source needs new readers.
             Record record = _identities.Find(root);
             Presence presence = EnsurePresence(record);
+            long generation = record.RegistrationGeneration;
+            long ownership = record.OwnershipVersion;
             bool sourceChanged = source != null && presence.SetSource(source);
-            if (sourceChanged)
+            if (sourceChanged && root.LastError == null)
             {
                 // Release readers that still use the old source before connecting the new source.
                 ClearTraitBindings(record);
+                if (!IsCurrentOwnership(record, detector, generation, ownership))
+                {
+                    return presence;
+                }
             }
 
             bool capabilitiesChanged = presence.SetMetadata(root.Name, root.Variant, capabilitySnapshot);
             // Changing just the name or appearance does not need new readers.
-            if (!record.PresenceInitialized || capabilitiesChanged || sourceChanged)
+            if (root.LastError == null && (!record.PresenceInitialized || capabilitiesChanged || sourceChanged))
             {
-                if (localInitializer != null)
-                {
-                    localInitializer(presence, root);
-                }
-                else if (initializer != null)
-                {
-                    initializer.Initialize(presence);
-                }
-
-                record.PresenceInitialized = true;
+                InitializePresence(record, localInitializer, initializer);
             }
 
             return presence;
+        }
+
+        internal void Fail(Record record, PresenceDetector owner, long generation, long ownership,
+            Exception exception, string operation)
+        {
+            string context = PresenceDetector.DescribeError(owner == null ? "realm" : owner.CaptureErrorContext(),
+                operation, record.Key.Kind, record.Key.EntityId);
+            // Old callbacks may finish after removal, restart or handover. Their errors cannot invalidate a new lifetime.
+            if (!IsCurrentOwnership(record, owner, generation, ownership))
+            {
+                PresenceDetector.LogError(exception, context);
+                return;
+            }
+
+            if (record.Ghost.LastError != null)
+            {
+                return;
+            }
+
+            // Save the primary error before cleanup invokes application code. Cleanup errors are logged separately.
+            SetError(record, exception, context);
+            PresenceDetector.LogError(exception, context, record.Ghost);
+            InvalidateAvailability(record, releaseSource: false);
+            if (_identities.Contains(record) && record.Ghost != null && !record.Ghost.IsAvailable)
+            {
+                _sceneChanges.SetActive(record.RootObject, false);
+            }
+        }
+
+        internal void BeginEntityCallback()
+        {
+            _entityCallbackDepth++;
+        }
+
+        internal void EndEntityCallback()
+        {
+            _entityCallbackDepth--;
         }
 
         internal void MarkPublished(PresenceDetector owner, IGhost ghost)
@@ -282,7 +324,7 @@ namespace Emas
                 // Mark the root for recovery, but wait until the caller finishes its data before activating it.
                 record.IsMissing = false;
                 record.MissingUntil = 0;
-                record.PendingActivation = true;
+                record.PendingActivation = record.Ghost.LastError == null;
             }
         }
 
@@ -527,6 +569,7 @@ namespace Emas
         internal bool CanFinalize(Record record, PresenceDetector onlyOwner)
         {
             return !_realm.IsDisposed && _identities.Contains(record) && record.Ghost != null
+                && record.Ghost.LastError == null && !record.ClearingBindings && !record.InitializingOwnership.HasValue
                 && record.Owner != null && (onlyOwner == null || record.Owner == onlyOwner)
                 && record.Owner.IsRegistration(_realm, record.RegistrationGeneration);
         }
@@ -545,6 +588,7 @@ namespace Emas
                 PresenceDetector owner = record.Owner;
                 long generation = record.RegistrationGeneration;
                 long ownership = record.OwnershipVersion;
+                _entityCallbackDepth++;
                 try
                 {
                     IReadOnlyList<Trait> traits = record.Ghost.Traits;
@@ -570,16 +614,11 @@ namespace Emas
                 }
                 catch (Exception exception)
                 {
-                    // An error from an old reader must not stop a source that restarted during that read.
-                    if (owner.IsRegistration(_realm, generation))
-                    {
-                        owner.HandleFailure(exception, PresenceDetector.DescribeError(owner.CaptureErrorContext(),
-                            "Update traits", record.Key.Kind, record.Key.EntityId));
-                    }
-                    else
-                    {
-                        Debug.LogException(exception);
-                    }
+                    Fail(record, owner, generation, ownership, exception, "Update traits");
+                }
+                finally
+                {
+                    _entityCallbackDepth--;
                 }
             }
         }
@@ -598,21 +637,19 @@ namespace Emas
 
                 PresenceDetector owner = record.Owner;
                 long generation = record.RegistrationGeneration;
+                long ownership = record.OwnershipVersion;
+                _entityCallbackDepth++;
                 try
                 {
                     record.Ghost.Tick();
                 }
                 catch (Exception exception)
                 {
-                    if (owner.IsRegistration(_realm, generation))
-                    {
-                        owner.HandleFailure(exception, PresenceDetector.DescribeError(owner.CaptureErrorContext(),
-                            "Ghost.OnUpdate", record.Key.Kind, record.Key.EntityId));
-                    }
-                    else
-                    {
-                        Debug.LogException(exception);
-                    }
+                    Fail(record, owner, generation, ownership, exception, "Ghost.OnUpdate");
+                }
+                finally
+                {
+                    _entityCallbackDepth--;
                 }
             }
         }
@@ -649,14 +686,7 @@ namespace Emas
                 }
                 catch (Exception exception)
                 {
-                    if (owner.IsRegistration(_realm, generation))
-                    {
-                        owner.HandleFailure(exception, PresenceDetector.DescribeError(owner.CaptureErrorContext(), "Activate", record.Key.Kind, record.Key.EntityId));
-                    }
-                    else
-                    {
-                        Debug.LogException(exception);
-                    }
+                    Fail(record, owner, generation, ownership, exception, "Activate");
                 }
             }
         }
@@ -686,6 +716,10 @@ namespace Emas
             record.Owner = owner ?? record.Owner;
             if (owner != null)
             {
+                if (record.RegistrationGeneration != owner.RegistrationGeneration)
+                {
+                    SetError(record, null, null);
+                }
                 record.HandoverUpdate = 0;
                 record.RegistrationGeneration = owner.RegistrationGeneration;
                 record.LastPublishedAt = _elapsedSeconds();
@@ -703,7 +737,7 @@ namespace Emas
 
             if (owner != null)
             {
-                if (!record.Ghost.IsAvailable)
+                if (!record.Ghost.IsAvailable && record.Ghost.LastError == null)
                 {
                     record.Ghost.SetAvailable(false);
                     record.PendingActivation = true;
@@ -785,6 +819,7 @@ namespace Emas
             {
                 record.Presence = new Presence(_realm, record.Key, record.Ghost.Name, record.Ghost.Variant);
                 record.Presence.BindRoot(record.Ghost);
+                record.Presence.SetError(record.Ghost.LastError, record.Ghost.LastErrorContext);
             }
             else
             {
@@ -806,12 +841,63 @@ namespace Emas
             return typed;
         }
 
-        private void InvalidateAvailability(Record record)
+        private void InitializePresence(Record record, Action<Presence, Ghost> localInitializer, IPresenceInitializer initializer)
+        {
+            PresenceDetector owner = record.Owner;
+            long generation = record.RegistrationGeneration;
+            long ownership = record.OwnershipVersion;
+            long? previousInitialization = record.InitializingOwnership;
+            record.InitializingOwnership = ownership;
+            _entityCallbackDepth++;
+            try
+            {
+                if (localInitializer != null)
+                {
+                    localInitializer(record.Presence, record.Ghost);
+                }
+                else if (initializer != null)
+                {
+                    initializer.Initialize(record.Presence);
+                }
+
+                // Application code can remove a root or restart its detector during initialization.
+                if (IsCurrentOwnership(record, owner, generation, ownership))
+                {
+                    record.PresenceInitialized = true;
+                }
+            }
+            catch (Exception exception)
+            {
+                Fail(record, owner, generation, ownership, exception, "Initialize Ghost");
+            }
+            finally
+            {
+                _entityCallbackDepth--;
+                record.InitializingOwnership = previousInitialization;
+            }
+        }
+
+        private bool IsCurrentOwnership(Record record, PresenceDetector owner, long generation, long ownership)
+        {
+            return !_realm.IsDisposed && _identities.Contains(record) && record.Ghost != null
+                && record.Owner == owner && record.RegistrationGeneration == generation
+                && record.OwnershipVersion == ownership && owner != null && owner.IsRegistration(_realm, generation);
+        }
+
+        private static void SetError(Record record, Exception exception, string context)
+        {
+            record.Ghost.SetError(exception, context);
+            if (record.Presence != null)
+            {
+                record.Presence.SetError(exception, context);
+            }
+        }
+
+        private void InvalidateAvailability(Record record, bool releaseSource = true)
         {
             // Release old readers before hiding the root, even when keeping it for a restart or grace period.
             record.PendingActivation = false;
             record.PresenceInitialized = false;
-            ClearTraitBindings(record);
 
             // Change these versions so unfinished reader and view work knows it must stop using old data.
             record.OwnershipVersion++;
@@ -825,16 +911,20 @@ namespace Emas
             if (record.Presence != null)
             {
                 record.Presence.SetAvailable(false);
-                record.Presence.SetSource(null);
+                if (releaseSource)
+                {
+                    record.Presence.SetSource(null);
+                }
             }
 
             // Report the loss to queries even if the source reports the same Key again right away.
             _subscriptions.Forget(record.Key);
+            ClearTraitBindings(record);
         }
 
-        private static void ClearTraitBindings(Record record)
+        private void ClearTraitBindings(Record record)
         {
-            if (record.RootObject == null)
+            if (record.RootObject == null || record.ClearingBindings)
             {
                 return;
             }
@@ -842,12 +932,37 @@ namespace Emas
             // A destroyed marker can leave live traits on its owned GameObject until cleanup finishes.
             IReadOnlyList<Trait> traits = record.Ghost != null
                 ? record.Ghost.Traits : record.RootObject.GetComponents<Trait>();
-            foreach (Trait trait in traits)
+            record.ClearingBindings = true;
+            _entityCallbackDepth++;
+            try
             {
-                if (trait != null)
+                // Release readers before resetting processing traits, whose reset hooks may call application code.
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    trait.ClearBinding();
+                    foreach (Trait trait in traits)
+                    {
+                        bool processing = trait is Filter || trait is Extrapolation;
+                        if (trait == null || processing != (pass == 1))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            trait.ClearBinding();
+                        }
+                        catch (Exception exception)
+                        {
+                            // A broken reset must not prevent the remaining readers or roots from being released.
+                            PresenceDetector.LogError(exception, "Clear trait bindings for " + record.Key + " (" + trait.GetType().Name + ")");
+                        }
+                    }
                 }
+            }
+            finally
+            {
+                _entityCallbackDepth--;
+                record.ClearingBindings = false;
             }
         }
 

@@ -5,7 +5,7 @@
 - **Keep SDK types in the mapping.** Detectors report membership. Initializers bind authored `Trait<TData>` components to source-independent values. Consumers use small read-only contracts on the Ghost root.
 - **Own the source.** Applications retain SDK clients/proxies; `Presence.Source` is weak. Resolve it inside readers and handle null. Detector cleanup releases subscriptions, not shared SDK clients.
 - **Use Unity's main thread.** All Emas calls, including `Dispatch`, require it. Capture a dispatcher per attachment in `OnStart`, retain exact event delegates and unsubscribe in `OnStop`. Copy reused payloads before deferred work.
-- **Choose expiry deliberately.** Leave inactivity timeout disabled for change-only feeds. For regularly reported entities, choose a timeout longer than the expected interval. Disappearance grace preserves unavailable roots for recovery; failure/removal bypasses grace.
+- **Choose expiry deliberately.** Leave inactivity timeout disabled for change-only feeds. For regularly reported entities, choose a timeout longer than the expected interval. Disappearance grace preserves unavailable roots for recovery; detector failure/removal bypasses grace.
 - **Bind before activation.** Traits must exist on the root prefab or through `RequireComponent`. Readers can run before initial activation; do not rely on `OnEnable` for binding dependencies. A scene `GhostInitializer` takes precedence over Realm registration for its Anchor.
 - **Dispose consumers.** Keep query subscription handles and clear retained membership when the consumer stops or its Realm changes. Query results contain available roots regardless of view or range.
 
@@ -22,6 +22,8 @@ See [Getting started](GettingStarted.md) for setup and [API](API.md) for exact l
 ## Diagnose and recover
 
 Use **Window > Emas > Tracking** or the Scene view **Emas** overlay to inspect existing Realms. Read a failed detector's `LastErrorContext` and `LastError`, fix the cause, then restart or replace it explicitly. There is no automatic retry.
+
+Ghost initialization, trait reads and application processing fail per entity. Inspect `Ghost.LastError` or `Presence.LastError`; Realm Setup lists these failures and the Ghost Inspector retains the full error. Healthy siblings stay active. Correct the binding or callback implementation and start a new attachment. Normal initialization then rebuilds bindings.
 
 A view failure leaves tracking active. Fix its prefab/binding and call `Manifest`, or change the blueprint/Variant. Missing or ambiguous root contracts identify the Key, requested type and matching components; check the Ghost prefab for that Kind.
 
