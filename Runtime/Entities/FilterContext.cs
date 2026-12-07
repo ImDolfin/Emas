@@ -5,10 +5,8 @@ namespace Emas
     /// <summary>Provides timing and coordinate conventions for a pre-prediction observation filter.</summary>
     public readonly struct FilterContext
     {
-        private readonly Spatial _spatial;
-
         /// <summary>Gets the local processing time.</summary>
-        /// <value>Unscaled Unity realtime seconds. This is separate from the SDK sample clock.</value>
+        /// <value>The injected provider's monotonic seconds, separate from the SDK sample clock.</value>
         public double Time { get; }
 
         /// <summary>Gets elapsed processing time for this filter.</summary>
@@ -16,12 +14,12 @@ namespace Emas
         public double DeltaTime { get; }
 
         /// <summary>Gets the Cartesian source coordinate convention.</summary>
-        /// <value>The Realm's source-to-Unity axis mapping.</value>
+        /// <value>This input's source-to-Unity axis mapping.</value>
         public CoordinateSystem SourceCoordinates { get; }
 
         /// <summary>Gets the orientation representation.</summary>
         /// <value>Source axes, geographic east/up/north, or body-to-ECEF.</value>
-        public RotationSpace RotationSpace => _spatial.RotationSpace;
+        public RotationSpace RotationSpace { get; }
 
         /// <summary>Gets the position reference space.</summary>
         /// <value>Cartesian source coordinates or geographic ECEF metres.</value>
@@ -29,17 +27,21 @@ namespace Emas
 
         /// <summary>Gets the body-axis convention for ECEF attitudes.</summary>
         /// <value>The accepted right-handed mapping, or null for other representations.</value>
-        public CoordinateSystem? EarthCenteredBodyAxes => _spatial.EarthCenteredBodyAxes;
+        public CoordinateSystem? EarthCenteredBodyAxes { get; }
 
+        /// <summary>Copies the input's rotation and time conventions before filtering.</summary>
+        /// <param name="spatial">The locally owned observation source.</param>
+        /// <param name="sourceCoordinates">The input's axis mapping.</param>
+        /// <param name="time">Monotonic evaluation seconds.</param>
+        /// <param name="deltaTime">Elapsed seconds since the previous filter evaluation.</param>
         internal FilterContext(Spatial spatial, CoordinateSystem sourceCoordinates, double time, double deltaTime)
         {
-            _spatial = spatial;
             SourceCoordinates = sourceCoordinates;
             Time = time;
             DeltaTime = deltaTime;
-            Ghost ghost = spatial.Ghost;
-            Space = ghost != null && ghost.Anchor != null && ghost.Anchor.Realm.ReferenceFrame != null
-                ? ghost.Anchor.Realm.ReferenceFrame.Space : ReferenceSpace.Cartesian;
+            Space = spatial.InputContext.Space;
+            RotationSpace = spatial.RotationSpace;
+            EarthCenteredBodyAxes = spatial.EarthCenteredBodyAxes;
         }
 
         /// <summary>Converts stored SDK angular motion to the world axes of an orientation quaternion.</summary>
@@ -57,7 +59,8 @@ namespace Emas
             if (state.AngularVelocityIsWorld)
             {
                 Double3 worldRate = RotationSpace == RotationSpace.EarthCentered ? rate
-                    : state.Position.HasValue ? _spatial.BasisAt(state.Position.Value).ToLocal(rate) * -1d : default(Double3);
+                    : state.Position.HasValue ? new GeographicBasis(GeoPosition.FromEarthCentered(state.Position.Value))
+                        .ToLocal(rate) * -1d : default(Double3);
                 return RotationSpace == RotationSpace.Source ? SourceCoordinates.ToSourceAngularVelocity(worldRate) : worldRate;
             }
 
@@ -73,6 +76,10 @@ namespace Emas
             return SpatialMath.Rotate(state.Rotation.Value, rate);
         }
 
+        /// <summary>Converts a source-world rate into the attitude's model-body convention.</summary>
+        /// <param name="rotation">The source attitude.</param>
+        /// <param name="worldRate">Quaternion-sign angular rates in source-world axes.</param>
+        /// <returns>Model-body rates in radians per second.</returns>
         internal Double3 BodyAngularVelocity(Quaternion rotation, Double3 worldRate)
         {
             Double3 rate = SpatialMath.Rotate(Quaternion.Inverse(rotation), worldRate);

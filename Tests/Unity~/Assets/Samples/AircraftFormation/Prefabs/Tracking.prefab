@@ -10,6 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 419799714097239213}
   - component: {fileID: 5756216688657724050}
+  - component: {fileID: 5756216688657725050}
   - component: {fileID: 4557463299711992079}
   - component: {fileID: 6813496592005760172}
   - component: {fileID: 5280975356994717124}
@@ -52,32 +53,8 @@ MonoBehaviour:
   _poseProcessingDistance: 1000
   _blueprints:
   - {fileID: 11400000, guid: 3a3611b10f295b649bd1c0bcf5d034c0, type: 2}
-  _interpolationDelay: 0.15
-  _useReferenceFrame: 1
-  _referenceSpace: 0
-  _geographicPosition:
-    _latitudeDegrees: 0
-    _longitudeDegrees: 0
-    _heightMeters: 0
-  _coordinates:
-    _right: 1
-    _up: 2
-    _forward: 3
-  _followGhost: 1
-  _referenceAnchorId: aircraft-formation
-  _referenceKind:
-    _id: flight.aircraft
-  _referenceEntityId: reference
-  _position:
-    _x: 0
-    _y: 0
-    _z: 0
-  _rotation: {x: 0, y: 0, z: 0, w: 1}
-  _unityPosition: {x: 0, y: 0, z: 0}
-  _unityRotation: {x: 0, y: 0, z: 0, w: 1}
-  _followRotation: 1
-  _limitDistance: 1
-  _maxDistance: 2000
+  _bufferedPlayback: 1
+  _playbackDelay: 0.15
 --- !u!114 &4557463299711992079
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -122,3 +99,39 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 45f5dcbbf3c8f0247b2be114e98f7de7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+--- !u!114 &5756216688657725050
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8715201842509762995}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 34d2fe8b6f5a403ab46fc2d86c470048, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  _referenceSpace: 0
+  _geographicPosition:
+    _latitudeDegrees: 0
+    _longitudeDegrees: 0
+    _heightMeters: 0
+  _coordinates:
+    _right: 1
+    _up: 2
+    _forward: 3
+  _followGhost: 1
+  _referenceAnchorId: aircraft-formation
+  _referenceKind:
+    _id: flight.aircraft
+  _referenceEntityId: reference
+  _position:
+    _x: 0
+    _y: 0
+    _z: 0
+  _rotation: {x: 0, y: 0, z: 0, w: 1}
+  _unityPosition: {x: 0, y: 0, z: 0}
+  _unityRotation: {x: 0, y: 0, z: 0, w: 1}
+  _followRotation: 1
+  _limitDistance: 1
+  _maxDistance: 2000

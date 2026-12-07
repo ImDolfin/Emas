@@ -248,7 +248,8 @@ namespace Emas.Tests
             Ghost healthy = _source.Publish("healthy");
             Spatial peer = healthy.gameObject.AddComponent<Spatial>();
             peer.SetCartesianPosition(new Double3(12, 0, 0));
-            _realm.ReferenceFrame.FollowedGhost = reference.Key;
+            _realm.ReferenceFrame.Source = SpatialSetup.Source(_realm, reference.Key);
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             _realm.Update();
             Assert.That(healthy.transform.position.x, Is.EqualTo(2).Within(0.001f));
 
@@ -266,16 +267,16 @@ namespace Emas.Tests
             peer.SetCartesianPosition(new Double3(22, 0, 0));
             if (failInStrategy)
             {
-                ExpectedErrors.Verify(_realm.Update, "Prepare presentation.*strategy calculation failed");
+                ExpectedErrors.Verify(_realm.Update, "Prepare spatial source.*strategy calculation failed");
             }
             else
             {
-                ExpectedErrors.Verify(_realm.Update, "Prepare presentation.*filter calculation failed", "Clear trait bindings.*Cannot report an entity while its initializer or binding cleanup is running");
+                ExpectedErrors.Verify(_realm.Update, "Prepare spatial source.*filter calculation failed", "Clear trait bindings.*Cannot report an entity while its initializer or binding cleanup is running");
             }
             Assert.That(_source.IsActive, Is.True);
             Assert.That(reference.IsAvailable, Is.False);
             Assert.That(reference.LastError.Message, Does.Contain("calculation failed"));
-            Assert.That(_realm.ReferenceFrame.IsReferenceAvailable, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm).IsAvailable, Is.False);
             Assert.That(healthy.IsAvailable, Is.True);
             Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
             _realm.Update();
@@ -314,13 +315,13 @@ namespace Emas.Tests
             filter.Fail = true;
             if (resetClock)
             {
-                ExpectedErrors.Verify(_realm.ResetSpatialTime, "Reset spatial time.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
+                ExpectedErrors.Verify(SpatialSetup.For(_realm).ResetTime, "Reset spatial processing.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
                 Assert.That(peer.PositionTime, Is.Null, "The failed reset must not skip later entities.");
             }
             else
             {
                 spatial.SetCartesianPosition(new Double3(20, 0, 0), new Timestamp(11, 0));
-                ExpectedErrors.Verify(_realm.Update, "Project spatial.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
+                ExpectedErrors.Verify(_realm.Update, "Apply spatial output.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
             }
             Assert.That(_source.IsActive, Is.True);
             Assert.That(_source.LastError, Is.Null);
@@ -340,11 +341,11 @@ namespace Emas.Tests
         public void PacketCorrection_PreservesEstimatedMotionAndBlendsMeasurementJumps()
         {
             Spatial inferred = Create("estimated packet motion", out Probe model);
-            inferred.GetComponent<Extrapolation>().PredictionTime = 0;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0;
             inferred.gameObject.AddComponent<PacketCorrection>().Duration = 0.1f;
             Capture capture = inferred.gameObject.AddComponent<Capture>();
             Spatial stopped = Create("explicit zero packet motion", out Probe stoppedModel);
-            stopped.GetComponent<Extrapolation>().PredictionTime = 0;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0;
             stopped.gameObject.AddComponent<PacketCorrection>().Duration = 0.1f;
             stopped.SetCartesianVelocity(default(Double3), new Timestamp(1000, 0));
             stopped.SetBodyAngularVelocity(default(Double3), sampleTime: new Timestamp(1000, 0));
@@ -402,7 +403,7 @@ namespace Emas.Tests
         {
             Spatial spatial = Create("untimed estimated motion", out Probe model);
             model.Model = new ConstantVelocityExtrapolation();
-            spatial.GetComponent<Extrapolation>().PredictionTime = 0;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0;
             spatial.gameObject.AddComponent<PacketCorrection>().Duration = 0.1f;
             double started = Time.realtimeSinceStartupAsDouble;
             double elapsed;
@@ -465,7 +466,7 @@ namespace Emas.Tests
             first.Detach();
             _realm.Update();
             Assert.That(firstOffset.Calls, Is.EqualTo(1));
-            _realm.PoseProcessingDistance = 1;
+            SpatialSetup.For(_realm).ProcessingDistance = 1;
             firstOffset.Calls = firstModel.Calls = 0;
             _realm.Update();
             Assert.That(firstOffset.Calls, Is.Zero);
@@ -579,7 +580,7 @@ namespace Emas.Tests
 
             positionOnly.ResetPresentation();
             rotationOnly.ResetPresentation();
-            _realm.ResetSpatialTime();
+            SpatialSetup.For(_realm).ResetTime();
             _realm.Update();
             Assert.That(Quaternion.Angle(positionOnly.transform.rotation, heading.Rotation.Value), Is.LessThan(0.01f));
             Assert.That(rotationOnly.transform.position, Is.EqualTo(new Vector3(9, 10, 11)));
@@ -603,11 +604,12 @@ namespace Emas.Tests
             Spatial rawOutside = Create("raw outside", out _);
             rawOutside.SetCartesianPosition(new Double3(160, 0, 0));
             rawOutside.gameObject.AddComponent<PoseEstimate>().Position = new Double3(110, 0, 0);
-            _realm.ReferenceFrame.FollowedGhost = reference.GetComponent<Ghost>().Key;
+            _realm.ReferenceFrame.Source = SpatialSetup.Source(_realm, reference.GetComponent<Ghost>().Key);
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             _realm.ReferenceFrame.MaxDistance = 20;
             _realm.Update();
 
-            Assert.That(_realm.ReferenceFrame.Position, Is.EqualTo(referenceEstimate.Position.Value));
+            Assert.That(ProjectionTestValues.Source(_realm).Position, Is.EqualTo(referenceEstimate.Position.Value));
             Assert.That(reference.transform.position, Is.EqualTo(Vector3.zero));
             Assert.That(Quaternion.Angle(reference.transform.rotation, Quaternion.identity), Is.LessThan(0.01f));
             Assert.That(Vector3.Distance(peer.transform.position, new Vector3(0, 0, 10)), Is.LessThan(0.0001f));
@@ -625,7 +627,7 @@ namespace Emas.Tests
             referenceEstimate.DropPosition = true;
             _realm.Update();
             Assert.That(reference.IsInRange, Is.False);
-            Assert.That(_realm.ReferenceFrame.IsReferenceAvailable, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm).IsAvailable, Is.False);
             Assert.That(peer.IsInRange, Is.True, "Reference loss preserves the last valid frame for peers.");
             Assert.That(Vector3.Distance(peer.transform.position, new Vector3(0, 0, 10)), Is.LessThan(0.0001f));
             referenceEstimate.DropPosition = false;
@@ -678,8 +680,8 @@ namespace Emas.Tests
             Assert.That(model.Request.RotationSeconds, Is.EqualTo(0.2d).Within(0.00001d));
 
             spatial.ResetPresentation();
-            _realm.ResetSpatialTime();
-            spatial.GetComponent<Extrapolation>().PredictionTime = 0;
+            SpatialSetup.For(_realm).ResetTime();
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0;
             _realm.Update();
             Assert.That(model.Request.PositionSeconds, Is.EqualTo(0d).Within(0.00001d));
             Assert.That(model.Request.RotationSeconds, Is.EqualTo(0d).Within(0.00001d));
@@ -821,7 +823,7 @@ namespace Emas.Tests
             Extrapolation extrapolation = spatial.gameObject.AddComponent<Extrapolation>();
             model = new Probe();
             extrapolation.Strategy = model;
-            extrapolation.PredictionTime = 0.2f;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.2f;
             extrapolation.MaximumExtrapolation = 1;
             return spatial;
         }

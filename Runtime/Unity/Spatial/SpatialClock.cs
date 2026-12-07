@@ -2,14 +2,14 @@ using System;
 
 namespace Emas
 {
-    // Align Unix packet ages or an arbitrary simulation epoch with the local presentation clock.
+    /// <summary>Aligns Unix packet ages or an arbitrary source epoch with monotonic presentation time.</summary>
     internal sealed class SpatialClock
     {
         private const int OffsetCapacity = 31;
         private readonly double[] _offsets = new double[OffsetCapacity];
         private readonly double[] _ages = new double[OffsetCapacity];
         private readonly double[] _sortedOffsets = new double[OffsetCapacity];
-        private Spatial _reference;
+        private ISpatialSource _reference;
         private bool _hasAnchor;
         private Timestamp _sourceAnchor;
         private double _localAnchor;
@@ -27,20 +27,29 @@ namespace Emas
         private float _manualPredictionTime;
         private double? _previousProjection;
 
+        /// <summary>Gets whether an independent clock source was selected.</summary>
         internal bool HasReference => !ReferenceEquals(_reference, null);
 
+        /// <summary>Gets whether the selected source is aligned to UTC.</summary>
         internal bool HasUnixClock => HasReference && _usingUnixTime;
 
+        /// <summary>Gets whether an explicit reference-relative interval is active.</summary>
         internal bool HasManualPrediction => HasReference && _manualPredictionTime > 0;
 
+        /// <summary>Gets the aligned source target before optional buffered playback.</summary>
         internal Timestamp? ProjectedTime { get; private set; }
 
+        /// <summary>Gets median packet creation age in seconds for the selected Unix clock.</summary>
         internal double? EstimatedPacketAge => HasUnixClock && _offsetCount > 0
             ? _medianAge + _clockOffset : (double?)null;
 
         private double AlignmentOffset => _medianOffset - (_usingUnixTime ? _medianAge + _clockOffset : 0d);
 
-        internal void SetReference(Spatial reference, TimestampClock clockMode, double clockOffset)
+        /// <summary>Selects an independent clock source and resets changed alignment policy.</summary>
+        /// <param name="reference">The source port, or null for relative alignment.</param>
+        /// <param name="clockMode">UTC, simulation or automatically detected timestamps.</param>
+        /// <param name="clockOffset">Signed UTC calibration seconds.</param>
+        internal void SetReference(ISpatialSource reference, TimestampClock clockMode, double clockOffset)
         {
             if (!ReferenceEquals(_reference, reference) || _clockMode != clockMode || _clockOffset != clockOffset)
             {
@@ -53,6 +62,9 @@ namespace Emas
             }
         }
 
+        /// <summary>Advances relative epoch alignment from one timed receipt.</summary>
+        /// <param name="sampleTime">The SDK creation timestamp.</param>
+        /// <param name="receivedTime">Monotonic receipt seconds.</param>
         internal void Observe(Timestamp sampleTime, double receivedTime)
         {
             if (HasUnixClock)
@@ -70,7 +82,13 @@ namespace Emas
             }
         }
 
-        internal void Capture(double localTime, float interpolationDelay, float predictionTime,
+        /// <summary>Captures an aligned target without adding buffered playback delay.</summary>
+        /// <param name="localTime">Monotonic pass time.</param>
+        /// <param name="predictionTime">Minimum automatic reference interval in seconds.</param>
+        /// <param name="referenceTime">The newest clock-reference timestamp.</param>
+        /// <param name="referenceReceivedTime">Its monotonic receipt seconds.</param>
+        /// <param name="manualPredictionTime">An explicit reference-relative interval, or zero for automatic age.</param>
+        internal void Capture(double localTime, float predictionTime,
             Timestamp? referenceTime, double referenceReceivedTime, float manualPredictionTime)
         {
             if (!_hasAnchor)
@@ -111,7 +129,7 @@ namespace Emas
             {
                 try
                 {
-                    ProjectedTime = _sourceAnchor.OffsetBy(continuous - interpolationDelay);
+                    ProjectedTime = _sourceAnchor.OffsetBy(continuous);
                 }
                 catch (OverflowException)
                 {
@@ -120,11 +138,30 @@ namespace Emas
             }
         }
 
+        /// <summary>Copies source alignment for a single requested playback target.</summary>
+        /// <param name="tick">The shared clock capture.</param>
+        /// <param name="requestedTime">The selected playback timestamp.</param>
+        /// <param name="input">The input coordinate context.</param>
+        /// <returns>An immutable evaluation with no live clock reference.</returns>
+        internal SpatialEvaluation Evaluation(SpatialTick tick, Timestamp? requestedTime, SpatialInputContext input)
+        {
+            return new SpatialEvaluation(tick, requestedTime, input, _hasAnchor ? _sourceAnchor : (Timestamp?)null,
+                _localAnchor, AlignmentOffset, _forwardTime, HasManualPrediction);
+        }
+
+        /// <summary>Applies the captured shared lead to monotonic seconds.</summary>
+        /// <param name="localTime">The monotonic evaluation time.</param>
+        /// <returns>The forward-adjusted time in the same clock domain.</returns>
         internal double PredictionTimestamp(double localTime)
         {
             return HasReference ? localTime + _forwardTime : localTime;
         }
 
+        /// <summary>Measures nonnegative packet age using aligned source time or receipt seconds.</summary>
+        /// <param name="sampleTime">The SDK timestamp, when available.</param>
+        /// <param name="receivedTime">Monotonic receipt seconds.</param>
+        /// <param name="localTime">Monotonic evaluation seconds.</param>
+        /// <returns>Seconds after the observation, clamped to zero for future observations.</returns>
         internal double Age(Timestamp? sampleTime, double receivedTime, double localTime)
         {
             // Shared timestamps avoid differences caused by packet delays. Without a timestamp, use time since arrival.
@@ -134,6 +171,11 @@ namespace Emas
             return Math.Max(0d, age);
         }
 
+        /// <summary>Measures a signed playback offset without converting an absolute epoch to doubles.</summary>
+        /// <param name="sampleTime">The SDK observation timestamp.</param>
+        /// <param name="localTime">Monotonic evaluation seconds.</param>
+        /// <param name="delay">Selected buffered playback seconds.</param>
+        /// <returns>Signed seconds from the observation to the target.</returns>
         internal double OffsetFrom(Timestamp sampleTime, double localTime, double delay)
         {
             // Preserve negative offsets: buffered playback usually lies BEFORE the newest observation.
@@ -141,6 +183,7 @@ namespace Emas
             return (_hasAnchor ? (localTime - _localAnchor) - AlignmentOffset - sampleTime.ElapsedSince(_sourceAnchor) : 0d) - delay;
         }
 
+        /// <summary>Clears alignment and packet-age calibration after a clock restart.</summary>
         internal void Reset()
         {
             _hasAnchor = false;
@@ -160,6 +203,11 @@ namespace Emas
             ProjectedTime = null;
         }
 
+        /// <summary>Calibrates an independent clock using the paired monotonic and UTC capture.</summary>
+        /// <param name="sampleTime">The newest reference creation timestamp.</param>
+        /// <param name="receivedTime">Its monotonic receipt seconds.</param>
+        /// <param name="localTime">The paired current monotonic seconds.</param>
+        /// <param name="utcTime">The UTC sample captured with localTime.</param>
         internal void ObserveReference(Timestamp sampleTime, double receivedTime, double localTime, Timestamp utcTime)
         {
             if (!_hasClockKind)

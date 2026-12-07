@@ -66,9 +66,24 @@ namespace Emas.Tests.Samples
                 Assert.That(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(setup)),
                     Does.StartWith(directory));
                 SerializedObject serializedSetup = new SerializedObject(setup);
-                Assert.That(serializedSetup.FindProperty("_interpolationDelay").floatValue,
-                    Is.EqualTo(sample == "RelativeWorld" ? 0.1f : sample == "AircraftFormation" ? 0.15f : 0f),
-                    "Motion samples author a shared playback buffer; the introductory samples retain the immediate default.");
+                bool buffered = sample == "RelativeWorld" || sample == "AircraftFormation";
+                Assert.That(serializedSetup.FindProperty("_bufferedPlayback").boolValue, Is.EqualTo(buffered),
+                    "Motion samples author buffered playback; introductory samples use the immediate timeline.");
+                ReferenceFrameSetup[] frames = setup.GetComponents<ReferenceFrameSetup>();
+                Assert.That(frames.Length, Is.EqualTo(buffered ? 1 : 0),
+                    "Moving-origin samples author a separate frame component on their Realm host.");
+                if (buffered)
+                {
+                    Assert.That(serializedSetup.FindProperty("_playbackDelay").floatValue,
+                        Is.EqualTo(sample == "RelativeWorld" ? 0.1f : 0.15f));
+                    Assert.That(frames[0].GetConfigurationError(), Is.Null);
+                    SerializedObject frame = new SerializedObject(frames[0]);
+                    Assert.That(frame.FindProperty("_followGhost").boolValue, Is.True);
+                    Assert.That(frame.FindProperty("_referenceEntityId").stringValue,
+                        Is.EqualTo(sample == "RelativeWorld" ? "origin" : "reference"));
+                    Assert.That(frame.FindProperty("_referenceSpace").enumValueIndex,
+                        Is.EqualTo((int)(sample == "RelativeWorld" ? ReferenceSpace.Geographic : ReferenceSpace.Cartesian)));
+                }
 
                 AnchorSetup[] anchors = setup.GetComponentsInChildren<AnchorSetup>(true);
                 Assert.That(anchors, Is.Not.Empty);

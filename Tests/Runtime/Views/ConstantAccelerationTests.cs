@@ -82,7 +82,7 @@ namespace Emas.Tests
             _realm.Update();
             AssertSource(first, Trajectory(origin, velocity, acceleration, 0.4d), 0.001d);
             AssertSource(second, Trajectory(origin, velocity, secondAcceleration, 0.4d), 0.03d);
-            Assert.That(Double3.Distance(_realm.ReferenceFrame.ToSimulationPosition(control.transform.position),
+            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(control.transform.position),
                 Trajectory(origin, velocity, acceleration, 0.4d)), Is.GreaterThan(0.05d));
             Assert.That(first.PositionTime, Is.EqualTo(Stamp(0.2d)));
 
@@ -104,7 +104,7 @@ namespace Emas.Tests
             AssertSource(first, supplied, 0.001d);
 
             // Clock restart discards the old fitting window without changing the shared strategy instance.
-            _realm.ResetSpatialTime();
+            SpatialSetup.For(_realm).ResetTime();
             firstMotion.GetComponent<Spatial>().ClearVelocity();
             firstMotion.GetComponent<Spatial>().ClearAcceleration();
             first.SetCartesianPosition(origin + new Double3(5, 0, 0), new Timestamp(1, 0));
@@ -292,8 +292,8 @@ namespace Emas.Tests
                 ? new Quaternion(0.5959129153f, 0.0307934963f, 0.5080088183f, 0.6211816147f)
                 : new Quaternion(0.6545440819f, 0.0307934963f, 0.4298339296f, 0.6211816147f);
             ReferenceFrame bodyAxes = new ReferenceFrame { Position = default(Double3), Coordinates = CoordinateSystem.NorthEastDown };
-            Quaternion raw = world ? increment * observed : observed * bodyAxes.ToSimulationRotation(increment);
-            Quaternion expected = frame.ToUnityEarthCenteredRotation(raw, CoordinateSystem.NorthEastDown);
+            Quaternion raw = world ? increment * observed : observed * ProjectionTestValues.Manual(bodyAxes).ToSimulationRotation(increment);
+            Quaternion expected = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(raw, CoordinateSystem.NorthEastDown);
             Assert.That(Quaternion.Angle(spatial.transform.rotation, expected), Is.LessThan(0.05f));
         }
 
@@ -309,13 +309,20 @@ namespace Emas.Tests
 
         private void AdvanceClock(double time)
         {
-            _source.Publish("delivery clock").gameObject.AddComponent<Spatial>()
-                .SetCartesianPosition(default(Double3), Stamp(time));
+            Spatial clock = _source.Publish("delivery clock").gameObject.AddComponent<Spatial>();
+            if (_realm.ReferenceFrame.Space == ReferenceSpace.Geographic)
+            {
+                clock.SetEarthCenteredPosition(_realm.ReferenceFrame.Position, Stamp(time));
+            }
+            else
+            {
+                clock.SetCartesianPosition(default(Double3), Stamp(time));
+            }
         }
 
         private void AssertSource(Spatial spatial, Double3 expected, double tolerance)
         {
-            Assert.That(Double3.Distance(_realm.ReferenceFrame.ToSimulationPosition(spatial.transform.position), expected), Is.LessThan(tolerance));
+            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), expected), Is.LessThan(tolerance));
         }
 
         private static Double3 Trajectory(Double3 origin, Double3 velocity, Double3 acceleration, double time)
@@ -335,7 +342,7 @@ namespace Emas.Tests
             Quaternion local = Quaternion.AngleAxis((float)angle, Vector3.forward);
             if (space == RotationSpace.Source)
             {
-                spatial.SetSourceRotation(frame.ToSimulationRotation(local, origin), time);
+                spatial.SetSourceRotation(ProjectionTestValues.Manual(frame).ToSimulationRotation(local, origin), time);
             }
             else if (space == RotationSpace.Geographic)
             {
@@ -343,7 +350,7 @@ namespace Emas.Tests
             }
             else
             {
-                spatial.SetEarthCenteredRotation(frame.ToEarthCenteredRotation(local, CoordinateSystem.NorthEastDown), CoordinateSystem.NorthEastDown, time);
+                spatial.SetEarthCenteredRotation(ProjectionTestValues.Manual(frame).ToEarthCenteredRotation(local, CoordinateSystem.NorthEastDown), CoordinateSystem.NorthEastDown, time);
             }
         }
     }

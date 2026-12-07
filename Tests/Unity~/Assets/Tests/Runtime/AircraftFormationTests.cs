@@ -32,7 +32,7 @@ namespace Emas.Tests.Samples
             Realm realm = setup.Realm;
             FlightSource source = Find<FlightSource>();
             Camera camera = Find<Camera>();
-            realm.InterpolationDelay = 0;
+            SpatialSetup.For(realm).Timing.Playback = null;
             foreach (IGhost entity in realm.Ghosts)
             {
                 Ghost ghost = (Ghost)entity;
@@ -102,7 +102,7 @@ namespace Emas.Tests.Samples
             float maximumBearingError = 0;
             double minimumAge = double.MaxValue;
             double maximumAge = 0;
-            Quaternion initial = realm.ReferenceFrame.Rotation;
+            Quaternion initial = FrameSource(realm).Rotation;
             float maximumTurn = 0;
             double deadline = Time.realtimeSinceStartupAsDouble + 7;
             int frames = 0;
@@ -111,7 +111,7 @@ namespace Emas.Tests.Samples
                 // Vary how often updates run while the SDK and Realm both use real time.
                 yield return new WaitForSecondsRealtime(frames % 3 == 0 ? 0.031f : frames % 3 == 1 ? 0.005f : 0.017f);
                 frames++;
-                maximumTurn = Mathf.Max(maximumTurn, Quaternion.Angle(initial, realm.ReferenceFrame.Rotation));
+                maximumTurn = Mathf.Max(maximumTurn, Quaternion.Angle(initial, FrameSource(realm).Rotation));
                 for (int index = 0; index < ids.Length; index++)
                 {
                     Ghost ghost = Aircraft(realm, ids[index]);
@@ -137,7 +137,7 @@ namespace Emas.Tests.Samples
                     independentCaptures |= sample.CompareTo(previous[0]) != 0;
                     // Check that target angles stay within limits while the three streams have different delays.
                     Vector3 offset = new Vector3(index == 1 ? -70 : 70, index == 1 ? 20 : -20, 350);
-                    Vector3 expected = Quaternion.Inverse(realm.ReferenceFrame.Rotation) * offset;
+                    Vector3 expected = Quaternion.Inverse(FrameSource(realm).Rotation) * offset;
                     maximumBearingError = Mathf.Max(maximumBearingError, Vector3.Angle(expected, ghost.transform.position));
                     Assert.That(ghost.transform.position.z, Is.GreaterThan(200));
                     Assert.That(ghost.transform.position.magnitude, Is.InRange(290, 430));
@@ -186,6 +186,11 @@ namespace Emas.Tests.Samples
             return null;
         }
 
+        private static SpatialSource FrameSource(Realm realm)
+        {
+            Assert.That(SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context), Is.True);
+            return context.Source;
+        }
         private static Ghost Aircraft(Realm realm, string id)
         {
             Assert.That(realm.TryGetGhost(new Key("aircraft-formation", FlightSource.Kind, id), out IGhost ghost), Is.True, id);

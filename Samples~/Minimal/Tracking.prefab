@@ -52,22 +52,8 @@ MonoBehaviour:
   _poseProcessingDistance: 1000
   _blueprints:
   - {fileID: 11400000, guid: 1e5746465d7d0a84292b050d0cce9630, type: 2}
-  _useReferenceFrame: 0
-  _followGhost: 0
-  _referenceAnchorId:
-  _referenceKind:
-    _id:
-  _referenceEntityId:
-  _position:
-    _x: 0
-    _y: 0
-    _z: 0
-  _rotation: {x: 0, y: 0, z: 0, w: 1}
-  _unityPosition: {x: 0, y: 0, z: 0}
-  _unityRotation: {x: 0, y: 0, z: 0, w: 1}
-  _followRotation: 1
-  _limitDistance: 0
-  _maxDistance: 5000
+  _bufferedPlayback: 0
+  _playbackDelay: 0.1
 --- !u!114 &2592211755844835792
 MonoBehaviour:
   m_ObjectHideFlags: 0

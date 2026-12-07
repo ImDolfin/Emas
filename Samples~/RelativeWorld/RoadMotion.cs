@@ -29,11 +29,13 @@ namespace Emas.RelativeWorld
         private void LateUpdate()
         {
             ReferenceFrame frame = _setup.Realm == null ? null : _setup.Realm.ReferenceFrame;
-            if (frame != null && frame.HasPosition)
+            ProjectionContext context;
+            if (frame != null && SpatialSetup.For(_setup.Realm).TryGetFrameContext(frame, out context)
+                && context.Source.HasPosition)
             {
                 if (ReferenceEquals(frame, _previousFrame))
                 {
-                    _distance += Double3.Distance(_previousPosition, frame.Position);
+                    _distance += Double3.Distance(_previousPosition, context.Source.Position);
                 }
                 else
                 {
@@ -41,7 +43,7 @@ namespace Emas.RelativeWorld
                     _distance = 0;
                     _previousFrame = frame;
                 }
-                _previousPosition = frame.Position;
+                _previousPosition = context.Source.Position;
             }
             // Wrap at the marking spacing so offsets stay small during long runs.
             float offset = (float)(_distance % 5.0);

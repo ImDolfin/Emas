@@ -8,7 +8,7 @@ Open `RelativeWorld.unity` and press Play. The green reference car drives north 
 
 | Asset/component | Purpose |
 | --- | --- |
-| **Tracking / Realm Setup** | Geographic projection following `relative-world / relative.car / origin`; orientation following and a 45 m range. |
+| **Tracking / Reference Frame** | Geographic projection following `relative-world / relative.car / origin`; orientation following and a 45 m range. |
 | **Geodetic Feed / Geo Source** | Simulated SDK membership and immutable observations. Geo Initializer binds the authored traits. |
 | `Prefabs/RelativeCar.prefab` | Spatial input/motion readers, Extrapolation and Smoothing; shared by cars and bird. |
 | `Manifestations/RelativeCar.asset` | `origin` / `target` variants select green / orange views. Bird and foot blueprints select their own views. |
@@ -28,11 +28,11 @@ Select **Tracking / Geodetic Feed / Geo Source**. Defaults:
 | Packet Delay / Packet Delay Jitter | 80 ms / +/-40 ms. |
 | Position Jitter | Up to 2 m horizontal error per observation. |
 | Yaw Jitter | Up to +/-1 degree. |
-| Realm Interpolation Delay | 0.1 s, shared by reference and peers. |
+| BufferedInterpolation delay | 0.1 s, shared by reference and peers. |
 | Ghost extrapolation horizon | 0.05 s beyond recorded observations. |
 | Position / rotation half-lives | 0.08 s / 0.04 s. |
 
-Disable **Simulate Jitter And Delay** for clean immediate input. To isolate transport effects, leave it enabled and set measurement jitter to zero. Compare shared buffering with `realm.InterpolationDelay = 0`, then tune Extrapolation and Smoothing under **Ghost > Traits** on live roots. A buffer adds latency; half-lives filter error; the horizon limits prediction. Each has a separate role.
+Disable **Simulate Jitter And Delay** for clean immediate input. To isolate transport effects, leave it enabled and set measurement jitter to zero. Compare shared buffering with `SpatialSetup.For(realm).Timing.Playback = null`, then tune Extrapolation and Smoothing under **Ghost > Traits** on live roots. A buffer adds latency; half-lives filter error; the horizon limits prediction. Each has a separate role.
 
 At 360 km/h, 60 Hz observations are about 1.67 m apart. Delivery delay represents 4-12 m of travel, while independently noisy observations can differ by up to 4 m. Supplied analytical velocity helps smooth noise without treating those position differences as motion. Prediction can still overshoot an unseen stop or turn.
 

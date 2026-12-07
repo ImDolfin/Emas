@@ -45,7 +45,7 @@ namespace Emas.Tests
             Spatial poses = Create("poses", strategy, out Extrapolation poseMotion);
             Spatial rates = Create("velocities", strategy, out Extrapolation rateMotion);
             Spatial future = Create("future derivative", strategy, out Extrapolation futureMotion);
-            Double3 origin = _realm.ReferenceFrame.Position;
+            Double3 origin = ProjectionTestValues.Source(_realm).Position;
             Double3 velocity = new Double3(3, -2, 1);
             Double3 acceleration = new Double3(4, 2, -1);
             Double3 jerk = new Double3(-8, 6, 3);
@@ -98,7 +98,7 @@ namespace Emas.Tests
         public void SparseHistory_FallsBackAndRestartsAfterDiscontinuities()
         {
             Spatial spatial = Create("sparse", new SplineExtrapolation(), out Extrapolation motion);
-            Double3 origin = _realm.ReferenceFrame.Position;
+            Double3 origin = ProjectionTestValues.Source(_realm).Position;
             spatial.SetCartesianPosition(origin, Stamp(0));
             motion.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(100, 0, 0), Stamp(0));
             AdvanceClock();
@@ -122,7 +122,7 @@ namespace Emas.Tests
             AssertSource(spatial, origin + new Double3(1003, 0, 0), 0.001d);
 
             spatial.SetCartesianPosition(origin);
-            motion.PredictionTime = 0.2f;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.2f;
             motion.GetComponent<Spatial>().SetCartesianVelocity(new Double3(2, 0, 0));
             motion.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(3, 0, 0));
             spatial.ResetPresentation();
@@ -151,7 +151,7 @@ namespace Emas.Tests
                 Quaternion local = Quaternion.AngleAxis((float)angle, Vector3.forward);
                 if (space == RotationSpace.Source)
                 {
-                    spatial.SetSourceRotation(frame.ToSimulationRotation(local, origin), Stamp(time));
+                    spatial.SetSourceRotation(ProjectionTestValues.Local(_realm, frame).ToSimulationRotation(local, origin), Stamp(time));
                 }
                 else if (space == RotationSpace.Geographic)
                 {
@@ -159,7 +159,7 @@ namespace Emas.Tests
                 }
                 else
                 {
-                    spatial.SetEarthCenteredRotation(frame.ToEarthCenteredRotation(local, CoordinateSystem.NorthEastDown),
+                    spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(local, CoordinateSystem.NorthEastDown),
                         CoordinateSystem.NorthEastDown, Stamp(time));
                 }
             }
@@ -190,7 +190,7 @@ namespace Emas.Tests
             Quaternion later = Quaternion.AngleAxis((float)(Bank(0.3d) * Mathf.Rad2Deg), Vector3.forward);
             if (space == RotationSpace.Source)
             {
-                spatial.SetSourceRotation(frame.ToSimulationRotation(later, origin), Stamp(0.3d));
+                spatial.SetSourceRotation(ProjectionTestValues.Local(_realm, frame).ToSimulationRotation(later, origin), Stamp(0.3d));
             }
             else if (space == RotationSpace.Geographic)
             {
@@ -198,7 +198,7 @@ namespace Emas.Tests
             }
             else
             {
-                spatial.SetEarthCenteredRotation(frame.ToEarthCenteredRotation(later, CoordinateSystem.NorthEastDown),
+                spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(later, CoordinateSystem.NorthEastDown),
                     CoordinateSystem.NorthEastDown, Stamp(0.3d));
             }
 
@@ -224,8 +224,8 @@ namespace Emas.Tests
             spatial.SetEarthCenteredPosition(origin.ToEarthCentered(), Stamp(0.2d));
             if (localWorld)
             {
-                Quaternion local = frame.ToUnityEarthCenteredRotation(observed, CoordinateSystem.NorthEastDown);
-                spatial.SetSourceRotation(frame.ToSimulationRotation(local, origin), Stamp(0.2d));
+                Quaternion local = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(observed, CoordinateSystem.NorthEastDown);
+                spatial.SetSourceRotation(ProjectionTestValues.Local(_realm, frame).ToSimulationRotation(local, origin), Stamp(0.2d));
             }
             else
             {
@@ -252,8 +252,8 @@ namespace Emas.Tests
                 ? new Quaternion(0.5959129153f, 0.0307934963f, 0.5080088183f, 0.6211816147f)
                 : new Quaternion(0.6545440819f, 0.0307934963f, 0.4298339296f, 0.6211816147f);
             ReferenceFrame axes = new ReferenceFrame { Position = default(Double3), Coordinates = CoordinateSystem.NorthEastDown };
-            Quaternion raw = world ? increment * observed : observed * axes.ToSimulationRotation(increment);
-            Quaternion expected = frame.ToUnityEarthCenteredRotation(raw, CoordinateSystem.NorthEastDown);
+            Quaternion raw = world ? increment * observed : observed * ProjectionTestValues.Local(_realm, axes).ToSimulationRotation(increment);
+            Quaternion expected = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(raw, CoordinateSystem.NorthEastDown);
             Assert.That(Quaternion.Angle(spatial.transform.rotation, expected), Is.LessThan(0.05f));
         }
 
@@ -270,12 +270,12 @@ namespace Emas.Tests
         private void AdvanceClock()
         {
             _source.Publish("clock").gameObject.AddComponent<Spatial>()
-                .SetCartesianPosition(_realm.ReferenceFrame.Position, Stamp(2d));
+                .SetCartesianPosition(ProjectionTestValues.Source(_realm).Position, Stamp(2d));
         }
 
         private void AssertSource(Spatial spatial, Double3 expected, double tolerance)
         {
-            Assert.That(Double3.Distance(_realm.ReferenceFrame.ToSimulationPosition(spatial.transform.position), expected), Is.LessThan(tolerance));
+            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), expected), Is.LessThan(tolerance));
         }
 
         private static Double3 Path(Double3 origin, Double3 velocity, Double3 acceleration, Double3 jerk, double time)

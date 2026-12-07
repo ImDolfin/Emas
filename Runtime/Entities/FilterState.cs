@@ -57,7 +57,7 @@ namespace Emas
         {
             if (Position.HasValue)
             {
-                ReferenceFrame.ValidatePosition(Position.Value, nameof(Position));
+                SpatialMath.ValidatePosition(Position.Value, nameof(Position));
             }
 
             if (Rotation.HasValue)

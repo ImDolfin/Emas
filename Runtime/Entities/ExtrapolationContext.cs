@@ -14,7 +14,6 @@ namespace Emas
     public readonly struct ExtrapolationContext
     {
         private readonly PoseHistory _history;
-        private readonly Spatial _spatial;
         private readonly PredictionCache _predictions;
         private readonly long _predictionContext;
 
@@ -91,7 +90,7 @@ namespace Emas
         /// <value>Source axes, local east/up/north or body-to-ECEF.</value>
         public RotationSpace RotationSpace { get; }
 
-        /// <summary>Gets the Realm's position reference space.</summary>
+        /// <summary>Gets this input's position reference space.</summary>
         /// <value>Cartesian for shared source axes and units, or Geographic for ECEF positions and linear motion in metres.</value>
         public ReferenceSpace Space { get; }
 
@@ -103,7 +102,8 @@ namespace Emas
         /// <value>The accepted right-handed body mapping, or null for other rotation representations.</value>
         public CoordinateSystem? EarthCenteredBodyAxes { get; }
 
-        internal GeographicBasis GeographicBasis => _spatial.BasisAt(ObservationPosition.Value);
+        /// <summary>Gets the tangent basis at this channel's sampled position.</summary>
+        internal GeographicBasis GeographicBasis => new GeographicBasis(GeoPosition.FromEarthCentered(ObservationPosition.Value));
 
         internal ExtrapolationContext(PredictionInput spatial, CoordinateSystem sourceCoordinates, Timestamp? observationTime,
             Double3? velocity, Double3? acceleration, Double3? angularVelocity, bool velocityIsEstimated,
@@ -111,7 +111,6 @@ namespace Emas
             Timestamp? latestAccelerationTime, Timestamp? latestAngularVelocityTime, PredictionCache predictions, long predictionContext)
         {
             _history = spatial.History;
-            _spatial = spatial.Spatial;
             _predictions = predictions;
             _predictionContext = predictionContext;
             // Keep the latest raw values separate from the pose at the time being predicted.
@@ -132,9 +131,7 @@ namespace Emas
             LatestAccelerationTime = latestAccelerationTime;
             LatestAngularVelocityTime = latestAngularVelocityTime;
             RotationSpace = spatial.RotationSpace;
-            Ghost ghost = spatial.Ghost;
-            ReferenceFrame frame = ghost != null && ghost.Anchor != null ? ghost.Anchor.Realm.ReferenceFrame : null;
-            Space = frame != null ? frame.Space : ReferenceSpace.Cartesian;
+            Space = spatial.Spatial.InputContext.Space;
             SourceCoordinates = sourceCoordinates;
             EarthCenteredBodyAxes = spatial.EarthCenteredBodyAxes;
         }

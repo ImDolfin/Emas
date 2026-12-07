@@ -132,8 +132,9 @@ namespace Emas.RelativeWorld
         /// <summary>Restarts the sample's shared SDK clock and initializes the configured packet simulation.</summary>
         protected override void OnStart()
         {
+            SpatialSetup.For(Realm).Timing.ClockReference = SpatialSetup.Source(Realm, new Key(Anchor.Id, Kind, "origin"));
             // This sample provides the Realm's SDK clock. Restart the clock when the source restarts.
-            Realm.ResetSpatialTime();
+            SpatialSetup.For(Realm).ResetTime();
             _appliedAutomaticAdvance = _automaticAdvance;
             _lastArrivalTime = Time.realtimeSinceStartupAsDouble;
             _sdk = new SimulatedGeoSdk();
@@ -202,7 +203,7 @@ namespace Emas.RelativeWorld
                 _appliedAutomaticAdvance = _automaticAdvance;
                 _lastArrivalTime = arrivalTime;
                 // Change the clock rate when the mode changes. Keep the clock running when spatial settings change.
-                Realm.ResetSpatialTime();
+                SpatialSetup.For(Realm).ResetTime();
             }
         }
 

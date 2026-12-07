@@ -72,7 +72,8 @@ namespace Emas.Tests
             });
             Detector detector = new Detector();
             _realm.GetOrCreateAnchor("sdk", detector);
-            _realm.ReferenceFrame = new ReferenceFrame { FollowedGhost = new Key("sdk", TestKind, "origin") };
+            _realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, new Key("sdk", TestKind, "origin"))};
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             PipelineGhost target = (PipelineGhost)detector.Arrive("target").Root;
             PipelineGhost origin = (PipelineGhost)detector.Arrive("origin").Root;
             int arrivals = 0;

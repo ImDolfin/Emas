@@ -144,11 +144,12 @@ namespace Emas.Tests
             {
                 Space = ReferenceSpace.Geographic,
                 Coordinates = CoordinateSystem.NorthEastDown,
-                FollowedGhost = parentKey,
+                Source = SpatialSetup.Source(_realm, parentKey),
                 UnityPosition = new Vector3(5, 6, 7),
                 UnityRotation = Quaternion.AngleAxis(90, Vector3.up),
                 MaxDistance = 10
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             Ghost part = _parts.Arrive("part");
             Spatial spatial = part.GetComponent<Spatial>();

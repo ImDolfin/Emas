@@ -10,6 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1870669238211547641}
   - component: {fileID: 7597676094643558135}
+  - component: {fileID: 7597676094643559135}
   - component: {fileID: 800000000000003586}
   m_Layer: 0
   m_Name: Tracking
@@ -53,28 +54,8 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 83648be90a5608b4f87ea6563d3e5cc8, type: 2}
   - {fileID: 11400000, guid: 1a9ba993957a03b45841edd0f919856c, type: 2}
   - {fileID: 11400000, guid: 6999361f77e84af6a7279bde620b6b5e, type: 2}
-  _interpolationDelay: 0.1
-  _useReferenceFrame: 1
-  _referenceSpace: 1
-  _coordinates:
-    _right: 1
-    _up: 2
-    _forward: 3
-  _followGhost: 1
-  _referenceAnchorId: relative-world
-  _referenceKind:
-    _id: relative.car
-  _referenceEntityId: origin
-  _position:
-    _x: 0
-    _y: 0
-    _z: 0
-  _rotation: {x: 0, y: 0, z: 0, w: 1}
-  _unityPosition: {x: 0, y: 0, z: 0}
-  _unityRotation: {x: 0, y: 0, z: 0, w: 1}
-  _followRotation: 1
-  _limitDistance: 1
-  _maxDistance: 45
+  _bufferedPlayback: 1
+  _playbackDelay: 0.1
 --- !u!114 &800000000000003586
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -168,3 +149,35 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: cfbedf3618f74a8ba5ae08570d3d8576, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+--- !u!114 &7597676094643559135
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 460666751279428389}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 34d2fe8b6f5a403ab46fc2d86c470048, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  _referenceSpace: 1
+  _coordinates:
+    _right: 1
+    _up: 2
+    _forward: 3
+  _followGhost: 1
+  _referenceAnchorId: relative-world
+  _referenceKind:
+    _id: relative.car
+  _referenceEntityId: origin
+  _position:
+    _x: 0
+    _y: 0
+    _z: 0
+  _rotation: {x: 0, y: 0, z: 0, w: 1}
+  _unityPosition: {x: 0, y: 0, z: 0}
+  _unityRotation: {x: 0, y: 0, z: 0, w: 1}
+  _followRotation: 1
+  _limitDistance: 1
+  _maxDistance: 45

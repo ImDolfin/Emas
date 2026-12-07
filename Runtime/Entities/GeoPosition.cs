@@ -70,7 +70,7 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">The origin or vector is invalid, or the rotated vector overflows.</exception>
         public Double3 ToEarthCenteredVector(Double3 eastNorthUp)
         {
-            ReferenceFrame.ValidatePosition(eastNorthUp, nameof(eastNorthUp));
+            SpatialMath.ValidatePosition(eastNorthUp, nameof(eastNorthUp));
             GeographicBasis basis = new GeographicBasis(this);
             // Internal axes are east/up/north. The public SDK input uses east/north/up (ENU).
             return basis.ToEarthCentered(new Double3(eastNorthUp.X, eastNorthUp.Z, eastNorthUp.Y));
@@ -83,7 +83,7 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">The position is not finite, is Earth's center, or exceeds representable geographic values.</exception>
         public static GeoPosition FromEarthCentered(Double3 position)
         {
-            ReferenceFrame.ValidatePosition(position, nameof(position));
+            SpatialMath.ValidatePosition(position, nameof(position));
             if (position == default(Double3))
             {
                 throw new ArgumentOutOfRangeException(nameof(position), "Earth's center has no geographic reference direction.");

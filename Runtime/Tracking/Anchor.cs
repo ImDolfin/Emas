@@ -49,8 +49,13 @@ namespace Emas
         private readonly HashSet<PresenceDetector> _restarting = new HashSet<PresenceDetector>();
         private readonly GameObject _gameObject;
         private bool _disposed;
+        private ReferenceFrame _referenceFrame;
 
         private GhostInitializer _ghostInitializer;
+
+        /// <summary>Gets whether this Anchor has released its detectors and scene group.</summary>
+        /// <value>True after disposal begins.</value>
+        internal bool IsDisposed => _disposed;
 
         /// <summary>Gets the owning realm.</summary>
         /// <value>The realm that owns this anchor.</value>
@@ -74,6 +79,23 @@ namespace Emas
         {
             get;
             private set;
+        }
+
+        /// <summary>Gets or sets the optional frame for this Anchor's already-local population.</summary>
+        /// <value>A frame definition, or null to route compatible shared inputs directly to the outer reference.</value>
+        /// <remarks>Changes take effect at a composition boundary. The Anchor owns no conversion or manager state.</remarks>
+        /// <exception cref="ObjectDisposedException">The Anchor was disposed.</exception>
+        public ReferenceFrame ReferenceFrame
+        {
+            get => _referenceFrame;
+            set
+            {
+                if (_disposed)
+                {
+                    throw new ObjectDisposedException(nameof(Anchor));
+                }
+                _referenceFrame = value;
+            }
         }
 
         /// <summary>Gets a copied, read-only snapshot of the registered sources, including failed ones.</summary>

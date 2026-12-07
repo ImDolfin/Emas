@@ -232,7 +232,8 @@ namespace Emas.Tests
                 spatial.SetCartesianPosition(new Double3(7, 11, 13));
             };
             reference.gameObject.AddComponent<Extrapolation>().Strategy = strategy;
-            _realm.ReferenceFrame = new ReferenceFrame { FollowedGhost = reference.Key };
+            _realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, reference.Key) };
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(7, 11, 13));
             Assert.That(spatial.TryGetObservedUnityPose(out Pose observed), Is.True);
@@ -261,7 +262,7 @@ namespace Emas.Tests
             Spatial referenceSpatial = reference.gameObject.AddComponent<Spatial>();
             Assert.That(referenceSpatial.TryGetObservedUnityPose(out _), Is.False);
             Timestamp time = new Timestamp(1000, 0);
-            referenceSpatial.SetCartesianPosition(frame.Position, time);
+            SetRepresentationPosition(referenceSpatial, representation, ProjectionTestValues.Source(_realm, frame).Position, time);
             referenceSpatial.SetSourceRotation(Quaternion.identity, time);
             Extrapolation referenceExtrapolation = reference.gameObject.AddComponent<Extrapolation>();
             referenceExtrapolation.MaximumExtrapolation = 0.1f;
@@ -274,7 +275,8 @@ namespace Emas.Tests
                 referenceExtrapolation.GetComponent<Spatial>().SetGeographicVelocity(new Double3(0, 100, 0), origin, time);
             }
             // Use slow filters so a new raw input is clearly different from the displayed pose.
-            frame.FollowedGhost = reference.Key;
+            frame.Source = SpatialSetup.Source(_realm, reference.Key);
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             TestGhost ghost = _source.Publish("observed target");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
@@ -284,11 +286,11 @@ namespace Emas.Tests
             Smoothing smoothing = ghost.gameObject.AddComponent<Smoothing>();
             smoothing.PositionHalfLife = 10;
             smoothing.RotationHalfLife = 10;
-            spatial.SetCartesianPosition(representation == 0 ? frame.Position + new Double3(100, 200, -50) : targetLocation.ToEarthCentered(), time);
+            SetRepresentationPosition(spatial, representation, representation == 0 ? ProjectionTestValues.Source(_realm, frame).Position + new Double3(100, 200, -50) : targetLocation.ToEarthCentered(), time);
             if (representation == 2)
             {
                 ReferenceFrame local = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = targetLocation, FollowRotation = false };
-                spatial.SetEarthCenteredRotation(local.ToEarthCenteredRotation(Quaternion.identity, CoordinateSystem.EastNorthUp), CoordinateSystem.EastNorthUp, time);
+                spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, local).ToEarthCenteredRotation(Quaternion.identity, CoordinateSystem.EastNorthUp), CoordinateSystem.EastNorthUp, time);
             }
             else if (representation == 1)
             {
@@ -298,8 +300,7 @@ namespace Emas.Tests
             {
                 spatial.SetSourceRotation(Quaternion.identity, time);
             }
-            _source.Publish("observation clock").gameObject.AddComponent<Spatial>()
-                .SetCartesianPosition(frame.Position, new Timestamp(1002, 0));
+            SetRepresentationPosition(_source.Publish("observation clock").gameObject.AddComponent<Spatial>(), representation, ProjectionTestValues.Source(_realm, frame).Position, new Timestamp(1002, 0));
             _realm.Update();
             Assert.That(referenceSpatial.TryGetObservedUnityPose(out Pose referenceObservation), Is.True);
             Assert.That(Vector3.Distance(referenceObservation.position, reference.transform.position), Is.EqualTo(10).Within(0.002f),
@@ -307,32 +308,32 @@ namespace Emas.Tests
 
             // Publish a sudden pose change without resetting the filters.
             time = new Timestamp(1001, 0);
-            Double3 input = representation == 0 ? frame.Position + new Double3(150, 200, -50) : new GeoPosition(48.002, 11.002, 1250).ToEarthCentered();
-            spatial.SetCartesianPosition(input, time);
+            Double3 input = representation == 0 ? ProjectionTestValues.Source(_realm, frame).Position + new Double3(150, 200, -50) : new GeoPosition(48.002, 11.002, 1250).ToEarthCentered();
+            SetRepresentationPosition(spatial, representation, input, time);
             Quaternion localRotation = Quaternion.AngleAxis(75, Vector3.up) * Quaternion.AngleAxis(-20, Vector3.right);
             Quaternion expectedRotation;
             if (representation == 2)
             {
                 ReferenceFrame local = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = GeoPosition.FromEarthCentered(input), FollowRotation = false };
-                Quaternion earthRotation = local.ToEarthCenteredRotation(localRotation, CoordinateSystem.EastNorthUp);
+                Quaternion earthRotation = ProjectionTestValues.Local(_realm, local).ToEarthCenteredRotation(localRotation, CoordinateSystem.EastNorthUp);
                 spatial.SetEarthCenteredRotation(earthRotation, CoordinateSystem.EastNorthUp, time);
-                expectedRotation = frame.ToUnityEarthCenteredRotation(earthRotation, CoordinateSystem.EastNorthUp);
+                expectedRotation = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(earthRotation, CoordinateSystem.EastNorthUp);
             }
             else if (representation == 1)
             {
                 spatial.SetGeographicRotation(75, 20, 0, time);
-                expectedRotation = frame.ToUnityRotation(localRotation, GeoPosition.FromEarthCentered(input));
+                expectedRotation = ProjectionTestValues.Local(_realm, frame).ToUnityRotation(localRotation, GeoPosition.FromEarthCentered(input));
             }
             else
             {
                 spatial.SetSourceRotation(localRotation, time);
-                expectedRotation = frame.ToUnityRotation(localRotation);
+                expectedRotation = ProjectionTestValues.Local(_realm, frame).ToUnityRotation(localRotation);
             }
 
             _realm.Update();
             Vector3 presentedPosition = ghost.transform.position;
             Quaternion presentedRotation = ghost.transform.rotation;
-            Assert.That(frame.TryToUnityPosition(input, out Vector3 expectedPosition), Is.True);
+            Assert.That(ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(input, out Vector3 expectedPosition), Is.True);
             // Repeated debug reads must return raw input without changing the displayed pose or sample time.
             for (int read = 0; read < 3; read++)
             {
@@ -349,8 +350,10 @@ namespace Emas.Tests
 
             // Changing the range limit may hide the debug pose, but must keep the raw observation.
             frame.MaxDistance = 1;
+            _realm.Update();
             Assert.That(spatial.TryGetObservedUnityPose(out _), Is.False);
             frame.MaxDistance = 5000;
+            _realm.Update();
             Assert.That(spatial.TryGetObservedUnityPose(out _), Is.True);
         }
 
@@ -365,17 +368,25 @@ namespace Emas.Tests
             Double3 origin = geographic ? location.ToEarthCentered() : new Double3(1e9, 0, 0);
             TestGhost reference = _source.PublishPosition("banking reference", origin);
             Spatial spatial = reference.GetRequired<Spatial>();
-            spatial.SetCartesianPosition(origin, new Timestamp(1, 0));
+            if (geographic)
+            {
+                spatial.SetEarthCenteredPosition(origin, new Timestamp(1, 0));
+            }
+            else
+            {
+                spatial.SetCartesianPosition(origin, new Timestamp(1, 0));
+            }
             reference.gameObject.AddComponent<Extrapolation>().enabled = false;
             reference.gameObject.AddComponent<Smoothing>().enabled = false;
             ReferenceFrame frame = new ReferenceFrame
             {
                 Space = geographic ? ReferenceSpace.Geographic : ReferenceSpace.Cartesian,
                 Coordinates = geographic ? CoordinateSystem.Unity : CoordinateSystem.NorthEastDown,
-                FollowedGhost = reference.Key
+                Source = SpatialSetup.Source(_realm, reference.Key)
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
-            _realm.InterpolationDelay = 0;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(0);
             Vector3[] offsets = { new Vector3(100, 0, 500), new Vector3(-100, 0, 500), new Vector3(10000, 0, 5000) };
             TestGhost[] targets = new TestGhost[offsets.Length];
             for (int index = 0; index < targets.Length; index++)
@@ -384,7 +395,9 @@ namespace Emas.Tests
                 Double3 displacement = geographic
                     ? location.ToEarthCenteredVector(new Double3(offset.x, offset.z, offset.y))
                     : new Double3(offset.z, offset.x, -offset.y);
-                targets[index] = _source.PublishPosition("side target " + index, origin + displacement);
+                targets[index] = geographic
+                    ? _source.PublishEarthCenteredPosition("side target " + index, origin + displacement)
+                    : _source.PublishPosition("side target " + index, origin + displacement);
             }
 
             // Step directly between large angles. Prediction must not be needed to apply an accepted attitude.
@@ -465,7 +478,7 @@ namespace Emas.Tests
             _realm.ReferenceFrame = frame;
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(-10, 2, 0), 0.001f);
-            AssertRotation(ghost.transform.rotation, frame.ToUnityRotation(rotation));
+            AssertRotation(ghost.transform.rotation, ProjectionTestValues.Local(_realm, frame).ToUnityRotation(rotation));
 
             _realm.ReferenceFrame = null;
             _realm.Update();
@@ -476,7 +489,7 @@ namespace Emas.Tests
             // Geographic angles need a Geographic reference. Hide incompatible input and recover when the reference is fixed.
             Spatial spatial = ghost.GetComponent<Spatial>();
             spatial.SetGeographicRotation(0, 0, 0);
-            ExpectedErrors.Verify(() => _realm.Update(), "InvalidOperationException: Geographic yaw/pitch/roll requires a Geographic reference frame");
+            _realm.Update();
             Assert.That(spatial.IsInRange, Is.False);
             AssertPosition(ghost.transform.position, new Vector3(1000, 2, 10), 0.001f);
             spatial.SetSourceRotation(rotation);
@@ -575,9 +588,10 @@ namespace Emas.Tests
             _source.PublishRotation("target", heading);
             ReferenceFrame frame = new ReferenceFrame
             {
-                FollowedGhost = ego.Key,
+                Source = SpatialSetup.Source(_realm, ego.Key),
                 Coordinates = CoordinateSystem.NorthEastDown
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             _realm.Update();
             AssertPosition(ego.transform.position, Vector3.zero);
@@ -587,8 +601,8 @@ namespace Emas.Tests
 
             _source.RemoveEntity("ego");
             _realm.Update();
-            Assert.That(frame.IsReferenceAvailable, Is.False);
-            Assert.That(frame.Position, Is.EqualTo(origin));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).Position, Is.EqualTo(origin));
             AssertPosition(target.transform.position, new Vector3(-10, 0, 0));
             AssertRotation(target.transform.rotation, Quaternion.identity);
         }
@@ -606,7 +620,8 @@ namespace Emas.Tests
             TestGhost ego = _source.PublishEarthCenteredPosition("ego", new GeoPosition(0, 0, 0).ToEarthCentered());
             TestGhost target = _source.PublishEarthCenteredPosition("target", new GeoPosition(0, 0, 10).ToEarthCentered());
             _source.PublishRotation("target", Quaternion.identity);
-            frame.FollowedGhost = ego.Key;
+            frame.Source = SpatialSetup.Source(_realm, ego.Key);
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.Update();
             View view = _realm.Manifest(target);
             Assert.That(view, Is.Not.Null);
@@ -623,17 +638,17 @@ namespace Emas.Tests
             // Keep the last valid reference when its position becomes unusable or its Ghost disappears.
             ego.GetComponent<Spatial>().SetEarthCenteredPosition(new Double3(double.MaxValue, double.MaxValue, double.MaxValue));
             _realm.Update();
-            Assert.That(frame.IsReferenceAvailable, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
             AssertPosition(target.transform.position, projected, 1);
             _source.RemoveEntity("ego");
             _realm.Update();
-            Assert.That(frame.IsReferenceAvailable, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
             AssertPosition(target.transform.position, projected, 1);
 
             // A new Ghost with the same key restores following without replacing the target's view.
             TestGhost replacement = _source.PublishEarthCenteredPosition("ego", new GeoPosition(0, 0, 0).ToEarthCentered());
             _realm.Update();
-            Assert.That(frame.IsReferenceAvailable, Is.True);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
             AssertPosition(target.transform.position, new Vector3(0, 10, 0));
             AssertRotation(target.transform.rotation, Quaternion.identity);
             Assert.That(ActiveView(target), Is.SameAs(view));
@@ -742,10 +757,11 @@ namespace Emas.Tests
             ReferenceFrame frame = new ReferenceFrame
             {
                 Space = ReferenceSpace.Geographic,
-                FollowedGhost = new Key("references", SpatialKind, "ego"),
+                Source = SpatialSetup.Source(_realm, new Key("references", SpatialKind, "ego")),
                 FollowRotation = false,
                 MaxDistance = 5000
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             GeographicReading targetReading = new GeographicReading
             {
@@ -757,14 +773,14 @@ namespace Emas.Tests
             };
             Presence target = targets.Arrive("target", targetReading);
             Assert.That(_realm.Manifest(target), Is.Null);
-            Assert.That(frame.HasPosition, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).HasPosition, Is.False);
             Presence reference = references.Arrive("ego", referenceReading);
             _realm.Update();
 
             // Expected positions come from PROJ, with east/north/up reordered to Unity's east/up/north.
             AssertPosition(target.Root.transform.position, new Vector3(13.575955788316f, 9.999975872273f, 11.127827524704f));
             AssertPosition(reference.Root.transform.position, Vector3.zero);
-            Assert.That(frame.IsReferenceAvailable, Is.True);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
             View view = _realm.Manifest(target);
             Assert.That(view, Is.Not.Null);
             Double3 storedTarget = target.Root.GetComponent<Spatial>().Position;
@@ -790,7 +806,7 @@ namespace Emas.Tests
             AssertPosition(target.Root.transform.position, bankedOffset);
             AssertRotation(reference.Root.transform.rotation, Quaternion.identity);
             Assert.That(referenceSpatial.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
-            Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).RotationSpace, Is.EqualTo(RotationSpace.Geographic));
             Quaternion retainedAttitude = referenceSpatial.Rotation;
             Assert.Throws<ArgumentOutOfRangeException>(() => referenceSpatial.SetGeographicRotation(0, double.NaN, 0));
             Assert.That(referenceSpatial.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
@@ -808,7 +824,7 @@ namespace Emas.Tests
             frame.Coordinates = CoordinateSystem.Unity;
             referenceSpatial.SetSourceRotation(Quaternion.identity);
             _realm.Update();
-            Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.Source));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).RotationSpace, Is.EqualTo(RotationSpace.Source));
             AssertPosition(target.Root.transform.position, new Vector3(6.787977894133f, 4.999993968840f, 5.563909085825f));
             // Keep these sources alive. The application owns them, and Presence does not keep them alive.
             GC.KeepAlive(targetReading);
@@ -858,10 +874,11 @@ namespace Emas.Tests
             // The followed ECEF rotation and another target's local rotation must use the same reference.
             TestGhost local = _source.PublishEarthCenteredPosition("local", spatial.Position);
             _source.PublishRotation("local", Quaternion.identity);
-            frame.FollowedGhost = target.Key;
+            frame.Source = SpatialSetup.Source(_realm, target.Key);
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             frame.FollowRotation = true;
             _realm.Update();
-            Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.EarthCentered));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).RotationSpace, Is.EqualTo(RotationSpace.EarthCentered));
             AssertRotation(target.transform.rotation, Quaternion.identity);
             AssertRotation(local.transform.rotation, Quaternion.AngleAxis(-90, Vector3.forward));
             Assert.That(ActiveView(target), Is.SameAs(view));
@@ -870,7 +887,7 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.identity);
             _realm.Update();
             Assert.That(spatial.RotationSpace, Is.EqualTo(RotationSpace.Source));
-            Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.Source));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).RotationSpace, Is.EqualTo(RotationSpace.Source));
             AssertRotation(target.transform.rotation, Quaternion.identity);
             AssertRotation(local.transform.rotation, Quaternion.identity);
         }
@@ -1033,12 +1050,12 @@ namespace Emas.Tests
         public void RealmProcessingDistance_BypassesDistantMotionAndRecoversAtTheBoundary(bool geographic)
         {
             RegisterView();
-            Assert.That(_realm.PoseProcessingDistance, Is.Null);
-            _realm.PoseProcessingDistance = 100;
+            Assert.That(SpatialSetup.For(_realm).ProcessingDistance, Is.Null);
+            SpatialSetup.For(_realm).ProcessingDistance = 100;
             foreach (double invalid in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
             {
-                Assert.Throws<ArgumentOutOfRangeException>(() => _realm.PoseProcessingDistance = invalid);
-                Assert.That(_realm.PoseProcessingDistance, Is.EqualTo(100));
+                Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).ProcessingDistance = invalid);
+                Assert.That(SpatialSetup.For(_realm).ProcessingDistance, Is.EqualTo(100));
             }
 
             // The predicted reference lies outside its own processing radius; following must still process it.
@@ -1062,15 +1079,17 @@ namespace Emas.Tests
             ReferenceFrame frame = new ReferenceFrame
             {
                 Space = geographic ? ReferenceSpace.Geographic : ReferenceSpace.Cartesian,
-                FollowedGhost = reference.Key,
-                PredictionTime = 0.1f,
+                Source = SpatialSetup.Source(_realm, reference.Key),
+
                 UnityPosition = new Vector3(50, 20, -30),
                 UnityRotation = Quaternion.Euler(5, 40, -10),
                 MaxDistance = 2000
             };
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             _realm.Update();
-            Assert.That(frame.DistanceTo(referenceSpatial.Position), Is.GreaterThan(150));
+            Assert.That(ProjectionTestValues.Local(_realm, frame).DistanceTo(referenceSpatial.Position), Is.GreaterThan(150));
             AssertPosition(reference.transform.position, frame.UnityPosition);
             AssertRotation(reference.transform.rotation, frame.UnityRotation);
 
@@ -1083,11 +1102,11 @@ namespace Emas.Tests
             Spatial[] poses = { distant, control };
             for (int index = 0; index < poses.Length; index++)
             {
-                SetDistancePose(poses[index], frame.Position + new Double3(500, 0, 0), Quaternion.identity, time, geographic);
+                SetDistancePose(poses[index], ProjectionTestValues.Source(_realm, frame).Position + new Double3(500, 0, 0), Quaternion.identity, time, geographic);
                 Extrapolation prediction = poses[index].gameObject.AddComponent<Extrapolation>();
                 prediction.Strategy = index == 0 ? limitedModel : controlModel;
                 poses[index].gameObject.AddComponent<PacketCorrection>().Duration = 0.25f;
-                prediction.PredictionTime = 0.1f;
+                SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
                 prediction.MaximumExtrapolation = 0.1f;
                 if (geographic)
                 {
@@ -1113,9 +1132,9 @@ namespace Emas.Tests
             Assert.That(view, Is.Not.Null);
 
             // New distant packets bypass both buffered playback and the very slow filters.
-            _realm.InterpolationDelay = 0.15f;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(0.15f);
             time = new Timestamp(11, 0);
-            SetDistancePose(distant, frame.Position + new Double3(700, 0, 0), Quaternion.Euler(30, 80, 10), time, geographic);
+            SetDistancePose(distant, ProjectionTestValues.Source(_realm, frame).Position + new Double3(700, 0, 0), Quaternion.Euler(30, 80, 10), time, geographic);
             _realm.Update();
             Assert.That(distant.TryGetObservedUnityPose(out observed), Is.True);
             AssertPosition(distant.transform.position, observed.position, 0.01f);
@@ -1125,22 +1144,22 @@ namespace Emas.Tests
             Assert.That(distant.IsInRange, Is.True);
 
             // The raw point exactly on the boundary is processed even if prediction places it farther out.
-            _realm.InterpolationDelay = 0;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(0);
             time = new Timestamp(12, 0);
-            Double3 boundary = frame.Position + new Double3(100, 0, 0);
+            Double3 boundary = ProjectionTestValues.Source(_realm, frame).Position + new Double3(100, 0, 0);
             SetDistancePose(distant, boundary, Quaternion.Euler(0, 50, 0), time, geographic);
             for (int pass = 0; pass < 2; pass++)
             {
                 _realm.Update();
                 Assert.That(limitedModel.Calls, Is.GreaterThan(0));
-                Double3 actual = frame.ToSimulationPosition(distant.transform.position);
-                double duration = Math.Min(0.1d, Math.Max(0d, _realm.ProjectedTime.Value.ElapsedSince(time)));
+                Double3 actual = ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(distant.transform.position);
+                double duration = Math.Min(0.1d, Math.Max(0d, SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(time)));
                 Assert.That(Double3.Distance(actual, boundary + new Double3(200d * duration, 0, 0)), Is.LessThan(0.01));
             }
 
             // Leaving again immediately discards packet correction, smoothing and settings-transition offsets.
             limitedModel.Calls = 0;
-            SetDistancePose(distant, frame.Position + new Double3(100.01, 0, 0), Quaternion.Euler(0, -60, 0), new Timestamp(13, 0), geographic);
+            SetDistancePose(distant, ProjectionTestValues.Source(_realm, frame).Position + new Double3(100.01, 0, 0), Quaternion.Euler(0, -60, 0), new Timestamp(13, 0), geographic);
             _realm.Update();
             Assert.That(distant.TryGetObservedUnityPose(out observed), Is.True);
             AssertPosition(distant.transform.position, observed.position, 0.01f);
@@ -1149,21 +1168,21 @@ namespace Emas.Tests
             Assert.That(distant.GetComponent<Extrapolation>().enabled, Is.True);
             Assert.That(distant.GetComponent<Spatial>().HasVelocity, Is.True);
             Assert.That(distant.GetComponent<Smoothing>().PositionHalfLife, Is.EqualTo(10));
-            Assert.That(otherAnchor.Realm.PoseProcessingDistance, Is.EqualTo(100));
+            Assert.That(SpatialSetup.For(otherAnchor.Realm).ProcessingDistance, Is.EqualTo(100));
             AssertPosition(reference.transform.position, frame.UnityPosition);
 
-            _realm.PoseProcessingDistance = null;
+            SpatialSetup.For(_realm).ProcessingDistance = null;
             _realm.Update();
             Assert.That(limitedModel.Calls, Is.GreaterThan(0));
             Assert.That(controlModel.Calls, Is.GreaterThan(0));
-            double sharedDuration = Math.Min(0.1d, Math.Max(0d, _realm.ProjectedTime.Value.ElapsedSince(new Timestamp(13, 0))));
-            Assert.That(Double3.Distance(frame.ToSimulationPosition(distant.transform.position),
+            double sharedDuration = Math.Min(0.1d, Math.Max(0d, SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(new Timestamp(13, 0))));
+            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(distant.transform.position),
                 distant.Position + new Double3(200d * sharedDuration, 0, 0)), Is.LessThan(0.01));
 
             if (!geographic)
             {
                 // Without a reference, source zero defines the radius rather than the Anchor scene transform.
-                _realm.PoseProcessingDistance = 100;
+                SpatialSetup.For(_realm).ProcessingDistance = 100;
                 _realm.ReferenceFrame = null;
                 limitedModel.Calls = 0;
                 _realm.Update();
@@ -1172,7 +1191,7 @@ namespace Emas.Tests
                 AssertPosition(distant.transform.position, observed.position);
             }
             _realm.Dispose();
-            Assert.Throws<ObjectDisposedException>(() => _realm.PoseProcessingDistance = 100);
+            Assert.Throws<ObjectDisposedException>(() => SpatialSetup.For(_realm).ProcessingDistance = 100);
         }
 
         /// <summary>
@@ -1214,19 +1233,20 @@ namespace Emas.Tests
         public void FollowedGhost_WaitsForPositionThenResolvesDuringPublicationUpdate()
         {
             RegisterView();
-            ReferenceFrame frame = new ReferenceFrame { FollowedGhost = new Key("simulation", SpatialKind, "reference") };
+            ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference")) };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             TestGhost remote = _source.PublishPosition("remote", new Double3(1020, 0, 0));
             _source.PublishRotation("reference", Quaternion.identity);
             _realm.Update();
-            Assert.That(frame.HasPosition, Is.False);
-            Assert.That(frame.IsReferenceAvailable, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).HasPosition, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
             Assert.That(_realm.Manifest(remote), Is.Null);
 
             _source.NextUpdate = () => _source.PublishPosition("reference", new Double3(1000, 0, 0));
             _realm.Update();
-            Assert.That(frame.HasPosition, Is.True);
-            Assert.That(frame.IsReferenceAvailable, Is.True);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).HasPosition, Is.True);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
             AssertPosition(remote.transform.position, new Vector3(20, 0, 0));
             Assert.That(ActiveView(remote), Is.Not.Null);
         }
@@ -1239,15 +1259,16 @@ namespace Emas.Tests
         {
             ReferenceFrame frame = new ReferenceFrame
             {
-                FollowedGhost = new Key("simulation", SpatialKind, "reference"),
+                Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference")),
                 UnityPosition = new Vector3(2, 0, 3)
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             TestGhost reference = _source.PublishPosition("reference", new Double3(1000, 0, 0));
             _source.PublishRotation("reference", Quaternion.Euler(0, 90, 0));
             TestGhost remote = _source.PublishPosition("remote", new Double3(1000, 0, 20));
             _realm.Update();
-            Assert.That(frame.IsReferenceAvailable, Is.True);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
             AssertPosition(reference.transform.position, frame.UnityPosition);
             AssertRotation(reference.transform.rotation, frame.UnityRotation);
             Vector3 retainedPosition = remote.transform.position;
@@ -1255,8 +1276,8 @@ namespace Emas.Tests
 
             _source.RemoveEntity("reference");
             _realm.Update();
-            Assert.That(frame.IsReferenceAvailable, Is.False);
-            Assert.That(frame.HasPosition, Is.True);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).HasPosition, Is.True);
             AssertPosition(remote.transform.position, retainedPosition);
             AssertRotation(remote.transform.rotation, retainedRotation);
 
@@ -1264,7 +1285,7 @@ namespace Emas.Tests
             _source.PublishRotation("reference", Quaternion.identity);
             _realm.Update();
             Assert.That(replacement, Is.Not.SameAs(reference));
-            Assert.That(frame.IsReferenceAvailable, Is.True);
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
             AssertPosition(remote.transform.position, frame.UnityPosition + new Vector3(0, 0, 18));
         }
 
@@ -1279,8 +1300,9 @@ namespace Emas.Tests
             _anchor.AddDetector(referenceSource);
             _realm.ReferenceFrame = new ReferenceFrame
             {
-                FollowedGhost = new Key("simulation", SpatialKind, "reference")
+                Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference"))
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             TestGhost remote = null;
             EnableProbe rootProbe = null;
             _source.NextUpdate = () =>
@@ -1557,8 +1579,9 @@ namespace Emas.Tests
             ReferenceFrame frame = new ReferenceFrame
             {
                 Space = ReferenceSpace.Geographic,
-                FollowedGhost = new Key("simulation", SpatialKind, "reference")
+                Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference"))
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             TestGhost reference = _source.PublishEarthCenteredPosition("reference", origin.ToEarthCentered());
             Spatial spatial = reference.GetComponent<Spatial>();
@@ -1585,19 +1608,19 @@ namespace Emas.Tests
             Vector3 offset = new Vector3(2, 0, 0);
             partSpatial.Attach(reference.Key, offset);
             _realm.Update();
-            Assert.That(_realm.ProjectedTime, Is.Null, "An attached part's unused absolute timestamps must not drive the Realm clock.");
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.Null, "An attached part's unused absolute timestamps must not drive the Realm clock.");
 
             Double3 input = new GeoPosition(52.520058, 13.404954, 40).ToEarthCentered();
             spatial.SetEarthCenteredPosition(input);
             spatial.SetGeographicRotation(90, 0, 0);
             yield return AdvanceSmoothing(0.08);
-            Assert.That(Double3.Distance(frame.Position, origin.ToEarthCentered()), Is.GreaterThan(0));
-            Assert.That(Double3.Distance(frame.Position, input), Is.GreaterThan(0));
+            Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, origin.ToEarthCentered()), Is.GreaterThan(0));
+            Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, input), Is.GreaterThan(0));
             Assert.That(spatial.Position, Is.EqualTo(input));
-            Assert.That(Quaternion.Angle(Quaternion.identity, frame.Rotation), Is.GreaterThan(0).And.LessThan(90));
+            Assert.That(Quaternion.Angle(Quaternion.identity, ProjectionTestValues.Source(_realm, frame).Rotation), Is.GreaterThan(0).And.LessThan(90));
             AssertPosition(reference.transform.position, frame.UnityPosition);
             AssertRotation(reference.transform.rotation, frame.UnityRotation);
-            Assert.That(frame.TryToUnityPosition(target.GetComponent<Spatial>().Position, out Vector3 targetPosition), Is.True);
+            Assert.That(ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(target.GetComponent<Spatial>().Position, out Vector3 targetPosition), Is.True);
             AssertPosition(target.transform.position, targetPosition);
             AssertPosition(part.transform.position, reference.transform.position + reference.transform.rotation * offset);
 
@@ -1606,9 +1629,9 @@ namespace Emas.Tests
             spatial.SetGeographicRotation(180, 0, 0);
             _realm.Update();
             yield return AdvanceSmoothing(0.3);
-            AssertRotation(frame.Rotation, spatial.Rotation);
-            Assert.That(Double3.Distance(frame.Position, input), Is.GreaterThan(0), "Changing reference rotation keeps position smoothing history.");
-            Assert.That(frame.TryToUnityPosition(target.GetComponent<Spatial>().Position, out targetPosition), Is.True);
+            AssertRotation(ProjectionTestValues.Source(_realm, frame).Rotation, spatial.Rotation);
+            Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, input), Is.GreaterThan(0), "Changing reference rotation keeps position smoothing history.");
+            Assert.That(ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(target.GetComponent<Spatial>().Position, out targetPosition), Is.True);
             AssertPosition(target.transform.position, targetPosition);
             AssertPosition(part.transform.position, reference.transform.position + reference.transform.rotation * offset);
 
@@ -1617,8 +1640,8 @@ namespace Emas.Tests
             _realm.Update();
             spatial.SetGeographicRotation(270, 0, 0);
             yield return AdvanceSmoothing(0.04);
-            ReferenceFrame cardinalFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, Position = frame.Position };
-            Assert.That(cardinalFrame.TryToUnityPosition(target.GetComponent<Spatial>().Position, out targetPosition), Is.True);
+            ReferenceFrame cardinalFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, Position = ProjectionTestValues.Source(_realm, frame).Position };
+            Assert.That(ProjectionTestValues.Local(_realm, cardinalFrame).TryToUnityPosition(target.GetComponent<Spatial>().Position, out targetPosition), Is.True);
             AssertPosition(target.transform.position, targetPosition, 0.001f);
             frame.FollowRotation = true;
 
@@ -1636,7 +1659,7 @@ namespace Emas.Tests
             partSpatial.SetEarthCenteredPosition(input);
             partSpatial.Detach();
             _realm.Update();
-            Assert.That(frame.TryToUnityPosition(input, out Vector3 releasePosition), Is.True);
+            Assert.That(ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(input, out Vector3 releasePosition), Is.True);
             AssertPosition(part.transform.position, releasePosition);
             Assert.That(partModel.Calls, Is.GreaterThan(0), "Detaching resumes motion processing from current Spatial inputs.");
         }
@@ -1647,7 +1670,8 @@ namespace Emas.Tests
         {
             // Request views in arrival callbacks. All roots must already be at their final positions for this update.
             RegisterView(observeEnable: true);
-            ReferenceFrame frame = new ReferenceFrame { FollowedGhost = new Key("simulation", SpatialKind, "reference") };
+            ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference")) };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             TestGhost reference = null;
             TestGhost parent = null;
@@ -1660,12 +1684,12 @@ namespace Emas.Tests
             bool sourceRequestReturnedView = false;
             using (_realm.Query().OnAvailable(ghost =>
             {
-                Double3 referencePosition = frame.Position;
+                Double3 referencePosition = ProjectionTestValues.Source(_realm, frame).Position;
                 Vector3 parentPosition = parent.transform.position;
                 Vector3 leftPosition = left.transform.position;
                 Vector3 rightPosition = right.transform.position;
                 _realm.Manifest(ghost);
-                presentationChanged |= frame.Position != referencePosition
+                presentationChanged |= ProjectionTestValues.Source(_realm, frame).Position != referencePosition
                     || !parent.transform.position.Equals(parentPosition)
                     || !left.transform.position.Equals(leftPosition)
                     || !right.transform.position.Equals(rightPosition);
@@ -1712,7 +1736,7 @@ namespace Emas.Tests
             parentSpatial.SetCartesianPosition(new Double3(1020, 0, 0));
             parentSpatial.ResetPresentation(); // This standalone request deliberately teleports to the fresh pose.
             Assert.That(_realm.Manifest(parent), Is.SameAs(existingView));
-            Assert.That(frame.TryToUnityPosition(parentSpatial.Position, out Vector3 immediatePosition), Is.True);
+            Assert.That(ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(parentSpatial.Position, out Vector3 immediatePosition), Is.True);
             AssertPosition(parent.transform.position, immediatePosition);
         }
 
@@ -1833,7 +1857,7 @@ namespace Emas.Tests
             // Keep a future acceleration sample, but do not use it to predict from an older position.
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             _realm.ReferenceFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
-            _realm.InterpolationDelay = 0.1f;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(0.1f);
             TestGhost ghost = _source.Publish("Singer channels");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
@@ -1881,7 +1905,7 @@ namespace Emas.Tests
                 Coordinates = CoordinateSystem.NorthEastDown
             };
             _realm.ReferenceFrame = frame;
-            _realm.InterpolationDelay = representation == 1 ? 0.1f : 0;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(representation == 1 ? 0.1f : 0);
             TestGhost ghost = _source.Publish("body second order");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
@@ -1894,24 +1918,32 @@ namespace Emas.Tests
             Vector3 velocity = attitude * bodyVelocity;
             Vector3 acceleration = attitude * (bodyAcceleration + Vector3.Cross(rate, bodyVelocity));
             Timestamp time = new Timestamp(1000, 0);
-            spatial.SetCartesianPosition(frame.Position, time);
+            SetRepresentationPosition(spatial, representation, ProjectionTestValues.Source(_realm, frame).Position, time);
             if (representation == 2)
             {
-                spatial.SetEarthCenteredRotation(frame.ToEarthCenteredRotation(attitude), sampleTime: time);
+                spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(attitude, CoordinateSystem.NorthEastDown), sampleTime: time);
                 Vector3 worldRate = attitude * rate;
                 extrapolation.GetComponent<Spatial>().SetGeographicAngularVelocity(new Double3(-worldRate.x, -worldRate.z, -worldRate.y), origin, time);
             }
             else
             {
-                spatial.SetSourceRotation(frame.ToSimulationRotation(attitude), time);
+                spatial.SetSourceRotation(ProjectionTestValues.Local(_realm, frame).ToSimulationRotation(attitude), time);
                 extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(rate.x, rate.y, rate.z), CoordinateSystem.Unity, time);
             }
 
-            Double3 sourceVelocity = frame.ToSimulationPosition(velocity) - frame.Position;
-            Double3 sourceAcceleration = frame.ToSimulationPosition(acceleration) - frame.Position;
-            extrapolation.GetComponent<Spatial>().SetCartesianVelocity(sourceVelocity, time);
-            extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(sourceAcceleration, time);
-            _source.Publish("body clock").gameObject.AddComponent<Spatial>().SetCartesianPosition(frame.Position, new Timestamp(1002, 0));
+            Double3 sourceVelocity = ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(velocity) - ProjectionTestValues.Source(_realm, frame).Position;
+            Double3 sourceAcceleration = ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(acceleration) - ProjectionTestValues.Source(_realm, frame).Position;
+            if (representation == 0)
+            {
+                spatial.SetCartesianVelocity(sourceVelocity, time);
+                spatial.SetCartesianAcceleration(sourceAcceleration, time);
+            }
+            else
+            {
+                spatial.SetEarthCenteredVelocity(sourceVelocity, time);
+                spatial.SetEarthCenteredAcceleration(sourceAcceleration, time);
+            }
+            SetRepresentationPosition(_source.Publish("body clock").gameObject.AddComponent<Spatial>(), representation, ProjectionTestValues.Source(_realm, frame).Position, new Timestamp(1002, 0));
             _realm.Update();
 
             // Sum body velocity in many small steps to get an independent expected path.
@@ -1929,7 +1961,7 @@ namespace Emas.Tests
             AssertPosition(ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.004f);
             Quaternion expectedRotation = attitude * Quaternion.AngleAxis(rate.magnitude * extrapolation.MaximumExtrapolation * Mathf.Rad2Deg, rate.normalized);
             Assert.That(Quaternion.Angle(ghost.transform.rotation, expectedRotation), Is.LessThan(0.08f));
-            Assert.That(spatial.Position, Is.EqualTo(frame.Position));
+            Assert.That(spatial.Position, Is.EqualTo(ProjectionTestValues.Source(_realm, frame).Position));
             Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(sourceAcceleration));
         }
 
@@ -2039,7 +2071,7 @@ namespace Emas.Tests
             // Compare roots with and without Smoothing, using timestamps, delayed playback and arrival times.
             for (int mode = 0; mode < 3; mode++)
             {
-                _realm.InterpolationDelay = mode == 1 ? 0.05f : 0;
+                SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(mode == 1 ? 0.05f : 0);
                 TestGhost[] ghosts =
                 {
                     _source.Publish("continuous packets " + mode),
@@ -2100,7 +2132,7 @@ namespace Emas.Tests
             // Keep input poses and motion fixed. Change only the strategy and its settings-change blend.
             for (int mode = 0; mode < 3; mode++)
             {
-                _realm.InterpolationDelay = mode == 1 ? 0.1f : 0;
+                SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(mode == 1 ? 0.1f : 0);
                 TestGhost ghost = _source.Publish("strategies-" + mode);
                 Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
                 Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
@@ -2199,7 +2231,7 @@ namespace Emas.Tests
 
             // NoExtrapolation must still interpolate between stored poses.
             extrapolation.Strategy = new NoExtrapolation();
-            _realm.InterpolationDelay = 0.5f;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(0.5f);
             spatial.ResetPresentation();
             spatial.SetCartesianPosition(new Double3(16, 0, 0), new Timestamp(1002, 0));
             spatial.SetSourceRotation(Quaternion.Euler(0, 180, 0), new Timestamp(1002, 0));
@@ -2220,7 +2252,7 @@ namespace Emas.Tests
             DistanceExtrapolation model = new DistanceExtrapolation();
             spatial.gameObject.AddComponent<PacketCorrection>().Duration = 0.25f;
             extrapolation.Strategy = model;
-            extrapolation.PredictionTime = 0.2f;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.2f;
             extrapolation.MaximumExtrapolation = 1;
             Timestamp positionTime = new Timestamp(1000, 0);
             Timestamp rotationTime = new Timestamp(1000, 100000000);
@@ -2254,7 +2286,8 @@ namespace Emas.Tests
             Assert.That(replacement.Calls, Is.EqualTo(1));
 
             // Following must reuse the reference prediction when placing that same root.
-            _realm.ReferenceFrame = new ReferenceFrame { FollowedGhost = spatial.GetComponent<TestGhost>().Key };
+            _realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, spatial.GetComponent<TestGhost>().Key) };
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             Spatial peer = _source.Publish("single prediction peer").gameObject.AddComponent<Spatial>();
             peer.SetCartesianPosition(new Double3(40, 0, 0), positionTime);
             DistanceExtrapolation peerModel = new DistanceExtrapolation();
@@ -2284,7 +2317,7 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.identity, time);
             extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(10, 0, 0), time);
             extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(0, 1, 0), CoordinateSystem.Unity, time);
-            extrapolation.PredictionTime = 0.1f;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
             bool changed = false;
             ExtrapolationContext angular = default(ExtrapolationContext);
             extrapolation.Strategy = new HalfSpeedExtrapolation
@@ -2388,7 +2421,8 @@ namespace Emas.Tests
             Extrapolation extrapolation = reference.gameObject.AddComponent<Extrapolation>();
             extrapolation.MaximumExtrapolation = 0.1f;
             extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(4d * Math.PI, 0, 0));
-            ReferenceFrame frame = new ReferenceFrame { FollowedGhost = reference.Key };
+            ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, reference.Key) };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             Vector3 offset = new Vector3(3000, 700, 5000);
             TestGhost target = _source.PublishPosition("distant target", spatial.Position + new Double3(offset.x, offset.y, offset.z));
@@ -2408,7 +2442,7 @@ namespace Emas.Tests
                 double age = (before + after - receivedBefore - receivedAfter) * 0.5d;
                 Quaternion expected = Quaternion.AngleAxis((float)(-720d * Math.Min(age, extrapolation.MaximumExtrapolation)), Vector3.forward);
                 float tolerance = 0.1f + 720f * (float)(after - before + receivedAfter - receivedBefore);
-                Assert.That(Quaternion.Angle(frame.Rotation, expected), Is.LessThan(tolerance),
+                Assert.That(Quaternion.Angle(ProjectionTestValues.Source(_realm, frame).Rotation, expected), Is.LessThan(tolerance),
                     "Repeated cache reads must not restart angular prediction from zero age.");
                 Assert.That(Vector3.Angle(target.transform.position, Quaternion.Inverse(expected) * offset), Is.LessThan(tolerance));
                 AssertRotation(reference.transform.rotation, frame.UnityRotation);
@@ -2421,7 +2455,7 @@ namespace Emas.Tests
             spatial.SetSourceRotation(correction);
             _realm.Update();
             float correctionTolerance = 0.1f + 720f * (float)(Time.realtimeSinceStartupAsDouble - correctedAt);
-            Assert.That(Quaternion.Angle(frame.Rotation, correction), Is.LessThan(correctionTolerance),
+            Assert.That(Quaternion.Angle(ProjectionTestValues.Source(_realm, frame).Rotation, correction), Is.LessThan(correctionTolerance),
                 "A changed untimed attitude must refresh its own age without retaining the old capped lead.");
             Assert.That(spatial.RotationTime, Is.Null);
 
@@ -2429,13 +2463,14 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.identity);
             yield return new WaitForSecondsRealtime(0.04f);
             _realm.Update();
-            Assert.That(Quaternion.Angle(frame.Rotation, Quaternion.identity), Is.GreaterThan(10));
+            Assert.That(Quaternion.Angle(ProjectionTestValues.Source(_realm, frame).Rotation, Quaternion.identity), Is.GreaterThan(10));
             frame.Space = ReferenceSpace.Geographic;
             correctedAt = Time.realtimeSinceStartupAsDouble;
+            spatial.SetEarthCenteredPosition(spatial.Position);
             spatial.SetGeographicRotation(0, 0, 0);
             _realm.Update();
             correctionTolerance = 0.1f + 720f * (float)(Time.realtimeSinceStartupAsDouble - correctedAt);
-            Assert.That(Quaternion.Angle(frame.Rotation, Quaternion.identity), Is.LessThan(correctionTolerance));
+            Assert.That(Quaternion.Angle(ProjectionTestValues.Source(_realm, frame).Rotation, Quaternion.identity), Is.LessThan(correctionTolerance));
         }
 
         /// <summary>Timestamped entities use one estimated source clock, reject older pose/motion packets and refresh stationary sample age; behavior traits can be disabled independently.</summary>
@@ -2503,10 +2538,10 @@ namespace Emas.Tests
         public IEnumerator BufferedTimeline_InterpolatesBurstChannelsAndResetsWithTheSdkClock()
         {
             // Send several poses before rendering. Playback uses history while raw properties keep the newest input.
-            Assert.That(_realm.InterpolationDelay, Is.Zero);
-            Assert.Throws<ArgumentOutOfRangeException>(() => _realm.InterpolationDelay = -0.01f);
-            Assert.Throws<ArgumentOutOfRangeException>(() => _realm.InterpolationDelay = float.NaN);
-            Assert.Throws<ArgumentOutOfRangeException>(() => _realm.InterpolationDelay = float.PositiveInfinity);
+            Assert.That((SpatialSetup.For(_realm).Timing.Playback as BufferedInterpolation)?.Delay ?? 0, Is.Zero);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(-0.01f));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(float.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(float.PositiveInfinity));
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e9, 0, 0) };
             TestGhost ghost = _source.Publish("buffered");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
@@ -2529,7 +2564,7 @@ namespace Emas.Tests
             spatial.ResetPresentation();
 
             // Overflow the retained window before the recent pair so interpolation also crosses reused slots.
-            _realm.InterpolationDelay = 5;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(5);
             for (int index = 0; index < 200; index++)
             {
                 Timestamp older = new Timestamp(800 + index, 0);
@@ -2566,7 +2601,7 @@ namespace Emas.Tests
             AssertRotation(spatial.Rotation, latestRotation);
 
             // Reset SDK time, clear old samples and accept restarted timestamps immediately.
-            _realm.ResetSpatialTime();
+            SpatialSetup.For(_realm).ResetTime();
             Timestamp restarted = new Timestamp(0, 0);
             spatial.SetCartesianPosition(new Double3(1e9 + 50, 0, 0), restarted);
             spatial.SetSourceRotation(Quaternion.Euler(0, 90, 0), restarted);
@@ -2583,7 +2618,7 @@ namespace Emas.Tests
         [Test]
         public void BufferedTimeline_GeographicPeersShareTimeAndGapsRespectExtrapolationLimits()
         {
-            _realm.InterpolationDelay = 1;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(1);
             TestGhost reference = _source.Publish("reference");
             Spatial referenceSpatial = reference.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = reference.gameObject.AddComponent<Extrapolation>();
@@ -2599,11 +2634,12 @@ namespace Emas.Tests
             ReferenceFrame frame = new ReferenceFrame
             {
                 Space = ReferenceSpace.Geographic,
-                FollowedGhost = reference.Key,
+                Source = SpatialSetup.Source(_realm, reference.Key),
                 UnityPosition = new Vector3(7, 2, -3),
                 UnityRotation = Quaternion.Euler(0, 15, 0),
                 MaxDistance = 30
             };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             GeoPosition first = new GeoPosition(0, 0, 40);
             GeoPosition latest = new GeoPosition(0, 200.0 / (6378137.0 + 40) * 180 / Math.PI, 40);
@@ -2622,18 +2658,18 @@ namespace Emas.Tests
             Assert.That(referenceSpatial.IsInRange, Is.True,
                 "The buffered origin must stay visible when travel since its playback time exceeds the range limit.");
             Assert.That(peerSpatial.IsInRange, Is.True);
-            Assert.That(Double3.Distance(frame.Position, first.ToEarthCentered()), Is.InRange(90, 150));
-            Assert.That(Quaternion.Angle(Quaternion.identity, frame.Rotation), Is.InRange(0.9f, 1.5f));
+            Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, first.ToEarthCentered()), Is.InRange(90, 150));
+            Assert.That(Quaternion.Angle(Quaternion.identity, ProjectionTestValues.Source(_realm, frame).Rotation), Is.InRange(0.9f, 1.5f));
 
             TestGhost clock = _source.Publish("newer-clock");
             clock.gameObject.AddComponent<Spatial>().SetGeographicPosition(latest, new Timestamp(1010, 0));
             _realm.Update();
             Double3 capped = latest.ToEarthCentered() + latest.ToEarthCenteredVector(velocity) * extrapolation.MaximumExtrapolation;
-            Assert.That(Double3.Distance(frame.Position, capped), Is.LessThan(0.001));
+            Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, capped), Is.LessThan(0.001));
             Assert.That(extrapolation.GetComponent<Spatial>().HasAcceleration, Is.True,
                 "Accepted future acceleration must remain raw input without changing an earlier capped playback pose.");
-            AssertRotation(frame.Rotation, Quaternion.Euler(0, 2.05f, 0));
-            Assert.That(frame.TryToUnityPosition(peerSpatial.Position, out Vector3 heldPeer), Is.True);
+            AssertRotation(ProjectionTestValues.Source(_realm, frame).Rotation, Quaternion.Euler(0, 2.05f, 0));
+            Assert.That(ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(peerSpatial.Position, out Vector3 heldPeer), Is.True);
             AssertPosition(peer.transform.position, heldPeer, 0.001f);
             AssertPosition(reference.transform.position, frame.UnityPosition);
             AssertPosition(part.transform.position, reference.transform.position + reference.transform.rotation * partOffset);
@@ -2777,7 +2813,7 @@ namespace Emas.Tests
             Assert.That(spatial.PositionTime, Is.EqualTo(observationTime));
             Assert.That(extrapolation.GetComponent<Spatial>().Velocity, Is.EqualTo(new Double3(100, 0, 0)));
 
-            _realm.ResetSpatialTime();
+            SpatialSetup.For(_realm).ResetTime();
             void PublishMovingObservation(double seconds)
             {
                 Timestamp sampleTime = Timestamp.FromSeconds(1002 + seconds);
@@ -2822,10 +2858,10 @@ namespace Emas.Tests
             spatial.ResetPresentation();
             _realm.Update();
             Assert.That(ghost.transform.position.x, Is.EqualTo(lastObservation.X - origin + 3).Within(0.001));
-            ChangeAndAssertContinuity(() => _realm.InterpolationDelay = 2);
+            ChangeAndAssertContinuity(() => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(2));
             yield return AdvanceSmoothing(0.3);
             Assert.That(ghost.transform.position.x, Is.EqualTo(lastObservation.X - origin).Within(0.001));
-            ChangeAndAssertContinuity(() => _realm.InterpolationDelay = 0);
+            ChangeAndAssertContinuity(() => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(0));
             yield return AdvanceSmoothing(0.3);
             Assert.That(ghost.transform.position.x, Is.EqualTo(lastObservation.X - origin + 3).Within(0.001));
             Assert.That(spatial.Position, Is.EqualTo(lastObservation));
@@ -2841,21 +2877,22 @@ namespace Emas.Tests
             Extrapolation extrapolation = reference.gameObject.AddComponent<Extrapolation>();
             extrapolation.MaximumExtrapolation = 0.1f;
             reference.gameObject.AddComponent<Smoothing>().PositionHalfLife = 0.3f;
-            ReferenceFrame frame = new ReferenceFrame { FollowedGhost = reference.Key };
+            ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, reference.Key) };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             Spatial witness = _source.Publish("current clock").gameObject.AddComponent<Spatial>();
             TestGhost target = _source.PublishPosition("stationary target", new Double3(30, 0, 0));
             foreach (float delay in new[] { 0f, 0.1f })
             {
-                _realm.ResetSpatialTime();
-                _realm.InterpolationDelay = delay;
+                SpatialSetup.For(_realm).ResetTime();
+                SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(delay);
                 spatial.SetCartesianPosition(default(Double3), new Timestamp(0, 0));
                 spatial.SetSourceRotation(Quaternion.identity, new Timestamp(0, 0));
                 extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(100, 0, 0), new Timestamp(0, 0));
                 extrapolation.GetComponent<Spatial>().ClearAcceleration();
                 witness.SetCartesianPosition(default(Double3), new Timestamp(1, 0));
                 _realm.Update();
-                Assert.That(frame.Position.X, Is.EqualTo(10).Within(0.001));
+                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(10).Within(0.001));
 
                 // These positions and velocities describe the same period of constant acceleration.
                 // The new acceleration changes predicted movement without changing the position measurement error.
@@ -2870,9 +2907,9 @@ namespace Emas.Tests
                 _realm.Update();
                 double horizon = extrapolation.MaximumExtrapolation;
                 Double3 expected = position + velocity * horizon + acceleration * (0.5 * horizon * horizon);
-                Assert.That(Double3.Distance(frame.Position, expected), Is.LessThan(0.001),
+                Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, expected), Is.LessThan(0.001),
                     "A known maneuver must not acquire the position filter's half-life lag.");
-                Assert.That(frame.TryToUnityPosition(target.GetComponent<Spatial>().Position, out Vector3 expectedTarget), Is.True);
+                Assert.That(ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(target.GetComponent<Spatial>().Position, out Vector3 expectedTarget), Is.True);
                 AssertPosition(target.transform.position, expectedTarget, 0.001f);
                 AssertPosition(reference.transform.position, frame.UnityPosition);
                 Assert.That(spatial.Position, Is.EqualTo(position));
@@ -2884,10 +2921,10 @@ namespace Emas.Tests
                 extrapolation.GetComponent<Spatial>().SetCartesianVelocity(nextVelocity, nextTime);
                 extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(acceleration, nextTime);
                 _realm.Update();
-                Assert.That(frame.Position.Z, Is.LessThan(1), "Position noise must still be smoothed.");
+                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.Z, Is.LessThan(1), "Position noise must still be smoothed.");
                 expected = cleanPosition + nextVelocity * horizon + acceleration * (0.5 * horizon * horizon);
-                Assert.That(frame.Position.X, Is.EqualTo(expected.X).Within(0.001));
-                Assert.That(frame.Position.Y, Is.EqualTo(expected.Y).Within(0.001));
+                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(expected.X).Within(0.001));
+                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.Y, Is.EqualTo(expected.Y).Within(0.001));
             }
         }
 
@@ -2903,8 +2940,8 @@ namespace Emas.Tests
             Spatial witness = _source.Publish("current clock").gameObject.AddComponent<Spatial>();
             foreach (float delay in new[] { 0f, 0.01f })
             {
-                _realm.ResetSpatialTime();
-                _realm.InterpolationDelay = delay;
+                SpatialSetup.For(_realm).ResetTime();
+                SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(delay);
                 spatial.SetCartesianPosition(default(Double3), new Timestamp(2, 0));
                 spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1, 0));
                 spatial.SetSourceRotation(Quaternion.AngleAxis(40, new Vector3(1, 0, 1).normalized), new Timestamp(2, 0));
@@ -2967,25 +3004,25 @@ namespace Emas.Tests
             Extrapolation peerPrediction = peer.gameObject.AddComponent<Extrapolation>();
             ownshipPrediction.MaximumExtrapolation = 0.5f;
             peerPrediction.MaximumExtrapolation = 0.5f;
-            peerPrediction.PredictionTime = 0.4f;
-            ReferenceFrame frame = new ReferenceFrame { FollowedGhost = reference.GetComponent<Ghost>().Key };
+            ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, reference.GetComponent<Ghost>().Key) };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
-            Assert.That(frame.TimestampClock, Is.EqualTo(TimestampClock.Automatic));
-            Assert.That(frame.PredictionTime, Is.Zero);
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.PredictionTime = -0.1f);
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.PredictionTime = float.NaN);
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.PredictionTime = float.PositiveInfinity);
-            Assert.That(frame.PredictionTime, Is.Zero);
-            Assert.That(frame.ClockOffset, Is.Zero);
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.ClockOffset = double.NaN);
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.ClockOffset = double.PositiveInfinity);
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.ClockOffset = double.NegativeInfinity);
-            Assert.That(frame.ClockOffset, Is.Zero);
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.TimestampClock = (TimestampClock)999);
-            Assert.That(frame.TimestampClock, Is.EqualTo(TimestampClock.Automatic));
+            Assert.That(SpatialSetup.For(_realm).Timing.ClockMode, Is.EqualTo(TimestampClock.Automatic));
+            Assert.That(SpatialSetup.For(_realm).Timing.PredictionTime, Is.Zero);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.PredictionTime = -0.1f);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.PredictionTime = float.NaN);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.PredictionTime = float.PositiveInfinity);
+            Assert.That(SpatialSetup.For(_realm).Timing.PredictionTime, Is.Zero);
+            Assert.That(SpatialSetup.For(_realm).Timing.ClockOffset, Is.Zero);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.ClockOffset = double.NaN);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.ClockOffset = double.PositiveInfinity);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.ClockOffset = double.NegativeInfinity);
+            Assert.That(SpatialSetup.For(_realm).Timing.ClockOffset, Is.Zero);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.ClockMode = (TimestampClock)999);
+            Assert.That(SpatialSetup.For(_realm).Timing.ClockMode, Is.EqualTo(TimestampClock.Automatic));
 
-            Assert.That(_realm.ProjectedTime, Is.Null);
-            Assert.That(_realm.EstimatedPacketAge, Is.Null);
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.Null);
+            Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge, Is.Null);
 
             for (int index = 0; index < 35; index++)
             {
@@ -3004,18 +3041,18 @@ namespace Emas.Tests
                 double after = Time.realtimeSinceStartupAsDouble;
                 if (index > 15)
                 {
-                    Assert.That(_realm.EstimatedPacketAge.Value, Is.EqualTo(0.04d).Within(0.0025d),
+                    Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge.Value, Is.EqualTo(0.04d).Within(0.0025d),
                         "The diagnostic must report the reference's median receipt age, excluding peer ages, manual lead and isolated slow packets.");
-                    double projected = _realm.ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
+                    double projected = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
                     Assert.That(projected, Is.EqualTo((before + after) * 0.5d - started)
                         .Within(0.002d + after - before), "The median rejects isolated receipt-offset outliers and ignores the unrelated clock.");
                     Assert.That(peer.transform.position.x, Is.EqualTo(100).Within(0.01),
                         "Both aircraft must reach one simulation time despite different packet ages and peer forward settings.");
                 }
 
-                double? cachedAge = _realm.EstimatedPacketAge;
+                double? cachedAge = SpatialSetup.For(_realm).EstimatedPacketAge;
                 yield return new WaitForSecondsRealtime(0.01f);
-                Assert.That(_realm.EstimatedPacketAge, Is.EqualTo(cachedAge),
+                Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge, Is.EqualTo(cachedAge),
                     "Reading the cached diagnostic between projection passes must not advance packet age.");
             }
 
@@ -3024,22 +3061,22 @@ namespace Emas.Tests
             Timestamp originalReferenceTime = reference.PositionTime.Value;
             foreach (double offset in new[] { 0.08d, -0.025d, 0d })
             {
-                frame.ClockOffset = offset;
+                SpatialSetup.For(_realm).Timing.ClockOffset = offset;
                 Timestamp before = UnixTime(DateTime.UtcNow);
                 _realm.Update();
                 Timestamp after = UnixTime(DateTime.UtcNow);
-                double adjusted = _realm.ProjectedTime.Value.ElapsedSince(before);
+                double adjusted = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(before);
                 Assert.That(adjusted, Is.InRange(offset - 0.001d, offset + after.ElapsedSince(before) + 0.001d));
-                double projected = _realm.ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
-                Assert.That(_realm.ReferenceFrame.Position.X, Is.EqualTo(10d * projected).Within(0.01d));
+                double projected = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
+                Assert.That(ProjectionTestValues.Source(_realm).Position.X, Is.EqualTo(10d * projected).Within(0.01d));
                 Assert.That(peer.transform.position.x, Is.EqualTo(100).Within(0.01d));
                 Assert.That(reference.PositionTime, Is.EqualTo(originalReferenceTime), "Calibration must retain raw source timestamps.");
-                Assert.That(_realm.EstimatedPacketAge.Value, Is.EqualTo(0.044d + offset).Within(0.003d),
+                Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge.Value, Is.EqualTo(0.044d + offset).Within(0.003d),
                     "A calibration reset must use the cached reference's receipt age and apply clock correction once.");
             }
 
             // The reference's forward interval applies to all peers. Each entity still enforces its own cap.
-            frame.PredictionTime = 0.12f;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.12f;
             reference.ResetPresentation();
             peer.ResetPresentation();
             _realm.Update();
@@ -3047,43 +3084,46 @@ namespace Emas.Tests
             peerPrediction.MaximumExtrapolation = 0.01f;
             peer.ResetPresentation();
             _realm.Update();
-            Double3 capped = _realm.ReferenceFrame.ToSimulationPosition(peer.transform.position);
+            Double3 capped = ProjectionTestValues.Local(_realm).ToSimulationPosition(peer.transform.position);
             Assert.That(capped.X, Is.EqualTo(peer.Position.X + 0.1d).Within(0.001));
 
             // Changing the followed root discards its predecessor's median, including repeated cached observations.
-            frame.TimestampClock = TimestampClock.Unix;
-            _realm.ReferenceFrame.FollowedGhost = peer.GetComponent<Ghost>().Key;
+            SpatialSetup.For(_realm).Timing.ClockMode = TimestampClock.Unix;
+            _realm.ReferenceFrame.Source = SpatialSetup.Source(_realm, peer.GetComponent<Ghost>().Key);
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.4f;
             _realm.Update();
-            Assert.That(_realm.ProjectedTime.Value.ElapsedSince(peer.PositionTime.Value), Is.InRange(0.399d, 0.6d),
-                "The new followed Ghost's positive fallback must become the Realm's manual override.");
-            Assert.That(_realm.EstimatedPacketAge.Value, Is.EqualTo(0.09d).Within(0.003d));
-            _realm.ResetSpatialTime();
-            Assert.That(_realm.ProjectedTime, Is.Null);
-            Assert.That(_realm.EstimatedPacketAge, Is.Null);
-            peerPrediction.PredictionTime = 0;
-            frame.TimestampClock = TimestampClock.Simulation;
-            frame.ClockOffset = 0.25d;
-            frame.PredictionTime = 0.4f;
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(peer.PositionTime.Value), Is.InRange(0.399d, 0.6d),
+                "The explicit clock source and shared interval must select the new target.");
+            Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge.Value, Is.EqualTo(0.09d).Within(0.003d));
+            SpatialSetup.For(_realm).ResetTime();
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.Null);
+            Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge, Is.Null);
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0;
+            SpatialSetup.For(_realm).Timing.ClockMode = TimestampClock.Simulation;
+            SpatialSetup.For(_realm).Timing.ClockOffset = 0.25d;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.4f;
             peer.SetCartesianPosition(new Double3(4, 0, 0), new Timestamp(5, 123456789));
             _realm.Update();
-            Assert.That(_realm.EstimatedPacketAge, Is.Null, "Simulation-relative clocks cannot measure absolute delivery age.");
-            Assert.That(_realm.ProjectedTime.Value.Seconds, Is.EqualTo(5));
-            Assert.That(_realm.ProjectedTime.Value.Nanoseconds, Is.GreaterThanOrEqualTo(523456000));
-            Assert.That(_realm.ProjectedTime.Value.ElapsedSince(new Timestamp(5, 123456789)), Is.EqualTo(0.4d).Within(0.01d),
+            Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge, Is.Null, "Simulation-relative clocks cannot measure absolute delivery age.");
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.Seconds, Is.EqualTo(5));
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.Nanoseconds, Is.GreaterThanOrEqualTo(523456000));
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(new Timestamp(5, 123456789)), Is.EqualTo(0.4d).Within(0.01d),
                 "Simulation-relative alignment already absorbs clock origins and must ignore UTC calibration.");
             UnityEngine.Object.DestroyImmediate(peerPrediction);
             _realm.Update();
-            Assert.That(_realm.ProjectedTime.Value.ElapsedSince(new Timestamp(5, 123456789)), Is.EqualTo(0.4d).Within(0.01d),
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(new Timestamp(5, 123456789)), Is.EqualTo(0.4d).Within(0.01d),
                 "Reference timing must work without a followed Extrapolation trait.");
+            SpatialRuntime disposedRuntime = SpatialSetup.For(_realm);
             _realm.Dispose();
-            Assert.That(_realm.ProjectedTime, Is.Null);
-            Assert.That(_realm.EstimatedPacketAge, Is.Null);
+            Assert.That(disposedRuntime.ProjectedTime, Is.Null);
+            Assert.That(disposedRuntime.EstimatedPacketAge, Is.Null);
         }
 
-        /// <summary>The followed Ghost switches the whole Realm between manual receipt-based prediction and automatic Unix timing, including lower overrides, newer peer histories and per-entity caps.</summary>
+        /// <summary>Independent spatial timing switches between receipt-based prediction and automatic Unix alignment, preserving newer peer histories and per-entity caps.</summary>
         /// <returns>An iterator that changes timing modes while delivering delayed reference and peer observations.</returns>
         [UnityTest]
-        public IEnumerator FollowedPredictionTime_ReplacesAutomaticTimingAndZeroRestoresIt()
+        public IEnumerator SharedPredictionTime_ReplacesAutomaticTimingAndZeroRestoresIt()
         {
             Timestamp origin = UnixTime(DateTime.UtcNow.AddSeconds(-10));
             Spatial reference = _source.Publish("manual reference").gameObject.AddComponent<Spatial>();
@@ -3092,8 +3132,8 @@ namespace Emas.Tests
             Extrapolation peerPrediction = peer.gameObject.AddComponent<Extrapolation>();
             referencePrediction.MaximumExtrapolation = 0.5f;
             peerPrediction.MaximumExtrapolation = 0.5f;
-            peerPrediction.PredictionTime = 0.4f;
-            ReferenceFrame frame = new ReferenceFrame { FollowedGhost = reference.GetComponent<Ghost>().Key, FollowRotation = false };
+            ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, reference.GetComponent<Ghost>().Key), FollowRotation = false };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
 
             void Supply(Spatial spatial, Extrapolation prediction, Timestamp time, double separation)
@@ -3107,9 +3147,8 @@ namespace Emas.Tests
 
             foreach (float interval in new[] { 0.06f, 0.02f, 0f, 0.3f, 0f })
             {
-                referencePrediction.PredictionTime = interval;
-                // The override must replace both automatic age and an optional code lead.
-                frame.PredictionTime = interval > 0 ? 0.4f : 0;
+                // Shared timing replaces automatic compensation without depending on a geometric frame.
+                SpatialSetup.For(_realm).Timing.PredictionTime = interval;
                 DateTime created = DateTime.UtcNow.AddSeconds(-0.2d);
                 Timestamp sample = UnixTime(created);
                 double receivedBefore = Time.realtimeSinceStartupAsDouble;
@@ -3122,7 +3161,7 @@ namespace Emas.Tests
                 _realm.Update();
                 double receivedAfter = Time.realtimeSinceStartupAsDouble;
                 Timestamp utcAfter = UnixTime(DateTime.UtcNow);
-                Timestamp projected = _realm.ProjectedTime.Value;
+                Timestamp projected = SpatialSetup.For(_realm).ProjectedTime.Value;
                 if (interval > 0)
                 {
                     Assert.That(projected.ElapsedSince(sample),
@@ -3136,30 +3175,31 @@ namespace Emas.Tests
                 }
 
                 double target = projected.ElapsedSince(origin);
-                Assert.That(frame.Position.X, Is.EqualTo(100 * target).Within(0.02d));
+                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(100 * target).Within(0.02d));
                 Assert.That(peer.transform.position.x, Is.EqualTo(50).Within(0.03d),
-                    "A peer's own override must not split the shared timeline, even when its latest observation is newer than the manual target.");
+                    "A newer peer observation must remain on the shared selected timeline.");
                 AssertRotation(peer.transform.rotation, Quaternion.AngleAxis((float)(30 * target), Vector3.up));
-                Assert.That(_realm.EstimatedPacketAge.Value, Is.EqualTo(0.2d).Within(0.003d),
+                Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge.Value, Is.EqualTo(0.2d).Within(0.003d),
                     "Manual timing retains the measured packet age without applying it to the target.");
                 yield return new WaitForSecondsRealtime(0.01f);
             }
 
-            referencePrediction.PredictionTime = 0.3f;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.3f;
             peerPrediction.MaximumExtrapolation = 0.007f;
             reference.ResetPresentation();
             peer.ResetPresentation();
             _realm.Update();
-            Double3 capped = frame.ToSimulationPosition(peer.transform.position);
+            Double3 capped = ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(peer.transform.position);
             Assert.That(capped.X, Is.EqualTo(peer.Position.X + 0.7d).Within(0.02d));
 
             referencePrediction.enabled = false;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0;
             Timestamp beforeDisable = UnixTime(DateTime.UtcNow);
             _realm.Update();
             Timestamp afterDisable = UnixTime(DateTime.UtcNow);
-            Assert.That(_realm.ProjectedTime.Value.ElapsedSince(beforeDisable),
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(beforeDisable),
                 Is.InRange(-0.002d, afterDisable.ElapsedSince(beforeDisable) + 0.002d),
-                "Disabling the followed prediction trait must restore automatic clock timing.");
+                "Clearing the shared interval restores automatic clock timing independently of trait enablement.");
         }
 
         /// <summary>Motion-assisted angular smoothing follows constant turns without extra lead, while half-life filtering still reduces packet correction steps.</summary>
@@ -3177,7 +3217,7 @@ namespace Emas.Tests
                     Spatial reference = source.Publish("turn reference").gameObject.AddComponent<Spatial>();
                     Extrapolation referencePrediction = reference.gameObject.AddComponent<Extrapolation>();
                     referencePrediction.Strategy = strategy;
-                    Assert.That(referencePrediction.PredictionTime, Is.Zero);
+                    Assert.That(SpatialSetup.For(realm).Timing.PredictionTime, Is.Zero);
                     referencePrediction.MaximumExtrapolation = 0.3f;
                     Smoothing referenceSmoothing = reference.gameObject.AddComponent<Smoothing>();
                     referenceSmoothing.RotationHalfLife = 0.25f;
@@ -3191,7 +3231,8 @@ namespace Emas.Tests
                         predictions[index].MaximumExtrapolation = 0.3f;
                     }
                     peers[1].gameObject.AddComponent<Smoothing>().PositionHalfLife = 0.25f;
-                    realm.ReferenceFrame = new ReferenceFrame { FollowedGhost = reference.GetComponent<Ghost>().Key };
+                    realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(realm, reference.GetComponent<Ghost>().Key) };
+                    SpatialSetup.For(realm).Timing.ClockReference = realm.ReferenceFrame.Source;
                     double started = Time.realtimeSinceStartupAsDouble - 0.2d;
                     DateTime utcStarted = DateTime.UtcNow.AddSeconds(-0.2d);
                     double worstAngle = 0;
@@ -3213,17 +3254,17 @@ namespace Emas.Tests
                             predictions[index].GetComponent<Spatial>().SetCartesianVelocity(new Double3(20, 0, 0), peerStamp);
                         }
                         realm.Update();
-                        double projected = realm.ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
+                        double projected = SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
                         if (elapsed > 0.35d)
                         {
-                            worstAngle = Math.Max(worstAngle, Quaternion.Angle(realm.ReferenceFrame.Rotation,
+                            worstAngle = Math.Max(worstAngle, Quaternion.Angle(ProjectionTestValues.Source(realm).Rotation,
                                 Quaternion.AngleAxis((float)(100d * projected), Vector3.forward)));
                         }
                         if (elapsed > 0.56d)
                         {
                             for (int index = 0; index < peers.Length; index++)
                             {
-                                correction[index] = realm.ReferenceFrame.ToSimulationPosition(peers[index].transform.position).X - (500d + 20d * projected);
+                                correction[index] = ProjectionTestValues.Local(realm).ToSimulationPosition(peers[index].transform.position).X - (500d + 20d * projected);
                             }
                             break;
                         }
@@ -3251,7 +3292,8 @@ namespace Emas.Tests
             prediction.MaximumExtrapolation = 0.3f;
             Smoothing smoothing = reference.gameObject.AddComponent<Smoothing>();
             smoothing.RotationHalfLife = 0.2f;
-            _realm.ReferenceFrame = new ReferenceFrame { FollowedGhost = reference.GetComponent<Ghost>().Key };
+            _realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, reference.GetComponent<Ghost>().Key) };
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             double started = Time.realtimeSinceStartupAsDouble;
             DateTime utcStarted = DateTime.UtcNow;
             double worstSteadyError = 0;
@@ -3265,8 +3307,8 @@ namespace Emas.Tests
                 reference.SetCartesianPosition(default(Double3), stamp);
                 reference.SetSourceRotation(Quaternion.AngleAxis((float)(90d * captured + (elapsed > 1.3d ? 5 : 0)), Vector3.forward), stamp);
                 _realm.Update();
-                double projected = _realm.ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
-                double angle = Quaternion.Angle(_realm.ReferenceFrame.Rotation, Quaternion.AngleAxis((float)(90d * projected), Vector3.forward));
+                double projected = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
+                double angle = Quaternion.Angle(ProjectionTestValues.Source(_realm).Rotation, Quaternion.AngleAxis((float)(90d * projected), Vector3.forward));
                 if (elapsed > 1.1d && elapsed < 1.3d)
                 {
                     worstSteadyError = Math.Max(worstSteadyError, angle);
@@ -3324,16 +3366,16 @@ namespace Emas.Tests
                         {
                             predictions[variant, channel].MaximumExtrapolation = 0.2f;
                             predictions[variant, channel].Strategy = strategy;
-                            Assert.That(predictions[variant, channel].PredictionTime, Is.Zero);
-                            predictions[variant, channel].PredictionTime = variant == 0 ? 0 : 0.1f;
                         }
-                        realms[variant].ReferenceFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, FollowedGhost = reference.Key, PredictionTime = variant == 0 ? 0 : 0.1f };
+                        realms[variant].ReferenceFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, Source = SpatialSetup.Source(realms[variant], reference.Key) };
+                        SpatialSetup.For(realms[variant]).Timing.PredictionTime = variant == 0 ? 0 : 0.1f;
+                        SpatialSetup.For(realms[variant]).Timing.ClockReference = realms[variant].ReferenceFrame.Source;
                     }
 
-                    Assert.Throws<ArgumentOutOfRangeException>(() => predictions[1, 0].PredictionTime = -0.1f);
-                    Assert.Throws<ArgumentOutOfRangeException>(() => predictions[1, 0].PredictionTime = float.NaN);
-                    Assert.Throws<ArgumentOutOfRangeException>(() => predictions[1, 0].PredictionTime = float.PositiveInfinity);
-                    Assert.That(predictions[1, 0].PredictionTime, Is.EqualTo(0.1f));
+                    Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(realms[1]).Timing.PredictionTime = -0.1f);
+                    Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(realms[1]).Timing.PredictionTime = float.NaN);
+                    Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(realms[1]).Timing.PredictionTime = float.PositiveInfinity);
+                    Assert.That(SpatialSetup.For(realms[1]).Timing.PredictionTime, Is.EqualTo(0.1f));
                     double started = Time.realtimeSinceStartupAsDouble - 0.2d;
                     double elapsed;
                     do
@@ -3364,9 +3406,9 @@ namespace Emas.Tests
                                 maximumBearingError[variant] = Math.Max(maximumBearingError[variant],
                                     Vector3.Angle(expected, targets[variant].transform.position) - 180d * timing);
                                 maximumReferenceError[variant] = Math.Max(maximumReferenceError[variant],
-                                    Quaternion.Angle(expectedRotation, realms[variant].ReferenceFrame.Rotation) - 180d * timing);
+                                    Quaternion.Angle(expectedRotation, ProjectionTestValues.Source(realms[variant]).Rotation) - 180d * timing);
                                 maximumLinearError[variant] = Math.Max(maximumLinearError[variant],
-                                    Double3.Distance(expectedPosition, realms[variant].ReferenceFrame.ToSimulationPosition(targets[variant].transform.position)) - 20d * timing);
+                                    Double3.Distance(expectedPosition, ProjectionTestValues.Local(realms[variant]).ToSimulationPosition(targets[variant].transform.position)) - 20d * timing);
                             }
                         }
                         yield return new WaitForSecondsRealtime(1f / 60f);
@@ -3385,19 +3427,15 @@ namespace Emas.Tests
                     Assert.That(maximumLinearError[1], Is.LessThan(0.05d));
 
                     // A playback delay consumes lead first. The remaining 100 ms still compensates this stream.
-                    for (int channel = 0; channel < 2; channel++)
-                    {
-                        predictions[1, channel].PredictionTime = 0.15f;
-                    }
-                    realms[1].ReferenceFrame.PredictionTime = 0.15f;
-                    realms[1].InterpolationDelay = 0.05f;
+                    SpatialSetup.For(realms[1]).Timing.PredictionTime = 0.15f;
+                    SpatialSetup.For(realms[1]).Timing.Playback = new BufferedInterpolation(0.05f);
                     references[1].ResetPresentation();
                     targets[1].ResetPresentation();
                     double bufferedBefore = Time.realtimeSinceStartupAsDouble;
                     realms[1].Update();
                     double bufferedAfter = Time.realtimeSinceStartupAsDouble;
                     Quaternion current = Quaternion.AngleAxis((float)(-180d * ((bufferedBefore + bufferedAfter) * 0.5d - started)), Vector3.forward);
-                    Assert.That(Quaternion.Angle(current, realms[1].ReferenceFrame.Rotation),
+                    Assert.That(Quaternion.Angle(current, ProjectionTestValues.Source(realms[1]).Rotation),
                         Is.LessThan(0.25d + 180d * (bufferedAfter - bufferedBefore)));
 
                     // Compensation must respect the horizon and stop entirely when its trait is disabled.
@@ -3408,10 +3446,10 @@ namespace Emas.Tests
                     references[1].ResetPresentation();
                     targets[1].ResetPresentation();
                     realms[1].Update();
-                    Assert.That(Quaternion.Angle(references[1].Rotation, realms[1].ReferenceFrame.Rotation), Is.EqualTo(7.2d).Within(0.05d));
-                    Assert.That(Double3.Distance(targets[1].Position, realms[1].ReferenceFrame.ToSimulationPosition(targets[1].transform.position)),
+                    Assert.That(Quaternion.Angle(references[1].Rotation, ProjectionTestValues.Source(realms[1]).Rotation), Is.EqualTo(7.2d).Within(0.05d));
+                    Assert.That(Double3.Distance(targets[1].Position, ProjectionTestValues.Local(realms[1]).ToSimulationPosition(targets[1].transform.position)),
                         Is.EqualTo(0.8d).Within(0.01d));
-                    realms[1].InterpolationDelay = 0;
+                    SpatialSetup.For(realms[1]).Timing.Playback = new BufferedInterpolation(0);
                     for (int channel = 0; channel < 2; channel++)
                     {
                         predictions[1, channel].enabled = false;
@@ -3419,20 +3457,19 @@ namespace Emas.Tests
                     references[1].ResetPresentation();
                     targets[1].ResetPresentation();
                     realms[1].Update();
-                    AssertRotation(realms[1].ReferenceFrame.Rotation, references[1].Rotation);
+                    AssertRotation(ProjectionTestValues.Source(realms[1]).Rotation, references[1].Rotation);
                     Assert.That(Double3.Distance(targets[1].Position,
-                        realms[1].ReferenceFrame.ToSimulationPosition(targets[1].transform.position)), Is.LessThan(0.01d));
+                        ProjectionTestValues.Local(realms[1]).ToSimulationPosition(targets[1].transform.position)), Is.LessThan(0.01d));
 
                     // A packet at SDK time 0.2 with 0.2 seconds of forward prediction targets time 0.4.
-                    realms[1].ResetSpatialTime();
+                    SpatialSetup.For(realms[1]).ResetTime();
                     Timestamp packetTime = new Timestamp(0, 200000000);
                     for (int channel = 0; channel < 2; channel++)
                     {
                         predictions[1, channel].enabled = true;
                         predictions[1, channel].MaximumExtrapolation = 0.5f;
-                        predictions[1, channel].PredictionTime = 0.2f;
                     }
-                    realms[1].ReferenceFrame.PredictionTime = 0.2f;
+                    SpatialSetup.For(realms[1]).Timing.PredictionTime = 0.2f;
                     double packetReceivedBefore = Time.realtimeSinceStartupAsDouble;
                     references[1].SetGeographicRotation(0, 0, 36, packetTime);
                     double packetReceivedAfter = Time.realtimeSinceStartupAsDouble;
@@ -3455,14 +3492,14 @@ namespace Emas.Tests
                     double maximumTarget = 0.4d + packetAfter - packetReceivedBefore;
                     double target = (minimumTarget + maximumTarget) * 0.5d;
                     double uncertainty = (maximumTarget - minimumTarget) * 0.5d;
-                    Assert.That(Quaternion.Angle(realms[1].ReferenceFrame.Rotation,
+                    Assert.That(Quaternion.Angle(ProjectionTestValues.Source(realms[1]).Rotation,
                         Quaternion.AngleAxis((float)(-180d * target), Vector3.forward)),
                         Is.LessThan(0.25d + 180d * uncertainty),
-                        strategy.GetType().Name + "; projected=" + realms[1].ProjectedTime
+                        strategy.GetType().Name + "; projected=" + SpatialSetup.For(realms[1]).ProjectedTime
                         + "; expected=" + minimumTarget + " to " + maximumTarget);
                     Double3 expectedPacketPosition = origin.ToEarthCentered()
                         + origin.ToEarthCenteredVector(new Double3(2d + 10d * (target - 0.2d), 2000, 0));
-                    Assert.That(Double3.Distance(expectedPacketPosition, realms[1].ReferenceFrame.ToSimulationPosition(targets[1].transform.position)),
+                    Assert.That(Double3.Distance(expectedPacketPosition, ProjectionTestValues.Local(realms[1]).ToSimulationPosition(targets[1].transform.position)),
                         Is.LessThan(0.02d + 10d * uncertainty));
                 }
                 finally
@@ -3489,11 +3526,11 @@ namespace Emas.Tests
             Quaternion attitude = Quaternion.Euler(15, 25, -20);
             foreach (CoordinateSystem coordinates in new[] { CoordinateSystem.Unity, CoordinateSystem.NorthEastDown })
             {
-                _realm.ResetSpatialTime();
+                SpatialSetup.For(_realm).ResetTime();
                 ReferenceFrame frame = new ReferenceFrame { Coordinates = coordinates, Position = default(Double3) };
                 _realm.ReferenceFrame = frame;
                 spatial.SetCartesianPosition(default(Double3), sampleTime);
-                spatial.SetSourceRotation(frame.ToSimulationRotation(attitude), sampleTime);
+                spatial.SetSourceRotation(ProjectionTestValues.Local(_realm, frame).ToSimulationRotation(attitude), sampleTime);
                 extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(0, Math.PI / 2, 0), sampleTime: sampleTime);
                 witness.SetCartesianPosition(default(Double3), new Timestamp(3, 0));
                 _realm.Update();
@@ -3507,13 +3544,13 @@ namespace Emas.Tests
             GeoPosition origin = new GeoPosition(52, 13, 40);
             foreach (bool earthCentered in new[] { false, true })
             {
-                _realm.ResetSpatialTime();
+                SpatialSetup.For(_realm).ResetTime();
                 ReferenceFrame frame = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
                 _realm.ReferenceFrame = frame;
                 spatial.SetGeographicPosition(origin, sampleTime);
                 if (earthCentered)
                 {
-                    spatial.SetEarthCenteredRotation(frame.ToEarthCenteredRotation(attitude), sampleTime: sampleTime);
+                    spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(attitude, CoordinateSystem.NorthEastDown), sampleTime: sampleTime);
                 }
                 else
                 {
@@ -3553,7 +3590,7 @@ namespace Emas.Tests
             Timestamp sampleTime = new Timestamp(2, 0);
             foreach (RotationSpace space in new[] { RotationSpace.Source, RotationSpace.Geographic, RotationSpace.EarthCentered })
             {
-                _realm.ResetSpatialTime();
+                SpatialSetup.For(_realm).ResetTime();
                 ReferenceFrame frame = new ReferenceFrame
                 {
                     Space = ReferenceSpace.Geographic,
@@ -3566,7 +3603,7 @@ namespace Emas.Tests
                 spatial.SetGeographicPosition(position, sampleTime);
                 if (space == RotationSpace.Source)
                 {
-                    spatial.SetSourceRotation(frame.ToSimulationRotation(attitude), sampleTime);
+                    spatial.SetSourceRotation(ProjectionTestValues.Local(_realm, frame).ToSimulationRotation(attitude), sampleTime);
                 }
                 else if (space == RotationSpace.Geographic)
                 {
@@ -3574,7 +3611,7 @@ namespace Emas.Tests
                 }
                 else
                 {
-                    spatial.SetEarthCenteredRotation(frame.ToEarthCenteredRotation(attitude, CoordinateSystem.EastNorthUp),
+                    spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(attitude, CoordinateSystem.EastNorthUp),
                         CoordinateSystem.EastNorthUp, sampleTime);
                 }
 
@@ -3616,8 +3653,8 @@ namespace Emas.Tests
             Spatial witness = _source.Publish("current angular clock").gameObject.AddComponent<Spatial>();
             foreach (float delay in new[] { 0f, 0.1f })
             {
-                _realm.ResetSpatialTime();
-                _realm.InterpolationDelay = delay;
+                SpatialSetup.For(_realm).ResetTime();
+                SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(delay);
                 spatial.SetCartesianPosition(default(Double3), new Timestamp(2, 0));
                 // Keep a later zero rate as raw input, but predict using the rate available at the rotation time.
                 spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1, 0));
@@ -3660,7 +3697,7 @@ namespace Emas.Tests
                 extrapolation.enabled = true;
 
                 // Clock reset accepts restarted timestamps. Filter reset keeps supplied rates.
-                _realm.ResetSpatialTime();
+                SpatialSetup.For(_realm).ResetTime();
                 spatial.SetCartesianPosition(default(Double3), new Timestamp(0, 0));
                 spatial.SetSourceRotation(Quaternion.identity, new Timestamp(0, 0));
                 extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(0, 0, Math.PI / 2), sampleTime: new Timestamp(0, 0));
@@ -3690,7 +3727,8 @@ namespace Emas.Tests
         [Test]
         public void TimestampedExtrapolation_EstimatesMotionAndRecoversFromClockRestart()
         {
-            ReferenceFrame frame = new ReferenceFrame { FollowedGhost = new Key("simulation", SpatialKind, "reference") };
+            ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference")) };
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             TestGhost reference = _source.Publish("reference");
             Spatial spatial = reference.gameObject.AddComponent<Spatial>();
@@ -3704,16 +3742,16 @@ namespace Emas.Tests
             spatial.SetCartesianPosition(new Double3(1e9 + 10, 0, 0), new Timestamp(1001, 0));
             _realm.Update();
             Assert.That(extrapolation.GetComponent<Spatial>().HasVelocity, Is.False, "SDK velocity is optional.");
-            Assert.That(frame.Position.X, Is.EqualTo(1e9 + 12.5).Within(0.001));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(1e9 + 12.5).Within(0.001));
             AssertPosition(reference.transform.position, Vector3.zero);
             AssertPosition(target.transform.position, new Vector3(7.5f, 0, 0), 0.001f);
 
-            _realm.ResetSpatialTime();
+            SpatialSetup.For(_realm).ResetTime();
             spatial.SetCartesianPosition(new Double3(1e9 + 4, 0, 0), new Timestamp(0, 0));
             targetSpatial.SetCartesianPosition(new Double3(1e9 + 20, 0, 0), new Timestamp(0, 0));
             _realm.Update();
             Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(0, 0)));
-            Assert.That(frame.Position.X, Is.EqualTo(1e9 + 4).Within(0.001));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(1e9 + 4).Within(0.001));
             AssertPosition(reference.transform.position, Vector3.zero);
             AssertPosition(target.transform.position, new Vector3(16, 0, 0), 0.001f);
         }
@@ -3745,7 +3783,8 @@ namespace Emas.Tests
                         target.gameObject.AddComponent<Smoothing>().PositionHalfLife = 0.08f;
                     }
 
-                    ReferenceFrame frame = new ReferenceFrame { FollowedGhost = reference.Key };
+                    ReferenceFrame frame = new ReferenceFrame { Source = SpatialSetup.Source(realm, reference.Key) };
+                    SpatialSetup.For(realm).Timing.ClockReference = frame.Source;
                     realm.ReferenceFrame = frame;
                     double started = Time.realtimeSinceStartupAsDouble;
 
@@ -3760,7 +3799,7 @@ namespace Emas.Tests
 
                     Deliver(0, Timestamp.FromSeconds(0));
                     realm.Update();
-                    double previousPosition = frame.Position.X;
+                    double previousPosition = ProjectionTestValues.Source(realm, frame).Position.X;
                     Timestamp? previousSampleTime = referenceSpatial.PositionTime;
                     bool movedWhileHeld = false;
 
@@ -3768,12 +3807,12 @@ namespace Emas.Tests
                     {
                         bool held = referenceSpatial.PositionTime.Equals(previousSampleTime);
                         realm.Update();
-                        Assert.That(frame.Position.X, Is.GreaterThanOrEqualTo(previousPosition - 0.0001),
+                        Assert.That(ProjectionTestValues.Source(realm, frame).Position.X, Is.GreaterThanOrEqualTo(previousPosition - 0.0001),
                             "Coherent forward motion must not rewind when a delayed packet arrives (smoothing variant " + variant + ").");
                         AssertPosition(reference.transform.position, frame.UnityPosition);
                         AssertPosition(target.transform.position, new Vector3(20, 0, 0), 0.001f);
-                        movedWhileHeld |= held && frame.Position.X > previousPosition + 0.0001;
-                        previousPosition = frame.Position.X;
+                        movedWhileHeld |= held && ProjectionTestValues.Source(realm, frame).Position.X > previousPosition + 0.0001;
+                        previousPosition = ProjectionTestValues.Source(realm, frame).Position.X;
                         previousSampleTime = referenceSpatial.PositionTime;
                     }
 
@@ -3869,7 +3908,8 @@ namespace Emas.Tests
                     {
                         reference.gameObject.AddComponent<Smoothing>();
                     }
-                    realms[variant].ReferenceFrame = new ReferenceFrame { Coordinates = axes, FollowedGhost = reference.Key };
+                    realms[variant].ReferenceFrame = new ReferenceFrame { Coordinates = axes, Source = SpatialSetup.Source(realms[variant], reference.Key) };
+                    SpatialSetup.For(realms[variant]).Timing.ClockReference = realms[variant].ReferenceFrame.Source;
                     for (int target = 0; target < worldTargets.Length; target++)
                     {
                         Vector3 point = worldTargets[target];
@@ -3896,7 +3936,7 @@ namespace Emas.Tests
                     Vector3 velocity = RotateTrajectory(initialVelocity, axis, angle);
                     Vector3 acceleration = Vector3.Cross(angular, velocity);
                     // Send the flight in north/east/down source axes with forward/right/down body rates.
-                    Quaternion rotation = conversion.ToSimulationRotation(Quaternion.AngleAxis((float)(angle * Mathf.Rad2Deg), axis));
+                    Quaternion rotation = ProjectionTestValues.Manual(conversion).ToSimulationRotation(Quaternion.AngleAxis((float)(angle * Mathf.Rad2Deg), axis));
                     Timestamp sampleTime = Timestamp.FromSeconds(1000d + observed);
                     for (int variant = 0; variant < realms.Length; variant++)
                     {
@@ -4012,7 +4052,7 @@ namespace Emas.Tests
         private IEnumerator AssertCubicPackets(int mode)
         {
             // Roots that share a strategy must still keep separate packet corrections.
-            _realm.InterpolationDelay = mode == 1 ? 0.1f : 0;
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(mode == 1 ? 0.1f : 0);
             TestGhost ghost = _source.Publish("cubic aircraft " + mode);
             TestGhost peer = _source.Publish("independent aircraft " + mode);
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
@@ -4090,7 +4130,7 @@ namespace Emas.Tests
             spatial.ResetPresentation();
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
-            _realm.ResetSpatialTime();
+            SpatialSetup.For(_realm).ResetTime();
             spatial.SetCartesianPosition(new Double3(5, 0, 0), new Timestamp(0, 0));
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(5, 0, 0));
@@ -4117,8 +4157,8 @@ namespace Emas.Tests
         private IEnumerator AssertBufferedManeuverPreservesMotion()
         {
             // Store a rapid maneuver followed by a large velocity that playback has not reached yet.
-            _realm.ResetSpatialTime();
-            _realm.InterpolationDelay = 1.05f;
+            SpatialSetup.For(_realm).ResetTime();
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(1.05f);
             TestGhost ghost = _source.Publish("buffered maneuver");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
@@ -4161,8 +4201,8 @@ namespace Emas.Tests
         /// <returns>An iterator that crosses an acceleration timestamp while the accepted velocity remains zero.</returns>
         private IEnumerator AssertBufferedAccelerationPreservesVelocityTimeline()
         {
-            _realm.ResetSpatialTime();
-            _realm.InterpolationDelay = 0.01f;
+            SpatialSetup.For(_realm).ResetTime();
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(0.01f);
             TestGhost ghost = _source.Publish("buffered gap");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
@@ -4198,8 +4238,8 @@ namespace Emas.Tests
             Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(acceleration),
                 "Later acceleration stays accepted input without advancing an earlier pose's gap model or smoothing motion.");
 
-            _realm.ResetSpatialTime();
-            _realm.InterpolationDelay = 1.05f;
+            SpatialSetup.For(_realm).ResetTime();
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(1.05f);
             extrapolation.enabled = false;
             spatial.SetCartesianPosition(position, positionTime);
             spatial.SetCartesianPosition(position, new Timestamp(3, 0));
@@ -4235,6 +4275,18 @@ namespace Emas.Tests
         /// <param name="yaw">The source heading in degrees.</param>
         /// <param name="offset">The peer's offset in the reference body's Unity axes.</param>
         /// <param name="sampleTime">The original SDK observation time shared by the channels.</param>
+        private static void SetRepresentationPosition(Spatial spatial, int representation, Double3 position, Timestamp time)
+        {
+            if (representation == 0)
+            {
+                spatial.SetCartesianPosition(position, time);
+            }
+            else
+            {
+                spatial.SetEarthCenteredPosition(position, time);
+            }
+        }
+
         private static void PublishBufferedGeographicPair(Spatial reference, Spatial peer, GeoPosition position,
             double yaw, Vector3 offset, Timestamp sampleTime)
         {
@@ -4242,7 +4294,7 @@ namespace Emas.Tests
             source.SetGeographicRotation(yaw, 0, 0);
             reference.SetGeographicPosition(position, sampleTime);
             reference.SetGeographicRotation(yaw, 0, 0, sampleTime);
-            peer.SetGeographicPosition(source.ToGeographicPosition(offset), sampleTime);
+            peer.SetGeographicPosition(ProjectionTestValues.Manual(source).ToGeographicPosition(offset), sampleTime);
             peer.SetGeographicRotation(yaw, 0, 0, sampleTime);
         }
 
@@ -4255,8 +4307,8 @@ namespace Emas.Tests
         private IEnumerator AssertLatePacketsPreserveCappedMotion(Spatial spatial, Extrapolation extrapolation,
             Spatial clock, float interpolationDelay)
         {
-            _realm.ResetSpatialTime();
-            _realm.InterpolationDelay = interpolationDelay;
+            SpatialSetup.For(_realm).ResetTime();
+            SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(interpolationDelay);
             const double speed = 560d * 1852d / 3600d;
             Timestamp latest = new Timestamp(1000, 0);
             void Publish(double observedSeconds)
@@ -4288,7 +4340,7 @@ namespace Emas.Tests
 
                 _realm.Update();
                 Double3 expected = spatial.Position + extrapolation.GetComponent<Spatial>().Velocity * extrapolation.MaximumExtrapolation;
-                Double3 presented = _realm.ReferenceFrame.ToSimulationPosition(spatial.transform.position);
+                Double3 presented = ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position);
                 maximumError = Math.Max(maximumError, Double3.Distance(presented, expected));
                 updates++;
             }
@@ -4303,7 +4355,7 @@ namespace Emas.Tests
 
             Double3 heldPosition = spatial.Position;
             Double3 heldTarget = heldPosition + extrapolation.GetComponent<Spatial>().Velocity * extrapolation.MaximumExtrapolation;
-            Double3 heldPresentation = _realm.ReferenceFrame.ToSimulationPosition(spatial.transform.position);
+            Double3 heldPresentation = ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position);
             double initialError = Double3.Distance(heldPresentation, heldTarget);
             double holdDeadline = Time.realtimeSinceStartupAsDouble + 0.12;
             do
@@ -4314,7 +4366,7 @@ namespace Emas.Tests
                 Assert.That(spatial.PositionTime, Is.EqualTo(latest));
                 Assert.That(spatial.Position, Is.EqualTo(heldPosition));
                 Assert.That(spatial.IsInRange, Is.True);
-                Double3 presented = _realm.ReferenceFrame.ToSimulationPosition(spatial.transform.position);
+                Double3 presented = ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position);
                 Assert.That(Double3.Distance(presented, heldTarget), Is.LessThanOrEqualTo(initialError + 0.001),
                     "Holding an already capped packet may settle the remaining correction but must not keep integrating velocity.");
             }

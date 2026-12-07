@@ -309,10 +309,11 @@ namespace Emas.Editor.Tests
             serialized.FindProperty("_automaticViews").boolValue = false;
             serialized.FindProperty("_limitPoseProcessing").boolValue = true;
             serialized.FindProperty("_poseProcessingDistance").doubleValue = 250;
-            serialized.FindProperty("_useReferenceFrame").boolValue = true;
-            serialized.FindProperty("_limitDistance").boolValue = true;
-            serialized.FindProperty("_maxDistance").doubleValue = 2000;
+            SerializedObject frameSettings = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            frameSettings.FindProperty("_limitDistance").boolValue = true;
+            frameSettings.FindProperty("_maxDistance").doubleValue = 2000;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
             setup.StartRealm();
             setup.Realm.Update();
@@ -321,7 +322,7 @@ namespace Emas.Editor.Tests
             {
                 Ghost ghost = (Ghost)setup.Realm.Query().InAnchor(id).Single();
                 Assert.That(ghost.GetComponentInChildren<View>(true), Is.Null);
-                Assert.That(ghost.Anchor.Realm.PoseProcessingDistance, Is.EqualTo(250));
+                Assert.That(SpatialSetup.For(ghost.Anchor.Realm).ProcessingDistance, Is.EqualTo(250));
             }
 
             Ghost manualGhost = (Ghost)setup.Realm.Query().InAnchor("first").Single();
@@ -333,6 +334,7 @@ namespace Emas.Editor.Tests
             serialized.Update();
             serialized.FindProperty("_automaticViews").boolValue = true;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             yield return null;
             foreach (Ghost ghost in setup.Realm.Query())
             {
@@ -344,6 +346,7 @@ namespace Emas.Editor.Tests
             serialized.Update();
             serialized.FindProperty("_automaticViews").boolValue = false;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             yield return null;
             CreateAnchor(setup, "later");
             yield return null;
@@ -352,45 +355,48 @@ namespace Emas.Editor.Tests
             Assert.That(manualGhost.GetComponentInChildren<View>(), Is.SameAs(manualView));
             serialized.Update();
             serialized.FindProperty("_automaticViews").boolValue = true;
-            serialized.FindProperty("_maxDistance").doubleValue = 500;
+            frameSettings.FindProperty("_maxDistance").doubleValue = 500;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             yield return null;
             Assert.That(later.GetComponentInChildren<View>().gameObject.name, Is.EqualTo("realm view"));
             Assert.That(setup.Realm.ReferenceFrame.MaxDistance, Is.EqualTo(500));
 
             // Live distance authoring is independent of view requests and survives Undo, Redo and restart.
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.EqualTo(250));
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(250));
             Undo.IncrementCurrentGroup();
             serialized.Update();
             serialized.FindProperty("_poseProcessingDistance").doubleValue = 125;
             serialized.ApplyModifiedProperties();
             Undo.FlushUndoRecordObjects();
             yield return null;
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.EqualTo(125));
-            setup.Realm.PoseProcessingDistance = 90;
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(125));
+            SpatialSetup.For(setup.Realm).ProcessingDistance = 90;
             setup.Realm.ReferenceFrame.MaxDistance = 400;
             yield return null;
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.EqualTo(90), "Unchanged authoring settings must preserve direct runtime Realm edits.");
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(90), "Unchanged authoring settings must preserve direct runtime Realm edits.");
             Assert.That(setup.Realm.ReferenceFrame.MaxDistance, Is.EqualTo(400));
             Undo.PerformUndo();
             yield return null;
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.EqualTo(250));
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(250));
             Undo.PerformRedo();
             yield return null;
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.EqualTo(125));
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(125));
             serialized.Update();
             serialized.FindProperty("_limitPoseProcessing").boolValue = false;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             yield return null;
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.Null);
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.Null);
             serialized.Update();
             serialized.FindProperty("_limitPoseProcessing").boolValue = true;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             yield return null;
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.EqualTo(125));
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(125));
             setup.StopRealm();
             setup.StartRealm();
-            Assert.That(setup.Realm.PoseProcessingDistance, Is.EqualTo(125));
+            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(125));
             Undo.ClearUndo(setup);
         }
 
@@ -422,8 +428,7 @@ namespace Emas.Editor.Tests
         public void SerializedCoordinates_ValidateAndConfigureReference()
         {
             RealmSetup setup = CreateRealm();
-            SerializedObject serialized = new SerializedObject(setup);
-            serialized.FindProperty("_useReferenceFrame").boolValue = true;
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
             SerializedProperty coordinates = serialized.FindProperty("_coordinates");
             coordinates.FindPropertyRelative("_right").intValue = (int)Axis.PositiveY;
             coordinates.FindPropertyRelative("_up").intValue = (int)Axis.NegativeY;
@@ -439,9 +444,9 @@ namespace Emas.Editor.Tests
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
             ReferenceFrame frame = setup.Realm.ReferenceFrame;
-            Assert.That(frame.TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position), Is.True);
+            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position), Is.True);
             Assert.That(position, Is.EqualTo(new Vector3(3, -5, 2)));
-            Assert.That(Quaternion.Angle(frame.ToUnityRotation(Quaternion.AngleAxis(90, Vector3.forward)),
+            Assert.That(Quaternion.Angle(FrameProjection(setup.Realm).ToUnityRotation(Quaternion.AngleAxis(90, Vector3.forward)),
                 Quaternion.AngleAxis(90, Vector3.up)), Is.LessThan(0.05f));
         }
 
@@ -452,8 +457,7 @@ namespace Emas.Editor.Tests
         public void SerializedGeographicReference_ValidatesAndUsesWgs84Origin()
         {
             RealmSetup setup = CreateRealm();
-            SerializedObject serialized = new SerializedObject(setup);
-            serialized.FindProperty("_useReferenceFrame").boolValue = true;
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
             serialized.FindProperty("_referenceSpace").intValue = (int)ReferenceSpace.Geographic;
             SerializedProperty geographic = serialized.FindProperty("_geographicPosition");
             geographic.FindPropertyRelative("_latitudeDegrees").doubleValue = 91;
@@ -471,7 +475,7 @@ namespace Emas.Editor.Tests
             setup.StartRealm();
             ReferenceFrame frame = setup.Realm.ReferenceFrame;
             Assert.That(frame.Space, Is.EqualTo(ReferenceSpace.Geographic));
-            Assert.That(frame.TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position), Is.True);
+            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position), Is.True);
             Assert.That(Vector3.Distance(position, new Vector3(3, 6, 5)), Is.LessThan(0.0001f));
         }
 
@@ -486,8 +490,7 @@ namespace Emas.Editor.Tests
             RealmSetup setup = CreateRealm();
             AnchorSetup anchor = CreateAnchor(setup, "world");
             anchor.GetComponent<InspectorProvider>().Factory = () => new SpatialDetector();
-            SerializedObject serialized = new SerializedObject(setup);
-            serialized.FindProperty("_useReferenceFrame").boolValue = true;
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
             serialized.FindProperty("_followGhost").boolValue = true;
             serialized.FindProperty("_referenceAnchorId").stringValue = "world";
             serialized.FindProperty("_referenceKind").FindPropertyRelative("_id").stringValue = TestKind.Id;
@@ -501,10 +504,19 @@ namespace Emas.Editor.Tests
             IGhost traffic;
             Assert.That(setup.Realm.TryGetGhost(new Key("world", TestKind, "ego"), out ego), Is.True);
             Assert.That(setup.Realm.TryGetGhost(new Key("world", TestKind, "traffic"), out traffic), Is.True);
-            Assert.That(setup.Realm.ReferenceFrame.FollowedGhost, Is.EqualTo(ego.Key));
-            Assert.That(setup.Realm.ReferenceFrame.IsReferenceAvailable, Is.True);
+            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, ego.Key)));
+            Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
             Assert.That(((Ghost)ego).transform.position.sqrMagnitude, Is.LessThan(0.000001f));
             Assert.That(((Ghost)traffic).transform.position.x, Is.EqualTo(20.25f).Within(0.0001f));
+
+            ISpatialSource firstSource = setup.Realm.ReferenceFrame.Source;
+            setup.StopRealm();
+            setup.StartRealm();
+            setup.Realm.Update();
+            Assert.That(setup.Realm.ReferenceFrame.Source, Is.Not.SameAs(firstSource));
+            Assert.That(setup.Realm.ReferenceFrame.Source,
+                Is.SameAs(SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "ego"))));
+            Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
         }
 
         /// <summary>
@@ -519,8 +531,7 @@ namespace Emas.Editor.Tests
             SetBlueprint(setup, CreateBlueprint("runtime reference view"));
             AnchorSetup anchor = CreateAnchor(setup, "world");
             anchor.GetComponent<InspectorProvider>().Factory = () => new SpatialDetector();
-            SerializedObject serialized = new SerializedObject(setup);
-            serialized.FindProperty("_useReferenceFrame").boolValue = true;
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
             serialized.FindProperty("_followGhost").boolValue = true;
             serialized.FindProperty("_unityPosition").vector3Value = new Vector3(5, 6, 7);
             serialized.FindProperty("_unityRotation").quaternionValue = Quaternion.AngleAxis(90, Vector3.up);
@@ -538,9 +549,9 @@ namespace Emas.Editor.Tests
             realm.Update();
 
             ReferenceFrame frame = realm.ReferenceFrame;
-            Assert.That(frame.FollowedGhost, Is.Null);
+            Assert.That(frame.Source, Is.Null);
             Assert.That(frame.HasPosition, Is.False);
-            Assert.That(frame.IsReferenceAvailable, Is.False);
+            Assert.That(FrameSource(realm).IsAvailable, Is.False);
             Assert.That(realm.Query().Count, Is.EqualTo(2));
             Assert.That(realm.TryGetGhost(new Key("world", TestKind, "ego"), out IGhost ego), Is.True);
             Assert.That(realm.TryGetGhost(new Key("world", TestKind, "traffic"), out IGhost traffic), Is.True);
@@ -549,29 +560,33 @@ namespace Emas.Editor.Tests
             Assert.That(trafficRoot.GetComponentInChildren<View>(true), Is.Null);
 
             // Choose a reference after startup and check that the frame and views are reused.
-            frame.FollowedGhost = ego.Key;
+            frame.Source = SpatialSetup.Source(realm, ego.Key);
             realm.Update();
-            Assert.That(frame.IsReferenceAvailable, Is.True);
+            Assert.That(FrameSource(realm).IsAvailable, Is.True);
             Assert.That(Vector3.Distance(trafficRoot.transform.position, new Vector3(5, 6, -13.25f)), Is.LessThan(0.0001f));
             View view = trafficRoot.GetComponentInChildren<View>(true);
             Assert.That(view, Is.Not.Null);
-            Assert.That(frame.TryToUnityPosition(frame.Position + new Double3(0, 0, 1), out Vector3 up), Is.True);
+            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(FrameSource(realm).Position + new Double3(0, 0, 1), out Vector3 up), Is.True);
             Assert.That(Vector3.Distance(up, new Vector3(5, 7, 7)), Is.LessThan(0.0001f));
-            Assert.That(frame.TryToUnityPosition(frame.Position + new Double3(101, 0, 0), out Vector3 outside), Is.False);
+            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(FrameSource(realm).Position + new Double3(101, 0, 0), out Vector3 outside), Is.False);
 
-            frame.FollowedGhost = traffic.Key;
+            frame.Source = SpatialSetup.Source(realm, traffic.Key);
             // Switch the reference and check that the frame keeps its placement and range settings.
             realm.Update();
             Assert.That(realm.ReferenceFrame, Is.SameAs(frame));
             Assert.That(Vector3.Distance(trafficRoot.transform.position, frame.UnityPosition), Is.LessThan(0.0001f));
             Assert.That(trafficRoot.GetComponentInChildren<View>(true), Is.SameAs(view));
 
+            ISpatialSource runtimeOverride = frame.Source;
             setup.StopRealm();
             setup.StartRealm();
             setup.Realm.Update();
-            // Check that changing the running target leaves the prefab's saved target empty.
-            Assert.That(setup.Realm.ReferenceFrame.FollowedGhost, Is.Null);
+            // A runtime override is retained; its application chooses a source from the replacement Realm.
+            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(runtimeOverride));
             Assert.That(setup.Realm.ReferenceFrame.HasPosition, Is.False);
+            frame.Source = SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "traffic"));
+            setup.Realm.Update();
+            Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
         }
 
         /// <summary>
@@ -581,22 +596,71 @@ namespace Emas.Editor.Tests
         public void SerializedReferenceFrame_ConfiguredTargetRequiresAnchorAndKind()
         {
             RealmSetup setup = CreateRealm();
-            SerializedObject serialized = new SerializedObject(setup);
-            serialized.FindProperty("_useReferenceFrame").boolValue = true;
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            serialized.FindProperty("_referenceSpace").intValue = (int)ReferenceSpace.Geographic;
             serialized.FindProperty("_followGhost").boolValue = true;
             serialized.FindProperty("_referenceEntityId").stringValue = "ego";
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
             Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                Does.Contain("anchor ID and kind"));
+                Does.Contain("Anchor, Kind and entity identity"));
             Assert.That(setup.Realm, Is.Null);
 
             serialized.FindProperty("_referenceAnchorId").stringValue = "world";
             serialized.FindProperty("_referenceKind._id").stringValue = TestKind.Id;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
-            Assert.That(setup.Realm.ReferenceFrame.FollowedGhost, Is.EqualTo(new Key("world", TestKind, "ego")));
+            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "ego"))));
             Assert.That(setup.Realm.ReferenceFrame.HasPosition, Is.False);
+        }
+
+        /// <summary>Colocated Realm and Anchor frames select distinct hosts and release only their own registrations.</summary>
+        /// <returns>An iterator entering Play Mode for component enable and disable callbacks.</returns>
+        [UnityTest]
+        public IEnumerator ReferenceFrameComponents_SelectDistinctHostsAndPreserveRegistrationOwnership()
+        {
+            yield return new EnterPlayMode();
+            {
+                RealmSetup setup = CreateRealm();
+                InspectorProvider provider = setup.gameObject.AddComponent<InspectorProvider>();
+                provider.Factory = () => new PublishingDetector();
+                AnchorSetup anchor = setup.gameObject.AddComponent<AnchorSetup>();
+                using (SerializedObject settings = new SerializedObject(anchor))
+                {
+                    settings.FindProperty("_anchorId").stringValue = "combined hosts";
+                    settings.ApplyModifiedPropertiesWithoutUndo();
+                }
+                ReferenceFrameSetup outer = setup.gameObject.AddComponent<ReferenceFrameSetup>();
+                ReferenceFrameSetup local = setup.gameObject.AddComponent<ReferenceFrameSetup>();
+                setup.gameObject.SetActive(true);
+
+                // Both automatic targets select the Realm; choose Anchor explicitly to separate them.
+                Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
+                    Does.Contain("one enabled ReferenceFrameSetup"));
+                Assert.That(setup.Realm, Is.Null);
+                using (SerializedObject settings = new SerializedObject(local))
+                {
+                    settings.FindProperty("_target").intValue = (int)ReferenceFrameTarget.Anchor;
+                    settings.ApplyModifiedPropertiesWithoutUndo();
+                }
+                setup.StartRealm();
+                setup.Realm.Update();
+                Assert.That(setup.Realm.ReferenceFrame, Is.SameAs(outer.Frame));
+                Assert.That(anchor.Anchor.ReferenceFrame, Is.SameAs(local.Frame));
+
+                local.enabled = false;
+                Assert.That(anchor.Anchor.ReferenceFrame, Is.Null);
+                Assert.That(setup.Realm.ReferenceFrame, Is.SameAs(outer.Frame));
+                local.enabled = true;
+                outer.enabled = false;
+                Assert.That(setup.Realm.ReferenceFrame, Is.Null);
+                Assert.That(anchor.Anchor.ReferenceFrame, Is.SameAs(local.Frame));
+
+                setup.StopRealm();
+                setup.StartRealm();
+                Assert.That(setup.Realm.ReferenceFrame, Is.Null);
+                Assert.That(anchor.Anchor.ReferenceFrame, Is.SameAs(local.Frame));
+            }
         }
 
         /// <summary>
@@ -680,39 +744,44 @@ namespace Emas.Editor.Tests
             // Check that invalid visibility settings prevent the Realm from starting.
             RealmSetup setup = CreateRealm();
             SerializedObject settings = new SerializedObject(setup);
-            settings.FindProperty("_useReferenceFrame").boolValue = true;
-            settings.FindProperty("_limitDistance").boolValue = true;
-            settings.FindProperty("_maxDistance").doubleValue = 0;
+            SerializedObject frameSettings = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            frameSettings.FindProperty("_limitDistance").boolValue = true;
+            frameSettings.FindProperty("_maxDistance").doubleValue = 0;
             settings.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
             Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
                 Does.Contain("positive and finite"));
             Assert.That(setup.Realm, Is.Null);
 
             settings.Update();
-            settings.FindProperty("_maxDistance").doubleValue = double.PositiveInfinity;
+            frameSettings.FindProperty("_maxDistance").doubleValue = double.PositiveInfinity;
             settings.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
                 Does.Contain("positive and finite"));
             Assert.That(setup.Realm, Is.Null);
 
             settings.Update();
-            settings.FindProperty("_maxDistance").doubleValue = 100;
+            frameSettings.FindProperty("_maxDistance").doubleValue = 100;
             // Fix the range, then check invalid playback delays using the same setup.
             foreach (float invalidDelay in new[] { -0.1f, float.NaN })
             {
-                settings.FindProperty("_interpolationDelay").floatValue = invalidDelay;
+                settings.FindProperty("_playbackDelay").floatValue = invalidDelay;
                 settings.ApplyModifiedPropertiesWithoutUndo();
+                frameSettings.ApplyModifiedPropertiesWithoutUndo();
                 Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                    Does.Contain("interpolation delay"));
+                    Does.Contain("playback delay"));
                 Assert.That(setup.Realm, Is.Null);
             }
 
-            settings.FindProperty("_interpolationDelay").floatValue = 0.1f;
+            settings.FindProperty("_bufferedPlayback").boolValue = true;
+            settings.FindProperty("_playbackDelay").floatValue = 0.1f;
             // Start successfully and check that the Realm uses the delay saved through Unity.
             settings.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
-            Assert.That(setup.Realm.InterpolationDelay, Is.EqualTo(0.1f));
+            Assert.That(((BufferedInterpolation)SpatialSetup.For(setup.Realm).Timing.Playback).Delay, Is.EqualTo(0.1f));
         }
 
         /// <summary>
@@ -729,10 +798,11 @@ namespace Emas.Editor.Tests
                 realm.ReferenceFrame = new ReferenceFrame
                 {
                     Space = ReferenceSpace.Geographic,
-                    FollowedGhost = new Key("live tuning", TestKind, "serialized"),
+                    Source = SpatialSetup.Source(realm, new Key("live tuning", TestKind, "serialized")),
                     UnityPosition = new Vector3(7, 2, -3),
                     UnityRotation = Quaternion.Euler(0, 15, 0)
                 };
+                SpatialSetup.For(realm).Timing.ClockReference = realm.ReferenceFrame.Source;
                 realm.GetOrCreateAnchor("live tuning", source);
                 double started = Time.realtimeSinceStartupAsDouble;
                 // Move the source first so the filters have history, then stop source updates before editing settings.
@@ -751,20 +821,19 @@ namespace Emas.Editor.Tests
                 yield return HoldLiveTuningSample(realm, source, 0.18);
                 // Use the held pose for tuning checks, so ordinary motion before the
                 // prediction cap cannot be mistaken for movement caused by an edit.
-                Timestamp automaticTime = realm.ProjectedTime.Value;
+                Timestamp automaticTime = SpatialSetup.For(realm).ProjectedTime.Value;
                 double automaticCapturedAt = source.LastProjectionStarted;
-                AssertContinuousLiveTuning(realm, source, () => EditLiveTuning(source, "_predictionTime", 0.1f),
-                    "Editing the fallback during Play Mode with a timed reference");
-                Assert.That(source.Edited.GetComponent<Extrapolation>().PredictionTime, Is.EqualTo(0.1f));
-                Assert.That(realm.ReferenceFrame.PredictionTime, Is.Zero);
-                Timestamp manualTime = realm.ProjectedTime.Value;
+                AssertContinuousLiveTuning(realm, source, () => SpatialSetup.For(realm).Timing.PredictionTime = 0.1f,
+                    "Editing shared timing during Play Mode with an explicit clock reference");
+                Assert.That(SpatialSetup.For(realm).Timing.PredictionTime, Is.EqualTo(0.1f));
+                Timestamp manualTime = SpatialSetup.For(realm).ProjectedTime.Value;
                 double manualCapturedAt = source.LastProjectionStarted;
                 double manualInterval = manualTime.ElapsedSince(source.ObservedTime) - (manualCapturedAt - heldReceiptBefore);
                 Assert.That(manualInterval, Is.InRange(0.1d - (heldReceiptAfter - heldReceiptBefore) - 0.002d, 0.102d),
-                    "The followed Ghost's live fallback edit must select manual timing for the Realm.");
-                EditLiveTuning(source, "_predictionTime", 0);
-                AssertLiveTuningUpdate(realm, source, "Returning the fallback to automatic clock timing");
-                Assert.That(realm.ProjectedTime.Value.ElapsedSince(automaticTime) - (source.LastProjectionStarted - automaticCapturedAt),
+                    "The independent timing edit must select the shared manual interval.");
+                SpatialSetup.For(realm).Timing.PredictionTime = 0;
+                AssertLiveTuningUpdate(realm, source, "Returning shared timing to automatic clock alignment");
+                Assert.That(SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(automaticTime) - (source.LastProjectionStarted - automaticCapturedAt),
                     Is.EqualTo(0d).Within(0.005d), "Zero must restore the original automatic clock baseline.");
 
                 AssertContinuousLiveTuning(realm, source, () =>
@@ -985,7 +1054,6 @@ namespace Emas.Editor.Tests
                 Assert.That(restoredSmoothing.PositionHalfLife, Is.EqualTo(0.15f));
                 Assert.That(restoredSmoothing.RotationHalfLife, Is.EqualTo(0.03f));
                 Assert.That(restoredExtrapolation.MaximumExtrapolation, Is.EqualTo(0.2f));
-                Assert.That(restoredExtrapolation.PredictionTime, Is.EqualTo(0.1f));
                 Assert.That(restoredExtrapolation.Strategy, Is.TypeOf<CoordinatedTurnExtrapolation>());
                 CoordinatedTurnExtrapolation restoredStrategy = (CoordinatedTurnExtrapolation)restoredExtrapolation.Strategy;
                 Assert.That(contents.GetComponent<PacketCorrection>().Duration, Is.EqualTo(0.12f));
@@ -1151,11 +1219,11 @@ namespace Emas.Editor.Tests
         private static void AssertLiveTuningTarget(Realm realm, LiveTuningDetector source, float horizon, bool checkRotation = true)
         {
             Double3 target = source.ObservedPosition + source.ObservedVelocity * horizon;
-            Assert.That(Double3.Distance(realm.ReferenceFrame.Position, target), Is.LessThan(0.1),
+            Assert.That(Double3.Distance(FrameSource(realm).Position, target), Is.LessThan(0.1),
                 "Live settings must converge to their new extrapolation behavior instead of retaining the previous offset.");
             if (checkRotation)
             {
-                Assert.That(Quaternion.Angle(realm.ReferenceFrame.Rotation, source.PredictedRotation(horizon)), Is.LessThan(0.1),
+                Assert.That(Quaternion.Angle(FrameSource(realm).Rotation, source.PredictedRotation(horizon)), Is.LessThan(0.1),
                     "Live rotation settings must converge without retaining a permanent presentation offset.");
             }
         }
@@ -1168,7 +1236,7 @@ namespace Emas.Editor.Tests
         {
             double started = Time.realtimeSinceStartupAsDouble;
             double sampleStarted = source.ObservedTime.ElapsedSince(default(Timestamp));
-            Double3 position = realm.ReferenceFrame.Position;
+            Double3 position = FrameSource(realm).Position;
             Double3 observed = source.ObservedPosition;
             int index = 0;
             do
@@ -1180,7 +1248,7 @@ namespace Emas.Editor.Tests
             }
             while (Time.realtimeSinceStartupAsDouble - started < 0.12);
 
-            Assert.That(Double3.Distance(realm.ReferenceFrame.Position, position),
+            Assert.That(Double3.Distance(FrameSource(realm).Position, position),
                 Is.GreaterThan(Double3.Distance(source.ObservedPosition, observed) * 0.5),
                 "Repeated configuration edits must preserve ordinary movement instead of pinning each update to its previous pose.");
         }
@@ -1192,7 +1260,7 @@ namespace Emas.Editor.Tests
         private static void EditLiveTuning(LiveTuningDetector source, string property, float value)
         {
             // Apply the same edit through Unity on one object and its public property on the other.
-            bool extrapolation = property == "_maximumExtrapolation" || property == "_predictionTime";
+            bool extrapolation = property == "_maximumExtrapolation";
             Trait edited = extrapolation ? (Trait)source.Edited.GetComponent<Extrapolation>() : source.Edited.GetComponent<Smoothing>();
             using (SerializedObject settings = new SerializedObject(edited))
             {
@@ -1203,10 +1271,6 @@ namespace Emas.Editor.Tests
             if (property == "_maximumExtrapolation")
             {
                 source.Control.GetComponent<Extrapolation>().MaximumExtrapolation = value;
-            }
-            else if (property == "_predictionTime")
-            {
-                source.Control.GetComponent<Extrapolation>().PredictionTime = value;
             }
             else if (property == "_positionHalfLife")
             {
@@ -1259,11 +1323,11 @@ namespace Emas.Editor.Tests
             }
 
             ReferenceFrame frame = realm.ReferenceFrame;
-            Assert.That(frame.IsReferenceAvailable, Is.True, context);
+            Assert.That(FrameSource(realm).IsAvailable, Is.True, context);
             // Check that the followed origin, unchanged twin and attached part use the same displayed reference pose.
             Assert.That(Vector3.Distance(source.Edited.transform.position, frame.UnityPosition), Is.LessThan(0.001f), context);
             Assert.That(Quaternion.Angle(source.Edited.transform.rotation, frame.UnityRotation), Is.LessThan(0.05f), context);
-            Assert.That(Double3.Distance(frame.Position, source.ObservedPosition), Is.LessThan(50), context);
+            Assert.That(Double3.Distance(FrameSource(realm).Position, source.ObservedPosition), Is.LessThan(50), context);
             Vector3 attachment = source.Edited.transform.position + source.Edited.transform.rotation * LiveTuningDetector.AttachmentOffset;
             Assert.That(Vector3.Distance(source.Attachment.transform.position, attachment), Is.LessThan(0.001f), context);
             Assert.That(Quaternion.Angle(source.Attachment.transform.rotation, source.Edited.transform.rotation), Is.LessThan(0.05f), context);
@@ -1356,7 +1420,6 @@ namespace Emas.Editor.Tests
             using (SerializedObject settings = new SerializedObject(extrapolation))
             {
                 settings.FindProperty("_maximumExtrapolation").floatValue = 0.2f;
-                settings.FindProperty("_predictionTime").floatValue = 0.1f;
                 settings.FindProperty("_strategy").managedReferenceValue = new CoordinatedTurnExtrapolation
                 {
 
@@ -1393,7 +1456,6 @@ namespace Emas.Editor.Tests
                 Assert.That(smoothing.PositionHalfLife, Is.EqualTo(0.08f));
                 Assert.That(smoothing.RotationHalfLife, Is.Zero);
                 Assert.That(extrapolation.MaximumExtrapolation, Is.EqualTo(0.15f));
-                Assert.That(extrapolation.PredictionTime, Is.Zero);
                 Assert.That(extrapolation.Strategy, Is.TypeOf<ConstantAccelerationExtrapolation>());
                 Assert.That(custom.Value, Is.EqualTo(7));
                 Assert.That(smoothing.enabled, Is.False);
@@ -1405,7 +1467,6 @@ namespace Emas.Editor.Tests
                 Assert.That(smoothing.PositionHalfLife, Is.EqualTo(0.15f));
                 Assert.That(smoothing.RotationHalfLife, Is.EqualTo(0.03f));
                 Assert.That(extrapolation.MaximumExtrapolation, Is.EqualTo(0.2f));
-                Assert.That(extrapolation.PredictionTime, Is.EqualTo(0.1f));
                 Assert.That(extrapolation.Strategy, Is.TypeOf<CoordinatedTurnExtrapolation>());
                 Assert.That(custom.Value, Is.EqualTo(23));
                 Assert.That(smoothing.enabled, Is.True);
@@ -1418,6 +1479,23 @@ namespace Emas.Editor.Tests
                 Undo.ClearUndo(extrapolation);
                 Undo.ClearUndo(custom);
             }
+        }
+
+        private static SpatialSource FrameSource(Realm realm)
+        {
+            ProjectionContext context;
+            return SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out context)
+                ? context.Source : default(SpatialSource);
+        }
+
+        private static LocalProjection FrameProjection(Realm realm)
+        {
+            realm.Update();
+            ProjectionContext context;
+            Assert.That(SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out context), Is.True);
+            return new LocalProjection(context.Local.HasPosition, context.Source.Position,
+                realm.ReferenceFrame.UnityPosition, context.Local.ToUnityRotation(Quaternion.identity),
+                context.Source.Context.Coordinates, realm.ReferenceFrame.MaxDistance, realm.ReferenceFrame.Space);
         }
 
         private RealmSetup CreateRealm()

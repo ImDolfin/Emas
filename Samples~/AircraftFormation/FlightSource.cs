@@ -133,8 +133,9 @@ namespace Emas.AircraftFormation
         /// <summary>Restarts the deterministic flight, independent stream seeds and sample-owned SDK clock.</summary>
         protected override void OnStart()
         {
+            SpatialSetup.For(Realm).Timing.ClockReference = SpatialSetup.Source(Realm, new Key(Anchor.Id, Kind, "reference"));
             // On restart, reset time, queued packets and random numbers together.
-            Realm.ResetSpatialTime();
+            SpatialSetup.For(Realm).ResetTime();
             _pending.Clear();
             _position = new Double3(10000000, 20000000, 30000000);
             _motionTime = 0;
@@ -160,7 +161,7 @@ namespace Emas.AircraftFormation
             {
                 _appliedAutomatic = _automaticAdvance;
                 _lastRealtime = realtime;
-                Realm.ResetSpatialTime();
+                SpatialSetup.For(Realm).ResetTime();
             }
             double seconds = _automaticAdvance ? realtime - _lastRealtime : 0;
             _lastRealtime = realtime;

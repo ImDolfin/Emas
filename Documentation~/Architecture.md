@@ -6,8 +6,9 @@ Emas separates SDK membership, root state and presentation. All operations run o
 
 ```text
 Realm
-  ReferenceFrame                 optional shared projection
+  ReferenceFrame                 optional shared frame definition
   Anchor                         detector attachments and scene parent
+    ReferenceFrame               optional local frame definition
     Presence                     stable handle for one identity
       Ghost                      root components, traits and behavior
         View                     optional visual child
@@ -17,7 +18,7 @@ A `Key` is `(anchor ID, kind, entity ID)` within one Realm. The same Key in anot
 
 Each root has one Ghost marker and its authored components. Initializers bind existing traits to SDK readers. `Presence.Source` holds the application source weakly; resolve it inside readers and handle a missing or destroyed source. Source/capability changes, rediscovery and handover reinitialize bindings. Label and Variant changes do not.
 
-A `ManifestationBlueprint` maps one Kind to a root prefab, named view variants and an optional fallback. Registration snapshots its settings per Realm. Re-registration refreshes requested views while existing roots retain their components. Missing blueprints still permit viewless tracking.
+A `ManifestationBlueprint` maps one Kind to a root prefab, named view variants and an optional fallback. A validated Kind definition captures root construction and bindings for each created root. A separate appearance snapshot refreshes requested views without replacing retained roots or their binding plans. Missing blueprints still permit viewless tracking.
 
 ## Runtime boundaries
 
@@ -29,7 +30,7 @@ A `ManifestationBlueprint` maps one Kind to a root prefab, named view variants a
 | Identity | [IdentityMap](../Runtime/Tracking/IdentityMap.cs), [Record](../Runtime/Tracking/Record.cs) | One current record per Key; reject stale object lifetimes. |
 | Queries | [Query](../Runtime/Queries/Query.cs), [Subscriptions](../Runtime/Queries/Subscriptions.cs) | Immutable selection descriptions and membership notifications. |
 | Views | [ViewManager](../Runtime/Views/ViewManager.cs) | Persist requests, resolve appearances, bind views and contain presentation failures. |
-| Projection | [SpatialManager](../Runtime/Unity/SpatialManager.cs), [ReferenceFrame](../Runtime/Tracking/ReferenceFrame.cs) | One shared presentation time/reference and parent-first attachment projection. |
+| Projection | [SpatialRuntime](../Runtime/Unity/Spatial/SpatialRuntime.cs), [ReferenceFrame](../Runtime/Unity/Spatial/ReferenceFrame.cs) | One manager per active frame; local frame composition, one shared presentation target and parent-first final world writes. |
 | Pose input | [Spatial](../Runtime/Entities/Spatial.cs), [PoseData](../Runtime/Unity/PoseData.cs), [PoseHistory](../Runtime/Unity/PoseHistory.cs) | Validate and retain independent raw channels, ordering and playback history. |
 | Pose presentation | [PosePresenter](../Runtime/Unity/PosePresenter.cs) | Compose buffered playback, bounded prediction, packet correction, filtering and live-setting transitions before projection. |
 | Motion presentation | [Extrapolation](../Runtime/Entities/Extrapolation.cs), [Smoothing](../Runtime/Entities/Smoothing.cs) | Bound prediction and independently filter position/rotation error. Strategies provide gap algorithms; state belongs to each root. |
@@ -47,7 +48,7 @@ Each `Realm.Update()` performs these phases:
 3. Complete handovers and expire silent/disappeared identities.
 4. Read and apply all enabled, bound traits.
 5. Invoke enabled `Ghost.OnUpdate()` hooks.
-6. Align the SDK clock, evaluate presentation and project roots against one reference.
+6. Capture one aligned tick, select optional playback time, process source poses and compose each frame path.
 7. Publish availability, invoke `Ghost.OnAvailable()` and activate initialized roots.
 8. Refresh requested views and presentation suppression.
 9. Notify query observers, delivering departures before arrivals for each paired subscription.
@@ -68,7 +69,9 @@ Dispatch defers main-thread work; it does not transfer SDK callbacks between thr
 
 ## Spatial presentation
 
-Raw observations, processed presentation and Unity transforms are separate state. `Double3` preserves position precision until reference displacement is computed. `SpatialClock` aligns one SDK timeline per Realm; an interpolation delay buffers timed channels. Untimed channels remain immediate. Extrapolation fills bounded gaps, smoothing filters correction error, and the processed followed reference is shared with peers and attachments.
+Raw observations, processed presentation and Unity transforms are separate state. `Double3` preserves position precision through frame composition. The spatial runtime aligns one SDK timeline using the shared `ITimeSource` and an independent clock source. Optional `BufferedInterpolation` selects a delayed presentation target; frame managers add no delay. Source filters, history and bounded prediction run before projection and are reused when an input also supplies frame origins.
+
+A framed Anchor supplies local offsets; its manager composes the Anchor origin before the Realm projection. Unframed Anchors use the direct Realm path. Logical Anchors stay flat even when their scene transforms are nested. Managers own graph connections; `ProjectionContext` contains only its local conversion and copied source descriptor. Runtime origin edits invalidate projection settings without clearing accepted input or clock alignment.
 
 Cartesian inputs share application units and axes. Geographic inputs use WGS84/ECEF metres and a local tangent basis at the reference. Rotation setters state their own basis and units. Attachments keep independent root lifetimes and Anchor parents while inheriting a same-Realm parent's processed pose. Missing parents and cycles suppress dependent presentation. See [Spatial](Spatial.md) for input contracts, strategies and tuning.
 

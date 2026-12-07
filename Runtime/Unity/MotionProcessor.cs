@@ -75,26 +75,7 @@ namespace Emas
             ObservePosition(Input);
         }
 
-        internal double PredictionTimestamp(SpatialClock clock, Timestamp? sampleTime, double receivedTime,
-            double timestamp, float predictionTime)
-        {
-            if (clock.HasReference)
-            {
-                return clock.PredictionTimestamp(timestamp);
-            }
-
-            if (predictionTime <= 0)
-            {
-                return timestamp;
-            }
-
-            // Without a followed clock, the override is individual. Replace the clock's
-            // inferred age with the requested interval plus elapsed time since receipt.
-            double automatic = sampleTime.HasValue ? clock.OffsetFrom(sampleTime.Value, timestamp, 0) : timestamp - receivedTime;
-            return timestamp + predictionTime + Math.Max(0d, timestamp - receivedTime) - automatic;
-        }
-
-        internal Prediction Predict(SpatialClock clock, double timestamp, CoordinateSystem sourceAxes,
+        internal Prediction Predict(SpatialEvaluation clock, double timestamp, CoordinateSystem sourceAxes,
             PresentationSettings settings, out Double3 observation)
         {
             PredictionInput spatial = Input;
@@ -102,8 +83,8 @@ namespace Emas
             // added through the effective input time, rather than shifting the Realm target.
             Timestamp? positionSampleTime = _spatial.HasPosition ? _spatial.PositionTime : spatial.PositionTime;
             Timestamp? rotationSampleTime = _spatial.HasRotation ? _spatial.RotationTime : spatial.RotationTime;
-            double positionTime = PredictionTimestamp(clock, positionSampleTime, spatial.PositionReceivedTime, timestamp, settings.PredictionTime);
-            double rotationTime = PredictionTimestamp(clock, rotationSampleTime, spatial.RotationReceivedTime, timestamp, settings.PredictionTime);
+            double positionTime = clock.PredictionTimestamp(timestamp);
+            double rotationTime = clock.PredictionTimestamp(timestamp);
             double positionOffset = clock.Age(spatial.PositionTime, spatial.PositionReceivedTime, positionTime);
             double rotationOffset = clock.Age(spatial.RotationTime, spatial.RotationReceivedTime, rotationTime);
             Double3 position = spatial.Position;
@@ -181,9 +162,7 @@ namespace Emas
             // The two pose channels often sample the same SDK time.
             // Reuse motion sampling across projections until an input, history or reference setting changes.
             // Both channel contexts are captured before invoking the strategy.
-            Ghost ghost = spatial.Ghost;
-            ReferenceFrame frame = ghost != null && ghost.Anchor != null ? ghost.Anchor.Realm.ReferenceFrame : null;
-            ReferenceSpace space = frame != null ? frame.Space : ReferenceSpace.Cartesian;
+            ReferenceSpace space = spatial.Spatial.InputContext.Space;
             bool sameInputs = _hasContext && _contextPositionVersion == spatial.PositionVersion
                 && _contextRotationVersion == spatial.RotationVersion && _contextMotionVersion == Motion.Version
                 && _context.Space == space

@@ -1,6 +1,6 @@
 # Spatial input and presentation
 
-Add `Spatial` to each Ghost that uses shared coordinates. Its raw position/orientation remain separate from the Unity transform. An optional `Realm.ReferenceFrame` projects every participating root around a fixed or followed reference; without one, Cartesian poses map directly to Unity world space.
+Add `Spatial` to each participating Ghost. Its accepted source pose stays separate from its Unity transform. Realm and Anchor hold optional `ReferenceFrame` definitions; the composed spatial runtime resolves their sources and projects the population. A framed Anchor consumes anchor-local offsets. An unframed Anchor consumes shared coordinates.
 
 `Spatial` is the single input API for position, orientation, velocity, acceleration and angular velocity. Data traits only write to Spatial in the SDK's coordinate space. Filters and Extrapolation read those cached observations; they do not own SDK inputs. Inputs can arrive before either processing component exists, and remain available when prediction is disabled or removed.
 
@@ -10,7 +10,7 @@ Examples assume `using Emas;` and `using UnityEngine;`. `realm`, `ghost` and SDK
 
 | Setter | Input | Reference space |
 | --- | --- | --- |
-| `SetCartesianPosition(Double3)` | Shared XYZ in application distance units and source axes. | Cartesian or no reference. |
+| `SetCartesianPosition(Double3)` | Shared XYZ, or local offsets for a framed Anchor, in application units/axes. | Cartesian input; may compose into an outer geographic frame. |
 | `SetGeographicPosition(GeoPosition)` | WGS84 latitude/longitude degrees and ellipsoidal height metres. | Geographic. |
 | `SetEarthCenteredPosition(Double3)` | ECEF XYZ metres. | Geographic. |
 | `SetSourceRotation(Quaternion)` | Quaternion in configured source axes; local tangent attitude for Geographic. | Either. |
@@ -47,33 +47,70 @@ Use one transform writer per root. Keep articulation on children; integrate dyna
 
 ## Configure a prefab realm
 
-Assign Kind blueprints on `RealmSetup`, with Spatial and any motion traits already on each Ghost prefab. Add an `AnchorSetup`, detector and optional initializer per feed. Under **Reference**, enable **Use reference frame** and choose Cartesian or Geographic.
+Assign Kind blueprints on `RealmSetup`, with Spatial and any motion traits already on each Ghost prefab. Add an `AnchorSetup`, detector and optional initializer per feed.
 
-For a moving reference, enable **Follow a Ghost** and enter the complete Anchor/Kind/entity identity. Leave Entity ID empty for runtime selection, then assign `realmSetup.Realm.ReferenceFrame.FollowedGhost` after startup. Startup fields are read-only while that Realm runs; code can change its live ReferenceFrame.
+Add `ReferenceFrameSetup` beside Realm Setup or Anchor Setup. **Target host: Automatic** selects the Realm when both are colocated, otherwise the Anchor. Choose **Anchor** explicitly to frame that colocated Anchor. One enabled component may target each actual host. The Inspector owns source, coordinate convention, placement and visibility radius. Enable or disable this component to register or remove that host's frame. Authored frame edits apply while running; unchanged authoring values preserve direct edits to the live `Frame`, including across disable/enable and Realm restart.
 
-Equivalent geographic code setup:
+For a tracked origin, enable **Follow a Ghost** and enter its complete Anchor/Kind/entity identity. Leave Entity ID empty to select `frame.Source` at runtime. The origin must be expressed in the outer coordinate context; an Anchor's own local child cannot define its independent world origin.
+
+Equivalent geographic Realm setup:
 
 ```csharp
-realm.ReferenceFrame = new ReferenceFrame
+ReferenceFrame frame = new ReferenceFrame
 {
     Space = ReferenceSpace.Geographic,
-    FollowedGhost = new Key("vehicles", new Kind("vehicle"), "ego"),
+    Source = SpatialSetup.Source(realm, new Key("vehicles", new Kind("vehicle"), "ego")),
     UnityPosition = Vector3.zero,
     UnityRotation = Quaternion.identity,
     FollowRotation = true,
-    MaxDistance = 5000.0 // Metres in Geographic space.
+    MaxDistance = 5000.0
 };
+realm.ReferenceFrame = frame;
 ```
 
-For fixed references, assign `Position` in Cartesian space or `GeographicPosition` in Geographic space instead of FollowedGhost. A new ReferenceFrame has no usable position until assigned or resolved from its followed Ghost.
+For a fixed origin, leave `Source` null and assign `Position` for Cartesian input or `GeographicPosition` for WGS84. Those properties always describe manual configuration. Sampled source pose and availability belong to the completed `ProjectionContext.Source`; resolving a source never writes its pose into the definition.
 
-`FollowRotation = true` cancels the reference's full heading, pitch and roll for positions and attitudes. For a cockpit, keep the camera fixed relative to the desired Unity reference pose; applying SDK attitude to that camera adds another rotation. With false, only position is followed. A followed reference uses the same processed presentation time as its peers.
+The origin remains editable during runtime:
 
-In an aircraft-fixed view, a right-wing-down bank moves a world-stationary target on the right upward and a target on the left downward. At 30 degrees of bank, an initially level target 100 metres to the right has a body-relative height of +50 metres. A nose-up pitch moves a target straight ahead downward. This is the inverse reference rotation, not extra target movement. A world-level view instead uses `FollowRotation = false` and shows the reference aircraft model banking while world-stationary targets stay level.
+```csharp
+frame.Source = null;
+frame.GeographicPosition = new GeoPosition(52.52, 13.405, 45);
+// Or select another independent tracked source:
+frame.Source = SpatialSetup.Source(realm, originKey);
+```
 
-Accepted attitude changes apply their full angle, including sudden large changes. Extrapolation predicts gaps; it does not set the strength of reference rotation cancellation. For an immediate-input comparison, disable Extrapolation and Smoothing, set `realm.InterpolationDelay = 0`, and allow 0.25 unscaled seconds for live-setting transitions. Disabling those components alone does not disable buffered playback. With processing bypassed, an opposite bank/pitch response calls for checking the input attitude direction and coordinate contract: named geographic angles use positive nose-up pitch and right-wing-down bank; source and ECEF quaternions must map body vectors into the declared world axes, rather than the inverse.
+A change is captured on the next projection pass. It does not replace the Ghosts or their bindings. Authored tracked sources reconnect when Realm Setup creates a replacement Realm. An application-assigned Source override is preserved; if it refers to the previous Realm, resolve a replacement source explicitly.
 
-For Geographic input, the Ghost Inspector shows **Observed bank** from the latest accepted attitude and **Reference bank** from the followed reference's processed attitude. Compare these during a near-level maneuver to see how much reference processing leads or trails the accepted input. They show principal bank angles and become undefined at vertical pitch. Neither reading measures the unknown age of the SDK data against the actual aircraft. The pose debugger also shows the shared **Playback delay**, including while Extrapolation is disabled. Constant Acceleration estimates angular acceleration from eligible rate or quaternion history when enough timed samples exist. A sudden rate change cannot be predicted before an observation or rate sample reports it.
+### Compose independent Anchor frames
+
+| Realm frame | Anchor frame | Population input | Result |
+| --- | --- | --- | --- |
+| None | None | Shared Cartesian coordinates | Direct Unity placement. |
+| Present | None | Shared Cartesian or ECEF coordinates | Apply the Realm projection to each entity. |
+| None | Present | Anchor-local Cartesian offsets | Place the local group at its independent origin. |
+| Present | Present | Anchor-local Cartesian offsets | Resolve the local group, then project its origin and population through the Realm frame. |
+
+Different Anchors can use different origins. An Anchor without a frame continues sharing the Realm's coordinates while another Anchor uses local offsets. Matching inner and outer origins/orientations cancel their corresponding transforms, preserving the local population offsets. There is no frame override rule.
+
+```csharp
+anchor.ReferenceFrame = new ReferenceFrame
+{
+    Source = SpatialSetup.Source(realm, anchorOriginKey)
+};
+// Ghosts in this Anchor now publish offsets such as (2, 0, 3).
+```
+
+An Anchor is a flat tracking group. Nesting its Unity Transform under another Anchor does not declare a parent frame. The standalone spatial API can connect explicit frame registrations and rejects cycles. Adding or removing an Anchor frame changes the population's input basis; publish compatible fresh input after the change. Retained local offsets are not silently reused as shared positions.
+
+### Follow orientation
+
+`FollowRotation = true` cancels a shared reference's full heading, pitch and roll. A local Anchor frame uses its origin to orient the local group before the outer conversion. With false, the origin supplies position without applying its attitude. Keep a cockpit camera fixed in the desired Unity reference pose; applying the SDK attitude to that camera adds another rotation.
+
+In an aircraft-fixed view, a right-wing-down bank moves a world-stationary target on the right upward and a target on the left downward. At 30 degrees of bank, a level target 100 metres to the right has body-relative height +50 metres. A nose-up pitch moves a target straight ahead downward. A world-level view uses `FollowRotation = false`.
+
+To compare immediate observations, disable the relevant Extrapolation, Smoothing and PacketCorrection traits, set `SpatialSetup.For(realm).Timing.Playback = null`, and allow 0.25 unscaled seconds for live-setting transitions. Accepted attitude changes retain their full angle. Unexpected direction calls for checking quaternion direction, body/world axes and the angle convention.
+
+The Ghost Inspector shows **Observed bank** for named geographic attitudes. The pose debugger compares accepted input with presented poses and shows shared playback delay. Inspect sampled reference attitude through its projection context; these diagnostics measure processing, not the unknown age or accuracy of SDK observations.
 
 ## Choose source coordinates
 
@@ -87,7 +124,9 @@ For Geographic input, the Ghost Inspector shows **Observed bank** from the lates
 
 Custom mappings use each source axis exactly once. Quaternion conversion changes both world and local bases, including handedness. Decode SDK Euler order and quaternion conventions in the application. Prefab geometry and Unity placement always use Unity axes.
 
-In Cartesian space this setting covers positions and source quaternions. In Geographic space it covers source quaternions only: WGS84 positions, named geographic angles and explicit ECEF inputs have fixed meanings. Changing Coordinates reinterprets stored source poses on the next update; it does not rewrite raw input.
+In Cartesian space the declared convention covers positions and source quaternions. In Geographic space it covers source quaternions; WGS84 and explicit ECEF setters retain their own meanings. A Cartesian setter always declares Cartesian input, even when a frame is geographic: use `SetEarthCenteredPosition` for ECEF values.
+
+`Spatial.InputContext` exposes the input basis and axes. Coordinate mapping and scene-alignment edits reproject retained values without rewriting raw data or discarding history. Changing between shared and frame-local input, or between Cartesian and Geographic space, requires compatible fresh observations. Assign InputContext explicitly only when deliberately reinterpreting a known coordinate basis.
 
 ## Supply SDK sample times
 
@@ -104,33 +143,38 @@ Use one shared SDK clock per Realm, advancing in real-time seconds. `Timestamp` 
 
 Channels independently reject older/duplicate timed samples. A newer stationary observation refreshes age. Untimed input clears that channel's ordering guard; repeated identical untimed positions and rotations do not refresh age. This lets prediction continue while readers reread an SDK cache between packets. Even small quaternion component changes refresh untimed rotation age; changing the attitude representation or ECEF body axes also counts as fresh input. `PositionTime` and `RotationTime` expose the accepted times.
 
-With Unix creation timestamps on the followed Ghost, that aircraft drives the Realm's timeline. Emas compares creation time with UTC at receipt and takes rolling medians over its latest 31 distinct packets. Duplicate channel timestamps and repeated cached reads count once. This removes measured delivery age from clock alignment and selects current UTC as the shared target, advancing with Unity's unscaled clock between arrivals. Other entities cannot advance that clock. Packet jitter cannot move the target backward. Replacing the reference or resetting spatial time clears its offset history.
-
-`ReferenceFrame.TimestampClock` defaults to `Automatic`. It recognizes reference timestamps within one day of calibrated host UTC as Unix seconds/nanoseconds. No extra SDK clock calls are needed. Set it to `Unix` for timestamps outside that detection window, or `Simulation` for an arbitrary epoch, replay or a simulation clock that happens to resemble UTC. Source and host UTC clocks must agree after calibration for measured packet ages to be accurate. Arbitrary simulation clocks retain least-delayed-arrival alignment across roots; their absolute delivery delay remains unknown.
-
-Reference clock configuration is code-only. Set `ReferenceFrame.ClockOffset` to `simulation UTC - host UTC`. For a simulation clock 80 ms ahead, use `0.080`; for 80 ms behind, use `-0.080`:
+Choose clock alignment independently of geometric frames:
 
 ```csharp
-realm.ReferenceFrame.ClockOffset = 0.080;
+SpatialRuntime spatialRuntime = SpatialSetup.For(realm);
+spatialRuntime.Timing.ClockReference = SpatialSetup.Source(realm, clockKey);
+spatialRuntime.Timing.ClockMode = TimestampClock.Automatic;
+spatialRuntime.Timing.ClockOffset = 0.080; // Simulation UTC is 80 ms ahead of host UTC.
 ```
 
-The clock uses `simulation now = host UTC now + ClockOffset`. Calibrate this difference independently of packet delivery delay. The reference applies it once to the entire Realm. Ghosts supply timestamped observations and retain their own motion processing; they do not store clock configuration. Keep raw creation timestamps unchanged and leave `ReferenceFrame.PredictionTime` at zero for automatic age compensation. Changes reset alignment on the next projection pass, including corrections toward an earlier time. `Simulation` mode ignores this UTC correction because relative alignment already absorbs clock origins. The default offset is zero.
+The clock source may also supply a frame origin, but either role can change independently. No frame or Extrapolation trait implicitly selects the clock. Without an explicit clock source, relative alignment uses timed population observations. Unrelated SDK clocks need separate Realms or application-side conversion.
 
-`Realm.ProjectedTime` exposes the timestamp selected by the last projection pass, including shared forward prediction and playback delay. It stays fixed between passes. Each entity samples or predicts from its own creation time toward that shared target using its selected strategy and prediction limit. Attachments inherit their parent; distant direct-pose entities still bypass prediction.
+With Unix creation timestamps on the clock source, Emas compares creation time with UTC at receipt and takes rolling medians over its latest 31 distinct packets. Duplicate timestamps and cached rereads count once. This selects calibrated current UTC as the shared target and advances with the supplied monotonic clock between packets. Other entities cannot advance an aligned Unix clock. Replacing the clock source or resetting time clears its history.
 
-Unix creation timestamps align independently aged observations automatically without a manual forward interval. Different delays require different extrapolation durations toward the same target. For unrelated SDK clocks, use separate Realms or convert clocks in the application.
+`SpatialTiming.ClockMode` defaults to `Automatic`: timestamps within one day of calibrated host UTC are interpreted as Unix time. `Unix` forces that interpretation; `Simulation` uses an arbitrary shared epoch. Simulation-relative alignment cannot reveal absolute delivery delay.
 
-Call `realm.ResetSpatialTime()` before publishing after an SDK clock restart. It clears alignment, ordering and presentation histories while retaining raw pose, supplied motion and settings.
+`ClockOffset` is simulation UTC minus host UTC, in signed seconds. It applies once during Unix alignment. Calibrate independently of transport delay. Changing mode, source or calibration restarts alignment on the next pass without changing accepted SDK timestamps. Simulation mode ignores UTC correction.
+
+`SpatialRuntime.ProjectedTime` exposes the completed shared target, including optional explicit lead and playback selection. It stays fixed between passes and is null before timed input or after a reset. Each input retains its own sample times, strategy and prediction cap; attachments inherit their parent's result.
+
+Call `spatialRuntime.ResetTime()` before publishing after an SDK clock restart. It resets alignment, ordering and processing histories while retaining accepted values and configuration. Construct `new Realm(timeSource)` with an `ITimeSource` when the integration supplies monotonic and UTC time; the same provider reaches spatial processing.
 
 ## Buffer packet timing before filtering noise
 
 ```csharp
-realm.InterpolationDelay = 0.1f; // Shared playback delay in seconds; default is zero.
+SpatialRuntime spatialRuntime = SpatialSetup.For(realm);
+spatialRuntime.Timing.Playback = new BufferedInterpolation(0.1f);
+// spatialRuntime.Timing.Playback = null; // No deliberate buffering (the default).
 ```
 
-Timed channels play at estimated SDK time minus this delay. Positions interpolate in doubles; rotations use the shortest quaternion arc. Multiple observations between updates are retained. Choose a delay covering delivery variation; it adds latency to the unknown transport delay and cannot reconstruct unseen motion.
+BufferedInterpolation is an optional `IPlaybackStrategy`, selected independently of the frames. It chooses one shared target before any source is sampled. Timed channels play at aligned SDK time minus its delay. Positions interpolate in doubles; rotations use the shortest quaternion arc. Multiple observations between updates are retained. Choose a delay covering delivery variation; it adds latency to the unknown transport delay and cannot reconstruct unseen motion.
 
-Each channel retains at most 128 observations. Its buffer is allocated when the first timed observation arrives; untimed channels reserve no sample arrays. Clearing history retains any allocated capacity for reuse. Playback before retained history holds the oldest sample; playback beyond the newest uses enabled Extrapolation up to its horizon, then holds. Untimed channels remain immediate. Motion is sampled on the same playback timeline. Attachments inherit their parent's result.
+Each channel retains at most 128 observations. Its buffer is allocated when the first timed observation arrives; untimed channels reserve no sample arrays. Clearing history retains any allocated capacity for reuse. Playback before retained history holds the oldest sample; playback beyond the newest uses enabled Extrapolation up to its horizon, then holds. Untimed channels do not interpolate timestamp history. Motion and all frame origins use the same selected target; a source serving multiple roles is sampled once per pass. Attachments inherit their parent's result.
 
 Start with a short gap horizon such as 0.05 seconds and compare buffered/immediate playback using the samples. Buffers reduce packet stepping; smoothing separately reduces measurement noise. Neither guarantees exact alignment during missing data or unobserved maneuvers.
 
@@ -207,33 +251,27 @@ The strategy reads only history eligible at its observation time, including pack
 
 ### Request actual forward prediction
 
-In Play Mode, the Ghost Inspector's Extrapolation section shows the cached **Projected time**, **Packet age (ms)** and independent position/rotation sample-to-target intervals when a live timed reference is available. Packet age is the shared clock's calibrated median creation-to-receipt offset, exposed in seconds by `Realm.EstimatedPacketAge`. It excludes playback delay, manual lead, caps and smoothing, and stays fixed between projection passes. It is unavailable without Unix clock alignment; a negative age means reference observations are ahead of calibrated host UTC. Negative sample-to-target intervals show **(buffered)**; intervals beyond the entity's prediction limit show **(over limit)** beside the value. These intervals describe the requested target, not the final smoothed pose or measured display latency. Disabled, attached and distant direct-pose entities report their processing status. Inspection never advances the Realm or reads the SDK.
-
-**Prediction Interval (s)** stays visible and editable in Edit and Play Mode. Its tooltip explains automatic prediction interval calculation at zero. A positive value on the followed Ghost's enabled Extrapolation trait selects manual timing for the whole Realm: reference creation time plus the manual interval plus elapsed time since receipt. It replaces automatic packet-age compensation and any code-only `ReferenceFrame.PredictionTime` request. Lowering the interval can move the shared target earlier. Returning it to zero, disabling or removing that trait restores automatic reference timing. Peer intervals do not split the shared timeline. Without a timed followed Ghost, the override is individual. **Prediction limit (s)** remains the cap, independent of the requested interval.
-
-Packet-age measurements remain visible for comparison while manual timing is active.
-
-Zero **Prediction Interval** restores automatic age-based prediction. **Prediction limit** has a minimum of **0.007 s (7 ms)**, rounded up from one 144 Hz frame. Smaller nonnegative API assignments, including zero, clamp to that minimum. Saved smaller values also use the minimum. Negative or nonfinite API assignments are rejected. Disable the Extrapolation trait to stop prediction while retaining its supplied motion for smoothing. The minimum bounds the cap; it does not force a prediction interval.
+Configure shared timing through `SpatialSetup.For(realm).Timing`. The Inspector's **Prediction limit (s)** remains a per-entity cap; Extrapolation has no timing override.
 
 ```csharp
+SpatialTiming timing = SpatialSetup.For(realm).Timing;
+timing.ClockReference = SpatialSetup.Source(realm, clockKey);
+timing.PredictionTime = 0.2f;
 extrapolation.Strategy = new ConstantAccelerationExtrapolation();
-extrapolation.PredictionTime = 0.2f; // On the followed Ghost: manual 200 ms for the whole Realm.
-extrapolation.MaximumExtrapolation = 0.5f; // Allow up to 500 ms of total prediction.
+extrapolation.MaximumExtrapolation = 0.5f;
 ```
 
-A pose sampled at SDK time 0.2 targets time 0.4 at receipt with this manual configuration, whether delivery age is 0.1 or 0.3 seconds. Measured packet age is not added or used as a minimum. Time after receipt continues advancing the target until each entity reaches its own prediction limit. Position and rotation retain independent sample times and rates. A peer with a newer observation samples available history to reach the earlier shared target.
+With a timed clock reference, a positive interval selects reference creation time plus that interval plus elapsed time since receipt. It replaces automatic packet-age compensation. A sample at SDK time 0.2 targets 0.4 at receipt, regardless of its measured delivery age. Zero restores automatic alignment. Changing a geometric frame or disabling an entity's Extrapolation does not change this shared selection.
 
-This works with Constant Velocity, Constant Acceleration, Singer and Coordinated Turn. No Extrapolation still holds recorded poses. The interval defaults to zero for ordinary age-based prediction. The reference selects the timeline and each entity's motion processing applies its strategy; no SDK adapter, packet or timestamp setter changes are needed.
+Without an explicit clock source, a positive interval advances the relative aligned target. Untimed observations use receipt age plus the explicit interval. All eligible entities use the same requested lead while retaining independent channel sample times and prediction caps.
 
-Every entity retains its selected strategy and `MaximumExtrapolation`; a capped entity can stop short of the common `Realm.ProjectedTime`. Manual selection belongs to the followed Ghost alone. Automatic reference timing remains available without a followed Extrapolation trait. Clock calibration stays code-only on `ReferenceFrame`.
+BufferedInterpolation subtracts its delay from the selected timed target. With 50 ms buffering, a 150 ms manual interval retains 100 ms at receipt. Untimed observations ignore timestamp buffering. A capped entity can stop short of `SpatialRuntime.ProjectedTime`; disabling its Extrapolation stops prediction for that entity.
 
-With Unix creation timestamps, leave the followed Ghost's fallback and `ReferenceFrame.PredictionTime` at zero for automatic compensation to calibrated UTC. In automatic mode, the code-only reference interval can still request a minimum duration from the reference observation, counting measured age once. A positive followed fallback takes precedence and switches to manual timing instead. The packet-age diagnostic continues measuring the automatic estimate in either mode. Smoothing does not require more lead during known steady turns.
+The Ghost Inspector shows cached **Projected time**, **Packet age (ms)** and each channel's signed sample-to-target interval. Packet age is `SpatialRuntime.EstimatedPacketAge` in signed seconds: the calibrated median creation-to-receipt age of the Unix clock source. It excludes playback delay, explicit lead, caps and smoothing, and remains visible during manual timing. It is unavailable without Unix alignment.
 
-An arbitrary simulation epoch cannot reveal constant transport latency. A positive followed fallback can supply a manual interval when relative alignment hides that delay. It remains one shared setting for the Realm.
+Negative sample-to-target intervals are labelled **buffered**; intervals beyond the cap are labelled **over limit**. They describe the requested target, not final filtered pose or measured display latency. Inspection never updates the Realm or samples a reader.
 
-Timed playback buffering subtracts `Realm.InterpolationDelay` before prediction. With 50 ms of buffered playback, request 150 ms to retain a net 100 ms interval at receipt. Untimed input ignores that buffer. The total prediction beyond a recorded pose always remains limited by `MaximumExtrapolation`; disabling Extrapolation also disables forward prediction.
-
-Built-in position models need supplied or estimated velocity; acceleration alone does not invent velocity. Consecutive timed positions can estimate velocity. Supplied angular rates can extend one attitude; otherwise the last two timed rotations estimate a shortest-arc rate. A supplied zero overrides estimates. Coupled models can use angular motion for translation as well.
+`MaximumExtrapolation` has a minimum of 0.007 seconds. Smaller nonnegative assignments clamp to that minimum; negative or nonfinite assignments fail. The minimum does not force motion. Built-in position models require supplied or estimated velocity; acceleration alone does not invent velocity. Supplied zero motion remains authoritative. Smoothing does not require extra lead to follow known steady motion.
 
 ### Singer acceleration
 
@@ -389,24 +427,21 @@ Geographic distance/range is straight-line ECEF distance in metres, not surface 
 
 ## Realm presentation policy
 
-**Realm Setup > Presentation** groups **Automatic views**, **View distance** and **Processing distance**. These controls apply to every Anchor and can be edited during Play Mode. Automatic views requests configured views for available entities, including existing entities when enabled. Turning it off stops automatic requests and retains existing views. Manual view requests remain available.
+**Realm Setup > Presentation** owns automatic view requests and a shared processing radius. Automatic views requests configured views for available entities, including existing entities when enabled. Turning it off stops future automatic requests and retains existing views. Manual requests remain available.
 
-Enable **Limit processing distance** and set **Processing distance** to bound motion processing without hiding distant entities. Code-owned Realms use the same setting:
+**Realm Setup > Playback** optionally installs BufferedInterpolation. Frame placement and visibility radius belong to each ReferenceFrameSetup. Unchanged authored settings preserve direct runtime edits.
 
 ```csharp
-realm.PoseProcessingDistance = 2000.0; // Source units; metres in Geographic space.
-// realm.PoseProcessingDistance = null; // Restore processing at every distance.
+SpatialRuntime spatialRuntime = SpatialSetup.For(realm);
+spatialRuntime.ProcessingDistance = 2000.0;
+// spatialRuntime.ProcessingDistance = null; // Process every distance.
 ```
 
-Inside and exactly on the radius, poses use their configured buffering, extrapolation, packet correction and smoothing. Outside it, the latest accepted position and rotation are applied directly through the captured reference. No prediction strategy or presentation filter runs there. Source reads, tracking and view requests continue normally, and trait settings remain intact. The Ghost Inspector reports **Pose processing: Direct (Realm distance)** while bypassed. The default is unlimited processing.
+Inside and on the positive finite radius, inputs use configured filtering, buffering, prediction and smoothing. Outside it, the spatial runtime projects accepted raw poses directly. Tracking, readers and view requests continue; raw values and trait settings remain intact.
 
-Distance uses the raw source position and the captured reference position in doubles, independently of the Anchor scene transform or Unity scene alignment. Geographic space measures the ECEF chord in metres. With no reference, source zero is the distance origin. The radius must be positive and finite.
+Shared inputs measure distance from the shared reference, or source zero without one. Framed Anchor populations measure their local offsets. Geographic shared inputs measure ECEF chord metres. Unity Transform nesting and scene alignment do not change these double-precision distances.
 
-The followed reference always keeps its normal pose processing. Attached roots continue inheriting their parent's processed or direct pose. Crossing the processing boundary clears old filters, packet corrections and estimated-motion state; returning starts from current input rather than an old nearby pose. Raw inputs and supplied motion are retained. The separate view-distance limit uses `ReferenceFrame.MaxDistance` and requires an enabled reference frame.
-
-Presentation settings previously stored on Anchor Setup now belong to Realm Setup. Re-enter any custom processing radius or automatic-view choice there, and replace code calls to `Anchor.PoseProcessingDistance` with `Realm.PoseProcessingDistance`.
-
-This setting controls processing cost and pose detail, independently for each Anchor. It does not hide entities. `ReferenceFrame.MaxDistance` remains the separate visibility limit described below.
+Frame origin sources retain processing so distant direct inputs remain coherent with their frame. Attachments inherit their parent's processed or direct result. Crossing the processing boundary clears old processing state; returning starts with current input. `ReferenceFrame.MaxDistance` independently controls visibility for that frame's population.
 
 ## Limit distant presentation
 
@@ -416,30 +451,46 @@ Suppression hides views, root renderers and colliders while tracking/query membe
 
 ## Reference loss and conversion helpers
 
-A missing followed reference sets `IsReferenceAvailable` false and freezes its last valid pose/tangent axes. Following resumes on return. Before the first valid reference, spatial presentation is suppressed. Removing the ReferenceFrame restores identity Cartesian projection, including stored ECEF numbers if geographic input remains.
+A missing source makes the completed `ProjectionContext.Source.IsAvailable` false while its last valid pose and tangent axes remain available. Before any valid origin, the runtime has no context and suppresses dependent presentation. Tracking and query membership continue.
 
-| Helper | Use |
+`ReferenceFrame.HasPosition`, `Position` and `Rotation` describe manual configuration. Use the runtime to inspect the sampled frame:
+
+```csharp
+ProjectionContext context;
+if (SpatialSetup.For(realm).TryGetFrameContext(frame, out context))
+{
+    SpatialSource source = context.Source;
+    LocalProjection local = context.Local;
+    // source contains copied pose, basis, timestamps and current availability.
+}
+```
+
+The context contains no Realm or Anchor handle. `Local` converts one stage; it does not apply parent frames. Shared Cartesian runtime contexts accept canonical Unity-axis source coordinates; normalize raw input using its `SpatialInputContext.Coordinates` first. Geographic contexts accept ECEF metres. Frame-local contexts accept declared local offsets. For a complete composed observation-to-scene pose, use `spatial.TryGetObservedUnityPose(out Pose pose)`.
+
+| LocalProjection helper | Use |
 | --- | --- |
-| `TryToUnityPosition(position, out result)` | Project Cartesian/ECEF or GeoPosition input; false if uninitialized, outside range or unrepresentable. |
-| `ToSimulationPosition(unityPosition)` | Inverse world-position conversion; returns ECEF in Geographic space. |
-| `ToGeographicPosition(unityPosition)` | Inverse WGS84 conversion. |
-| `ToUnityRotation` / `ToSimulationRotation` | Source attitude conversion; geographic overloads accept an entity location, otherwise use the reference location. |
-| `ToUnityEarthCenteredRotation` / `ToEarthCenteredRotation` | Body-to-ECEF attitude conversion with explicit body axes. |
-| `DistanceTo` / `Double3.Distance` | Reference distance or independent shared-coordinate distance. |
+| `TryToUnityPosition(position, out result)` | Convert one stage; false without an origin, beyond range or unrepresentable as floats. |
+| `ToSimulationPosition(unityPosition)` | Inverse local stage; shared Geographic returns ECEF. |
+| `ToGeographicPosition(unityPosition)` | Inverse shared WGS84 stage. |
+| `ToUnityRotation` / `ToSimulationRotation` | Attitude conversion; geographic overloads accept an entity location. |
+| `ToUnityEarthCenteredRotation` / `ToEarthCenteredRotation` | ECEF attitude conversion with explicit body axes. |
+| `DistanceTo` / `IsWithinDistance` | Distance in the captured input basis. |
 
-Check `HasPosition` before inverse/reference-dependent operations. Helpers use the latest reference resolved by a Realm update. `GeoPosition.ToEarthCentered` / `FromEarthCentered` and `ToEarthCenteredVector` also work independently of a Realm.
+For standalone conversion, construct a validated `LocalProjection` from explicit origin, axes and alignment, or register a frame with `SpatialRuntime.RegisterFrame` and read `FrameRegistration.Context` after `Update()`. Dispose registrations and standalone runtimes when finished.
+
+Removing a Realm frame restores direct shared Cartesian placement. Removing an Anchor frame changes local input into shared input; publish compatible fresh data before expecting presentation to resume. `GeoPosition` conversion helpers remain usable independently of tracking.
 
 ## Compare observed and presented poses
 
-Open **Window > Emas > Pose debugger** and click **Activate pose tool**, or choose **Emas pose comparison** from the Scene tools menu. The Emas Scene overlay shares the same target and drawing controls. In Play Mode, the Ghost Inspector's **Inspect poses in Emas** shortcut opens the debugger, activates the tool and pins that Ghost. The Inspector hides **Identity**, **Spatial pose**, the **Pose debugger** shortcut and live prediction readouts outside Play Mode. Trait authoring and the automatic-prediction explanation stay visible on prefabs. Adding or removing traits updates component-card visibility after Unity's current Inspector pass, retaining Undo and prefab settings.
+Open **Window > Emas > Pose debugger** and click **Activate pose tool**, or choose **Emas pose comparison** from the Scene tools menu. The Emas Scene overlay shares the same target and drawing controls. In Play Mode, the Ghost Inspector's **Inspect poses in Emas** shortcut opens the debugger, activates the tool and pins that Ghost. The Inspector hides **Identity**, **Spatial pose**, the **Pose debugger** shortcut and live prediction readouts outside Play Mode. Trait authoring stays visible on prefabs. Adding or removing traits updates component-card visibility after Unity's current Inspector pass, retaining Undo and prefab settings.
 
 Cyan marks the latest accepted absolute observation; magenta marks the presented root after extrapolation, packet correction and smoothing. Both use the same cached presentation reference, so the followed Ghost's raw marker can differ from its origin. A yellow line connects their positions. Enable each marker, labels and the connection independently and adjust the marker size; axes use red X, green Y and blue Z. Gizmos draw while the pose tool is active.
 
-With no pinned target, selecting a Ghost or one of its view objects compares that root; multiple selected view objects on one Ghost produce one comparison. **Pin** retains the first target while you select other objects. **Selection** resumes following selection, and **Followed Ghost** pins the selected Realm's reference. **Frame comparison** fits both markers in the Scene view. The window shows the active strategy, maximum prediction horizon, shared playback delay, source timestamps, position/angular differences and observed/presented Unity poses. Tracking health remains under its **Tracking** tab.
+With no pinned target, selecting a Ghost or one of its view objects compares that root; multiple selected view objects on one Ghost produce one comparison. **Pin** retains the first target while you select other objects. **Selection** resumes following selection. **Frame comparison** fits both markers in the Scene view. The window shows the active strategy, maximum prediction horizon, shared playback delay, source timestamps, position/angular differences and observed/presented Unity poses. Tracking health remains under its **Tracking** tab.
 
 Observed position and attitude retain their independent sample times. The gizmo represents accepted input at those times, while the presented root includes the configured processing. Missing attitude draws only a position marker. Attached roots compare their cached absolute observation with their attached presentation.
 
-Target differences exclude prediction and filtering of the followed reference, because both markers use that same reference. A stationary target can show zero difference even while reference prediction rotates it across the scene. Choose **Followed Ghost** to inspect the reference's own position and angular differences. These differences measure processing, not error against the true aircraft pose. Position smoothing can also offset prediction, so a small net difference does not prove prediction is inactive.
+Target differences exclude prediction and filtering of the followed reference, because both markers use that same reference. A stationary target can show zero difference even while reference prediction rotates it across the scene. Select and pin the source Ghost to inspect its own position and angular differences. These differences measure processing, not error against the true aircraft pose. Position smoothing can also offset prediction, so a small net difference does not prove prediction is inactive.
 
 For a cockpit with a fixed camera, a small reference-angle error grows with target range and offset. A one-degree pitch error moves a target about 17.5 metres vertically per kilometre forward; a one-degree bank error moves it about 17.5 metres vertically per kilometre sideways. This can make distant targets jitter while their own observed/presented markers overlap.
 

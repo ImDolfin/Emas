@@ -25,6 +25,7 @@ namespace Emas.Editor
         /// <value>The built-in transform icon labelled as the Emas pose comparison tool.</value>
         public override GUIContent toolbarIcon => new GUIContent(EditorGUIUtility.IconContent("TransformTool").image, "Emas pose comparison");
 
+        /// <summary>Gets the shared passive pose tool.</summary>
         internal static PoseTool Instance
         {
             get
@@ -41,6 +42,7 @@ namespace Emas.Editor
             }
         }
 
+        /// <summary>Gets whether the Scene tool is currently selected.</summary>
         internal bool IsActive => ToolManager.activeToolType == typeof(PoseTool);
 
         /// <summary>Retains the active tool instance as the shared debugger state for windows and overlays.</summary>
@@ -101,6 +103,8 @@ namespace Emas.Editor
             }
         }
 
+        /// <summary>Pins a Ghost and opens its pose diagnostics.</summary>
+        /// <param name="ghost">The selected tracked root.</param>
         internal void Open(Ghost ghost)
         {
             _pinnedGhost = ghost;
@@ -108,6 +112,9 @@ namespace Emas.Editor
             DiagnosticsWindow.ShowWindow();
         }
 
+        /// <summary>Draws passive selection and pose comparison controls.</summary>
+        /// <param name="realm">The selected tracking owner.</param>
+        /// <param name="compact">Whether to omit expanded pose details.</param>
         internal void DrawControls(Realm realm, bool compact)
         {
             // Switch the active Editor tool without changing the Ghost's traits.
@@ -128,13 +135,6 @@ namespace Emas.Editor
             // Find the target first. The followed object may not have arrived yet.
             CollectGhosts();
             Ghost first = _ghosts.Count > 0 ? _ghosts[0] : null;
-            Ghost followed = null;
-            Key? followedKey = realm.ReferenceFrame != null ? realm.ReferenceFrame.FollowedGhost : null;
-            if (followedKey.HasValue && realm.TryGetGhost(followedKey.Value, out IGhost reference))
-            {
-                followed = reference as Ghost;
-            }
-
             using (new EditorGUILayout.HorizontalScope())
             {
                 // Keep a pinned target when selection changes. Unpin to follow the current selection again.
@@ -149,13 +149,7 @@ namespace Emas.Editor
                 {
                     _pinnedGhost = null;
                 }
-                using (new EditorGUI.DisabledScope(followed == null))
-                {
-                    if (GUILayout.Button("Followed Ghost", EditorStyles.miniButton))
-                    {
-                        _pinnedGhost = followed;
-                    }
-                }
+
             }
 
             // Both panels share these settings, so an edit updates every Scene view.
@@ -176,18 +170,14 @@ namespace Emas.Editor
             CollectGhosts();
             if (_ghosts.Count == 0)
             {
-                EditorGUILayout.HelpBox("Select a Ghost or one of its view objects, or choose the followed Ghost. Pin keeps the comparison when selection changes.", MessageType.Info);
+                EditorGUILayout.HelpBox("Select a Ghost or one of its view objects, Pin keeps the comparison when selection changes.", MessageType.Info);
             }
             foreach (Ghost ghost in _ghosts)
             {
                 DrawGhost(ghost, compact);
             }
 
-            if (followed != null && !_ghosts.Contains(followed))
-            {
-                // Target comparisons share the presented reference and therefore hide its own pose processing.
-                EditorGUILayout.HelpBox("Target differences exclude changes to the followed reference. Choose Followed Ghost to inspect its position and rotation differences.", MessageType.Info);
-            }
+
         }
 
         private void CollectGhosts()
@@ -234,7 +224,8 @@ namespace Emas.Editor
                 InspectorLayout.ReadOnly("Prediction", extrapolation == null ? "No Extrapolation trait" : !extrapolation.enabled ? "Disabled"
                     : ObjectNames.NicifyVariableName(extrapolation.Strategy.GetType().Name).Replace(" Extrapolation", string.Empty));
                 // Buffered playback still applies when prediction and both filters are disabled.
-                InspectorLayout.ReadOnly("Playback delay", ghost.Anchor.Realm.InterpolationDelay.ToString("G4") + " s");
+                BufferedInterpolation playback = SpatialSetup.For(ghost.Anchor.Realm).Timing.Playback as BufferedInterpolation;
+                InspectorLayout.ReadOnly("Playback delay", playback != null ? playback.Delay.ToString("G4") + " s" : "No buffer");
                 if (!compact)
                 {
                     // Show the Unity coordinates in the full window to keep the overlay small.

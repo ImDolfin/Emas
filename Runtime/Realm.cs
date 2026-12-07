@@ -12,6 +12,29 @@ namespace Emas
     /// </remarks>
     public sealed class Realm : IDisposable
     {
+        private sealed class PhaseSubscription : IDisposable
+        {
+            private Realm _owner;
+            private readonly Action<RealmPhaseContext> _callback;
+
+            /// <summary>Retains the owning Realm and one local phase callback.</summary>
+            /// <param name="owner">The phase-list owner.</param>
+            /// <param name="callback">The callback removed by disposal.</param>
+            internal PhaseSubscription(Realm owner, Action<RealmPhaseContext> callback)
+            {
+                _owner = owner;
+                _callback = callback;
+            }
+
+            /// <summary>Removes this callback once without affecting other composition adapters.</summary>
+            public void Dispose()
+            {
+                Realm owner = _owner;
+                _owner = null;
+                owner?._phases.Remove(_callback);
+            }
+        }
+
         private readonly struct DispatchCommand
         {
             internal readonly PresenceDetector Source;
@@ -39,10 +62,11 @@ namespace Emas
         private readonly Subscriptions _subscriptions;
         private readonly Population _population;
         private readonly ViewManager _views;
-        private readonly SpatialManager _spatial;
+        private readonly ITimeSource _timeSource;
+        private readonly List<Action<RealmPhaseContext>> _phases = new List<Action<RealmPhaseContext>>();
+        private double _phaseElapsedTime;
+        private Timestamp _phaseUtcTime;
         private ReferenceFrame _referenceFrame;
-        private float _interpolationDelay;
-        private double? _poseProcessingDistance;
         private readonly SceneChangeQueue _sceneChanges = new SceneChangeQueue();
         private readonly CommandQueue<DispatchCommand> _dispatch;
         private readonly Func<long, bool> _hasPendingThrough;
@@ -133,76 +157,6 @@ namespace Emas
             }
         }
 
-        /// <summary>Gets or sets the shared playback delay for timestamped positions and orientations.</summary>
-        /// <value>A finite, nonnegative delay in seconds; zero, the default, uses immediate presentation.</value>
-        /// <remarks>
-        /// Timed channels share one delayed SDK timeline; untimed channels remain immediate. Extrapolation fills gaps
-        /// beyond recorded poses within its own horizon. Choose a delay covering relative packet jitter; transport
-        /// latency is additional. Live edits blend over 0.25 unscaled seconds. Attachments inherit their parent's
-        /// presentation.
-        /// </remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The value is negative, NaN or infinite.</exception>
-        /// <exception cref="ObjectDisposedException">This realm has been disposed.</exception>
-        public float InterpolationDelay
-        {
-            get => _interpolationDelay;
-            set
-            {
-                ThrowIfDisposed();
-                Smoothing.ValidateTime(value, nameof(value));
-                _interpolationDelay = value;
-            }
-        }
-
-        /// <summary>Gets or sets the radius within which absolute poses in every Anchor use motion processing.</summary>
-        /// <value>A positive finite radius in shared source units, or metres in Geographic space;
-        /// null, the default, processes every distance.</value>
-        /// <remarks>Measured from the captured reference using each entity's latest raw position. The boundary is included.
-        /// Farther entities project their latest raw pose without buffering, extrapolation, packet correction or smoothing.
-        /// This does not hide views; ReferenceFrame.MaxDistance controls visibility separately. The followed reference
-        /// always retains its processing, and attachments inherit their parent's pose. Without a reference the origin
-        /// is source zero. Changes apply on the next projection. Crossing the boundary clears old filter and estimated
-        /// motion state while retaining raw input, supplied motion and component settings.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The radius is zero, negative, NaN or infinite.</exception>
-        /// <exception cref="ObjectDisposedException">This Realm has been disposed.</exception>
-        public double? PoseProcessingDistance
-        {
-            get => _poseProcessingDistance;
-            set
-            {
-                ThrowIfDisposed();
-                if (!IsValidPoseProcessingDistance(value))
-                {
-                    throw new ArgumentOutOfRangeException(nameof(value), "The pose processing distance must be positive and finite.");
-                }
-
-                _poseProcessingDistance = value;
-            }
-        }
-
-        /// <summary>Gets the shared simulation time selected by the last spatial projection pass.</summary>
-        /// <value>The estimated SDK timestamp, or null before timed input, after a clock reset or after disposal.</value>
-        /// <remarks>
-        /// Read on Unity's main thread. Unix creation times on a followed Ghost supply median UTC clock alignment
-        /// and automatic delivery-age compensation. ReferenceFrame selects the shared forward interval and clock
-        /// calibration through its code API. The followed Ghost's positive Extrapolation.PredictionTime can override
-        /// automatic timing with a shared manual target. The timestamp includes InterpolationDelay. Each entity's strategy, prediction
-        /// limit and filters still determine its final pose. Without a timed followed Ghost, this is the estimated
-        /// playback baseline before individual forward intervals. Unix clocks must agree after ReferenceFrame.ClockOffset calibration;
-        /// arbitrary simulation epochs retain unknown absolute delivery delay. The value stays fixed between passes.
-        /// </remarks>
-        public Timestamp? ProjectedTime => _disposed ? (Timestamp?)null : _spatial.ProjectedTime;
-
-        /// <summary>Gets the shared clock's calibrated median packet age at receipt for the followed Unix-timed Ghost.</summary>
-        /// <value>Signed seconds from creation to receipt after ReferenceFrame.ClockOffset calibration;
-        /// null before a Unix reference observation, in simulation-relative mode, after reset or after disposal.</value>
-        /// <remarks>Read on Unity's main thread. This is the cached age estimate used by automatic prediction,
-        /// retained for diagnostics while a manual override is active,
-        /// not the age of the currently held packet or the final display latency. It excludes playback delay,
-        /// manual lead, prediction caps and smoothing. Negative values mean observations are ahead of calibrated host UTC.
-        /// The value stays fixed between projection passes. Reading it does not sample sources or advance tracking.</remarks>
-        public double? EstimatedPacketAge => _disposed ? (double?)null : _spatial.EstimatedPacketAge;
-
         internal bool IsDisposed
         {
             get
@@ -213,31 +167,26 @@ namespace Emas
 
         /// <summary>Creates an isolated realm advanced explicitly with Update.</summary>
         public Realm()
-            : this(() => Time.realtimeSinceStartupAsDouble)
+            : this(UnityTimeSource.Default)
         {
         }
 
-        internal Realm(Func<double> elapsedSeconds)
+        /// <summary>Creates an isolated Realm using a supplied monotonic and UTC time provider.</summary>
+        /// <param name="timeSource">The clock provider shared by tracking and composed runtime features.</param>
+        /// <exception cref="ArgumentNullException">The provider is null.</exception>
+        public Realm(ITimeSource timeSource)
         {
+            _timeSource = timeSource ?? throw new ArgumentNullException(nameof(timeSource));
             // Set up shared tracking and scene changes before queries can see this Realm.
             _dispatch = new CommandQueue<DispatchCommand>(ExecuteDispatch);
             _hasPendingThrough = _dispatch.HasPendingThrough;
             _subscriptions = new Subscriptions(this);
             _views = new ViewManager(_identities, _sceneChanges);
-            _spatial = new SpatialManager(this, _identities);
-            _population = new Population(this, _identities, elapsedSeconds, _views, _subscriptions, _sceneChanges);
+            _population = new Population(this, _identities, () => _timeSource.ElapsedTime, _views, _subscriptions, _sceneChanges);
+            RealmComposition.Connect(this, _timeSource);
             RealmRegistry.Register(this);
         }
 
-        /// <summary>Resets SDK-to-local spatial clock alignment and sample ordering after the SDK clock restarts.</summary>
-        /// <remarks>Retains raw poses and supplied motion, clears sample timestamps and filter histories.
-        /// Call before publishing samples from the restarted clock. Each Realm requires one shared SDK clock.</remarks>
-        /// <exception cref="ObjectDisposedException">This realm has been disposed.</exception>
-        public void ResetSpatialTime()
-        {
-            ThrowIfDisposed();
-            _spatial.ResetTime(_identities.Snapshot());
-        }
 
         /// <summary>Registers a blueprint by kind.</summary>
         /// <param name="blueprint">The blueprint to register.</param>
@@ -657,6 +606,8 @@ namespace Emas
 
             // Reject queued work before source cleanup can call back into this Realm.
             _disposed = true;
+            NotifyPhase(RealmPhase.Disposed, _identities.Snapshot());
+            _phases.Clear();
             RealmRegistry.Unregister(this);
             _dispatch.Clear();
             _subscriptions.Clear();
@@ -686,9 +637,31 @@ namespace Emas
             }
         }
 
+        /// <summary>Registers a local composition callback at ordered completion boundaries.</summary>
+        /// <param name="callback">The completion callback.</param>
+        /// <returns>A subscription that removes only this callback.</returns>
+        /// <exception cref="ArgumentNullException">The callback is null.</exception>
+        internal IDisposable RegisterPhase(Action<RealmPhaseContext> callback)
+        {
+            if (callback == null)
+            {
+                throw new ArgumentNullException(nameof(callback));
+            }
+            _phases.Add(callback);
+            return new PhaseSubscription(this, callback);
+        }
+
         internal bool ContainsAnchor(string id)
         {
             return _anchors.ContainsKey(id);
+        }
+
+        /// <summary>Checks that a guarded tracking record still belongs to this Realm.</summary>
+        /// <param name="record">The privately retained tracking record.</param>
+        /// <returns>True while the record remains in the current population.</returns>
+        internal bool ContainsTracked(Record record)
+        {
+            return _identities.Contains(record);
         }
 
         internal List<IGhost> Evaluate(Query query)
@@ -1110,6 +1083,27 @@ namespace Emas
             return _anchors.TryGetValue(anchorId, out anchor) ? anchor : null;
         }
 
+        private void NotifyPhase(RealmPhase phase, IReadOnlyList<Record> records,
+            Record requested = null, bool useCaptured = false)
+        {
+            if (phase == RealmPhase.DataReady || phase == RealmPhase.ViewRequested)
+            {
+                _phaseElapsedTime = _timeSource.ElapsedTime;
+                _phaseUtcTime = _timeSource.UtcTime;
+            }
+            List<TrackedRoot> roots = new List<TrackedRoot>(records.Count);
+            for (int index = 0; index < records.Count; index++)
+            {
+                roots.Add(new TrackedRoot(this, records[index]));
+            }
+            RealmPhaseContext context = new RealmPhaseContext(phase, roots, _phaseElapsedTime,
+                _phaseUtcTime, requested != null ? new TrackedRoot(this, requested) : default(TrackedRoot), useCaptured);
+            foreach (Action<RealmPhaseContext> callback in _phases.ToArray())
+            {
+                callback(context);
+            }
+        }
+
         private void RefreshView(Record record)
         {
             record.ViewDirty = true;
@@ -1118,10 +1112,10 @@ namespace Emas
                 // Arrival observers may request several views. Keep the same reference pose for all of them.
                 if (!_notifyingUpdateQueries)
                 {
-                    _spatial.Project(record, _referenceFrame);
+                    NotifyPhase(RealmPhase.ViewRequested, _identities.Snapshot(), record);
                 }
                 _views.Refresh(record);
-                _spatial.RefreshSuppression(record);
+                NotifyPhase(RealmPhase.ActivationComplete, _identities.Snapshot(), record, true);
             }
         }
 
@@ -1131,6 +1125,7 @@ namespace Emas
             try
             {
                 IReadOnlyList<Record> records = _identities.Snapshot();
+                NotifyPhase(RealmPhase.BeforeData, records);
                 // Work on one copy of the root list. New roots wait for the next pass.
                 // Read all traits before any Ghost.OnUpdate can use another root's data.
                 using (TraitsMarker.Auto())
@@ -1148,7 +1143,7 @@ namespace Emas
                 // Place roots using their finished data before activating roots or views.
                 using (ProjectionMarker.Auto())
                 {
-                    _spatial.Project(records, _referenceFrame);
+                    NotifyPhase(RealmPhase.DataReady, records);
                 }
                 using (ViewsMarker.Auto())
                 {
@@ -1165,7 +1160,7 @@ namespace Emas
                         _views.Refresh(record);
                     }
 
-                    _spatial.RefreshSuppression(records);
+                    NotifyPhase(RealmPhase.ActivationComplete, records, useCaptured: true);
                 }
             }
             finally

@@ -31,56 +31,13 @@ namespace Emas
         [SerializeField]
         private double _poseProcessingDistance = 1000;
 
-        [Tooltip("Shared playback delay in seconds for all timed poses and the followed reference. Zero plays immediately; start at 0.1 s to absorb packet jitter. Adds latency.")]
+        [Tooltip("Use a shared buffered playback strategy for timestamped poses.")]
+        [SerializeField]
+        private bool _bufferedPlayback;
+        [Tooltip("Playback delay in seconds. Buffering absorbs packet jitter and adds latency.")]
         [Min(0)]
         [SerializeField]
-        private float _interpolationDelay;
-
-        [Tooltip("Project Spatial Ghosts relative to a manual or followed reference point. When off, spatial poses map directly to Unity world space.")]
-        [SerializeField]
-        private bool _useReferenceFrame;
-        [Tooltip("Cartesian uses shared XYZ positions. Geographic uses WGS84 ECEF positions and a tangent frame at the moving reference.")]
-        [SerializeField]
-        private ReferenceSpace _referenceSpace;
-        [Tooltip("Manual WGS84 reference: latitude/longitude in degrees and ellipsoidal height in metres.")]
-        [SerializeField]
-        private GeoPosition _geographicPosition;
-        [Tooltip("Axes for Cartesian poses or geographic source quaternions. Geographic Unity is east/up/north. Named geographic angles and ECEF setters use their own conventions.")]
-        [SerializeField]
-        private CoordinateSystem _coordinates = CoordinateSystem.Unity;
-        [Tooltip("Use a Ghost in this realm as the moving reference. Leave Entity ID empty to assign ReferenceFrame.FollowedGhost at runtime.")]
-        [SerializeField]
-        private bool _followGhost;
-        [Tooltip("Anchor ID for the Entity ID configured here; must match an Anchor Setup in this realm. Runtime assignment supplies the complete Key.")]
-        [SerializeField]
-        private string _referenceAnchorId;
-        [Tooltip("Kind of the Entity ID configured here. Runtime assignment supplies the complete Key.")]
-        [SerializeField]
-        private Kind _referenceKind;
-        [Tooltip("Optional entity ID to follow at startup. Leave empty to assign ReferenceFrame.FollowedGhost at runtime; spatial presentation waits until a reference position is available.")]
-        [SerializeField]
-        private string _referenceEntityId;
-        [Tooltip("Manual Cartesian reference position in the same units as Spatial positions. For WGS84 latitude/longitude/height, choose Geographic space.")]
-        [SerializeField]
-        private Double3 _position;
-        [Tooltip("Reference orientation in the shared Cartesian frame or local geographic attitude axes. A followed Ghost's published Spatial rotation replaces it.")]
-        [SerializeField]
-        private Quaternion _rotation = Quaternion.identity;
-        [Tooltip("Unity world position where the reference point appears, usually near the scene origin.")]
-        [SerializeField]
-        private Vector3 _unityPosition;
-        [Tooltip("Unity world orientation of the reference; aligns shared Cartesian axes with the scene.")]
-        [SerializeField]
-        private Quaternion _unityRotation = Quaternion.identity;
-        [Tooltip("Cancel the reference's full heading, pitch and roll for positions and attitudes, fixing its Unity pose at Unity Rotation. Disable to follow position only.")]
-        [SerializeField]
-        private bool _followRotation = true;
-        [Tooltip("Hide distant spatial presentation without removing tracked Presences.")]
-        [SerializeField]
-        private bool _limitDistance;
-        [Tooltip("Positive distance from the reference in Spatial position units; farther views are suppressed.")]
-        [SerializeField]
-        private double _maxDistance = 5000.0;
+        private float _playbackDelay = 0.1f;
 
         private readonly HashSet<AnchorSetup> _attachedAnchors = new HashSet<AnchorSetup>();
         private readonly HashSet<Kind> _realmViewKinds = new HashSet<Kind>();
@@ -89,7 +46,8 @@ namespace Emas
         private IDisposable _automaticViewSubscription;
         private bool _appliedAutomaticViews;
         private double? _appliedPoseProcessingDistance;
-        private double? _appliedViewDistance;
+        private bool _appliedBufferedPlayback;
+        private float _appliedPlaybackDelay;
         private bool _starting;
         private bool _autoStartPending;
         private int _lifetime;
@@ -112,9 +70,13 @@ namespace Emas
             }
         }
 
-        private double? PoseProcessingDistance => _limitPoseProcessing ? _poseProcessingDistance : (double?)null;
-
-        private double? ViewDistance => _useReferenceFrame && _limitDistance ? _maxDistance : (double?)null;
+        private double? PoseProcessingDistance
+        {
+            get
+            {
+                return _limitPoseProcessing ? _poseProcessingDistance : (double?)null;
+            }
+        }
 
         /// <summary>Starts an isolated realm from the active child anchor and reference-frame settings.</summary>
         /// <remarks>
@@ -139,18 +101,19 @@ namespace Emas
             }
 
             // Make the new Realm available before configuration so callbacks can find their owner.
-            ReferenceFrame frame = CreateReferenceFrame();
             _starting = true;
             int lifetime = ++_lifetime;
             Realm realm = new Realm();
             _realm = realm;
             try
             {
-                realm.ReferenceFrame = frame;
-                realm.InterpolationDelay = _interpolationDelay;
-                realm.PoseProcessingDistance = PoseProcessingDistance;
+                ReferenceFrameSetup.RefreshHost(this);
+                SpatialRuntime spatial = SpatialSetup.For(realm);
+                spatial.Timing.Playback = _bufferedPlayback ? new BufferedInterpolation(_playbackDelay) : null;
+                spatial.ProcessingDistance = PoseProcessingDistance;
                 _appliedPoseProcessingDistance = PoseProcessingDistance;
-                _appliedViewDistance = ViewDistance;
+                _appliedBufferedPlayback = _bufferedPlayback;
+                _appliedPlaybackDelay = _playbackDelay;
                 _realmViewKinds.Clear();
                 foreach (ManifestationBlueprint blueprint in Blueprints)
                 {
@@ -211,7 +174,8 @@ namespace Emas
             _automaticViewSubscription = null;
             _appliedAutomaticViews = false;
             _appliedPoseProcessingDistance = null;
-            _appliedViewDistance = null;
+            _appliedBufferedPlayback = false;
+            _appliedPlaybackDelay = 0;
             _realmViewKinds.Clear();
             _configuredComponents.Clear();
             foreach (AnchorSetup setup in attachments)
@@ -227,6 +191,8 @@ namespace Emas
             realm?.Dispose();
         }
 
+        /// <summary>Checks authored settings and active anchor configurations before startup.</summary>
+        /// <returns>A configuration error, or null when startup is valid.</returns>
         internal string GetConfigurationError()
         {
             string presentationError = GetPresentationError();
@@ -235,9 +201,9 @@ namespace Emas
                 return presentationError;
             }
 
-            if (!SpatialMath.IsFinite(_interpolationDelay) || _interpolationDelay < 0)
+            if (!SpatialMath.IsFinite(_playbackDelay) || _playbackDelay < 0)
             {
-                return "RealmSetup interpolation delay must be finite and nonnegative.";
+                return "RealmSetup playback delay must be finite and nonnegative.";
             }
 
             // Check all configured parts before attaching any source.
@@ -265,15 +231,15 @@ namespace Emas
                 }
             }
 
-            if (_useReferenceFrame)
+            foreach (ReferenceFrameSetup frameSetup in GetComponents<ReferenceFrameSetup>())
             {
-                try
+                if (frameSetup.isActiveAndEnabled)
                 {
-                    CreateReferenceFrame();
-                }
-                catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
-                {
-                    return "RealmSetup reference frame: " + exception.Message;
+                    string error = frameSetup.GetConfigurationError();
+                    if (error != null)
+                    {
+                        return "RealmSetup reference frame: " + error;
+                    }
                 }
             }
 
@@ -291,26 +257,37 @@ namespace Emas
                 {
                     return "RealmSetup has duplicate anchor ID '" + setup.Id + "'.";
                 }
+
+                foreach (ReferenceFrameSetup anchorFrame in setup.GetComponents<ReferenceFrameSetup>())
+                {
+                    if (anchorFrame.isActiveAndEnabled)
+                    {
+                        string frameError = anchorFrame.GetConfigurationError();
+                        if (frameError != null)
+                        {
+                            return "RealmSetup anchor reference frame '" + setup.name + "': " + frameError;
+                        }
+                    }
+                }
             }
 
             return null;
         }
 
+        /// <summary>Checks the live presentation settings owned by this setup.</summary>
+        /// <returns>A configuration error, or null when the settings are valid.</returns>
         internal string GetPresentationError()
         {
-            if (!Emas.Realm.IsValidPoseProcessingDistance(PoseProcessingDistance))
+            if ((PoseProcessingDistance.HasValue && (!SpatialMath.IsFinite(PoseProcessingDistance.Value) || PoseProcessingDistance.Value <= 0)))
             {
                 return "The Realm pose processing distance must be positive and finite.";
             }
 
-            if (ViewDistance.HasValue && (!SpatialMath.IsFinite(ViewDistance.Value) || ViewDistance.Value <= 0))
-            {
-                return "The Realm view distance must be positive and finite.";
-            }
-
             return null;
         }
 
+        /// <summary>Attaches a newly enabled anchor to the running realm.</summary>
+        /// <param name="setup">The owned anchor setup.</param>
         internal void StartAnchor(AnchorSetup setup)
         {
             // Ignore old enable callbacks while starting, changing owners or attaching another source.
@@ -344,6 +321,8 @@ namespace Emas
             }
         }
 
+        /// <summary>Detaches one anchor and releases its detector lifetime.</summary>
+        /// <param name="setup">The previously attached setup.</param>
         internal void StopAnchor(AnchorSetup setup)
         {
             if (!_attachedAnchors.Remove(setup))
@@ -367,18 +346,18 @@ namespace Emas
             // Apply only authored changes. Repaints and unrelated edits must preserve
             // direct changes made through the live Realm and ReferenceFrame APIs.
             double? processing = PoseProcessingDistance;
-            if (_appliedPoseProcessingDistance != processing && Emas.Realm.IsValidPoseProcessingDistance(processing))
+            if (_appliedPoseProcessingDistance != processing && (!processing.HasValue || (SpatialMath.IsFinite(processing.Value) && processing.Value > 0)))
             {
-                realm.PoseProcessingDistance = processing;
+                SpatialSetup.For(realm).ProcessingDistance = processing;
                 _appliedPoseProcessingDistance = processing;
             }
 
-            double? view = ViewDistance;
-            if (realm.ReferenceFrame != null && _appliedViewDistance != view
-                && (!view.HasValue || (SpatialMath.IsFinite(view.Value) && view.Value > 0)))
+            if ((_appliedBufferedPlayback != _bufferedPlayback || _appliedPlaybackDelay != _playbackDelay)
+                && SpatialMath.IsFinite(_playbackDelay) && _playbackDelay >= 0)
             {
-                realm.ReferenceFrame.MaxDistance = view;
-                _appliedViewDistance = view;
+                SpatialSetup.For(realm).Timing.Playback = _bufferedPlayback ? new BufferedInterpolation(_playbackDelay) : null;
+                _appliedBufferedPlayback = _bufferedPlayback;
+                _appliedPlaybackDelay = _playbackDelay;
             }
 
             ApplyAutomaticViews();
@@ -513,6 +492,8 @@ namespace Emas
                 // Set the scene owner and initializers before a detector can report its first entity.
                 anchor = realm.GetOrCreateAnchor(setup.Id, setup.transform);
                 setup.Bind(anchor, this);
+                ReferenceFrameSetup.RefreshHost(setup);
+                SpatialSetup.Synchronize(realm);
                 GhostInitializer initializer = setup.GetComponent<GhostInitializer>();
                 if (initializer != null && initializer.enabled)
                 {
@@ -568,54 +549,6 @@ namespace Emas
             }
 
             return anchors.ToArray();
-        }
-
-        private ReferenceFrame CreateReferenceFrame()
-        {
-            // A followed reference waits for its target position. A manually placed reference can be used immediately.
-            if (!_useReferenceFrame)
-            {
-                return null;
-            }
-
-            ReferenceFrame frame = new ReferenceFrame
-            {
-                Space = _referenceSpace,
-                Coordinates = _coordinates,
-                UnityPosition = _unityPosition,
-                UnityRotation = _unityRotation,
-                FollowRotation = _followRotation,
-                MaxDistance = _limitDistance ? (double?)_maxDistance : null
-            };
-
-            if (_followGhost)
-            {
-                // Leave position unset even if no target is selected. Wait for position data after a target is chosen.
-                if (!string.IsNullOrEmpty(_referenceEntityId))
-                {
-                    if (string.IsNullOrEmpty(_referenceAnchorId) || !_referenceKind.IsValid)
-                    {
-                        throw new ArgumentException("A configured reference Entity ID needs an anchor ID and kind.");
-                    }
-
-                    frame.FollowedGhost = new Key(_referenceAnchorId, _referenceKind, _referenceEntityId);
-                }
-                frame.Rotation = _rotation;
-            }
-            else
-            {
-                if (_referenceSpace == ReferenceSpace.Geographic)
-                {
-                    frame.GeographicPosition = _geographicPosition;
-                }
-                else
-                {
-                    frame.Position = _position;
-                }
-                frame.Rotation = _rotation;
-            }
-
-            return frame;
         }
 
         private void OnEnable()

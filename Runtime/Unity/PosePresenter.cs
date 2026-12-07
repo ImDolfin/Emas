@@ -32,7 +32,7 @@ namespace Emas
         internal bool HasPosition => _hasPosition;
         internal bool HasRotation => _hasRotation;
 
-        internal void Prepare(Spatial spatial, SpatialClock clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes)
+        internal void Prepare(Spatial spatial, SpatialEvaluation clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes)
         {
             Extrapolation extrapolation = spatial.Extrapolation;
             MotionProcessor processor = extrapolation != null || spatial.HasFilters ? spatial.Processor : null;

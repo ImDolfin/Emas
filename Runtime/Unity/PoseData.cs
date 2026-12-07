@@ -16,16 +16,16 @@ namespace Emas
         internal long PositionVersion { get; private set; }
         internal long RotationVersion { get; private set; }
 
-        internal bool SetPosition(Double3 position, Timestamp? sampleTime, double receivedTime)
+        internal bool SetPosition(Double3 position, Timestamp? sampleTime, double receivedTime, bool representationChanged = false)
         {
-            ReferenceFrame.ValidatePosition(position, nameof(position));
+            SpatialMath.ValidatePosition(position, nameof(position));
             if (!Accepts(PositionTime, sampleTime))
             {
                 return false;
             }
 
             // Fresh stationary observations refresh extrapolation age. Re-reading an unchanged untimed cache does not.
-            if (!HasPosition || Position != position || sampleTime.HasValue || PositionTime.HasValue)
+            if (!HasPosition || Position != position || sampleTime.HasValue || PositionTime.HasValue || representationChanged)
             {
                 PositionReceivedTime = receivedTime;
                 PositionVersion++;
@@ -67,6 +67,14 @@ namespace Emas
             RotationReceivedTime = receivedTime;
             PositionVersion++;
             RotationVersion++;
+        }
+
+        /// <summary>Rebases receipt seconds when a root adopts another monotonic provider.</summary>
+        /// <param name="offset">The new clock's current time minus the previous clock's current time.</param>
+        internal void RebaseTime(double offset)
+        {
+            PositionReceivedTime += offset;
+            RotationReceivedTime += offset;
         }
 
         internal static bool Accepts(Timestamp? previous, Timestamp? incoming)

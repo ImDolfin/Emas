@@ -19,7 +19,8 @@ namespace Emas.AircraftFormation
         private void LateUpdate()
         {
             ReferenceFrame frame = _setup != null ? _setup.Realm?.ReferenceFrame : null;
-            if (frame == null || !frame.IsReferenceAvailable)
+            ProjectionContext context;
+            if (frame == null || !SpatialSetup.For(_setup.Realm).TryGetFrameContext(frame, out context) || !context.Source.IsAvailable)
             {
                 _hasPrevious = false;
                 return;
@@ -28,9 +29,9 @@ namespace Emas.AircraftFormation
             // Measure the displayed rotation over real time so the rate includes buffering and filters.
             if (_hasPrevious && now > _previousTime)
             {
-                _angularSpeed = Quaternion.Angle(_previousRotation, frame.Rotation) / (float)(now - _previousTime);
+                _angularSpeed = Quaternion.Angle(_previousRotation, context.Source.Rotation) / (float)(now - _previousTime);
             }
-            _previousRotation = frame.Rotation;
+            _previousRotation = context.Source.Rotation;
             _previousTime = now;
             _hasPrevious = true;
         }
@@ -42,22 +43,25 @@ namespace Emas.AircraftFormation
                 return;
             }
             Realm realm = _setup.Realm;
-            if (realm != null && realm.ReferenceFrame.IsReferenceAvailable)
+            ProjectionContext context = default(ProjectionContext);
+            bool available = realm != null && SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out context)
+                && context.Source.IsAvailable;
+            if (available)
             {
-                DrawHorizon(realm.ReferenceFrame.Rotation);
+                DrawHorizon(context.Source.Rotation);
             }
             GUI.Box(new Rect(12, 12, 450, 260), GUIContent.none);
             // Use the same source and Realm for these controls, readouts and Scene targets.
             GUILayout.BeginArea(new Rect(24, 20, 426, 245));
             GUILayout.Label("MACH 1  /  AIRCRAFT FORMATION");
             GUILayout.Label("343 m/s (1,234.8 km/h)  |  SDK " + _source.ElapsedSeconds.ToString("F1") + " s");
-            if (realm == null || !realm.ReferenceFrame.IsReferenceAvailable)
+            if (!available)
             {
                 GUILayout.Label("Waiting for independently delayed aircraft observations...");
             }
             else
             {
-                Vector3 angles = realm.ReferenceFrame.Rotation.eulerAngles;
+                Vector3 angles = context.Source.Rotation.eulerAngles;
                 GUILayout.Label("Presented camera angular speed: " + _angularSpeed.ToString("F2") + " deg/s");
                 GUILayout.Label("Yaw " + Signed(angles.y).ToString("F1") + "   Pitch " + (-Signed(angles.x)).ToString("F1")
                     + "   Bank " + (-Signed(angles.z)).ToString("F1") + " deg");
@@ -69,9 +73,10 @@ namespace Emas.AircraftFormation
             {
                 _source.SimulateJitterAndDelay = !_source.SimulateJitterAndDelay;
             }
-            if (realm != null && GUILayout.Button("Shared buffer: " + (realm.InterpolationDelay * 1000).ToString("F0") + " ms  (toggle 0 / 150)"))
+            BufferedInterpolation playback = realm != null ? SpatialSetup.For(realm).Timing.Playback as BufferedInterpolation : null;
+            if (realm != null && GUILayout.Button("Shared buffer: " + ((playback != null ? playback.Delay : 0) * 1000).ToString("F0") + " ms  (toggle 0 / 150)"))
             {
-                realm.InterpolationDelay = realm.InterpolationDelay > 0 ? 0 : 0.15f;
+                SpatialSetup.For(realm).Timing.Playback = playback != null ? null : new BufferedInterpolation(0.15f);
             }
             GUILayout.EndArea();
 

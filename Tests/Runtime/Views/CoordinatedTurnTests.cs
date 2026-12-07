@@ -59,8 +59,8 @@ namespace Emas.Tests
                 SetPose(estimated, position, attitude, time);
                 SetPose(supplied, position, attitude, time);
                 SetPose(straight, position, attitude, time);
-                suppliedMotion.GetComponent<Spatial>().SetCartesianVelocity(ToSourceVector(Rotate(attitude, bodyVelocity)), Stamp(time));
-                straightMotion.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), Stamp(time));
+                SetVelocity(suppliedMotion.GetComponent<Spatial>(), ToSourceVector(Rotate(attitude, bodyVelocity)), Stamp(time));
+                SetVelocity(straightMotion.GetComponent<Spatial>(), default(Double3), Stamp(time));
                 if (suppliedRate)
                 {
                     estimatedMotion.GetComponent<Spatial>().SetBodyAngularVelocity(rate, CoordinateSystem.Unity, Stamp(time));
@@ -111,7 +111,7 @@ namespace Emas.Tests
                 SetPose(spatial, Path(initial, rate, velocity, acceleration, time), attitude, time);
                 motion.GetComponent<Spatial>().SetBodyAngularVelocity(rate, CoordinateSystem.Unity, Stamp(time));
                 Double3 currentVelocity = velocity + acceleration * time;
-                motion.GetComponent<Spatial>().SetCartesianAcceleration(ToSourceVector(Rotate(attitude, acceleration + Cross(rate, currentVelocity))), Stamp(time));
+                SetAcceleration(motion.GetComponent<Spatial>(), ToSourceVector(Rotate(attitude, acceleration + Cross(rate, currentVelocity))), Stamp(time));
             }
 
             AdvanceClock();
@@ -126,7 +126,7 @@ namespace Emas.Tests
             _realm.Update();
             Assert.That(Error(spatial, new Double3(1000, 0, 0)), Is.LessThan(0.001d));
             SetPose(spatial, new Double3(1001, 0, 0), Quaternion.identity, 0.4d);
-            motion.GetComponent<Spatial>().SetCartesianAcceleration(default(Double3), Stamp(0.4d));
+            SetAcceleration(motion.GetComponent<Spatial>(), default(Double3), Stamp(0.4d));
             _realm.Update();
             Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
         }
@@ -137,9 +137,10 @@ namespace Emas.Tests
         public IEnumerator ContinuousTurn_DefaultPacketCorrectionTracksThePredictedTrajectory()
         {
             ReferenceFrame frame = _realm.ReferenceFrame;
-            frame.FollowedGhost = new Key("turns", new Kind("turn"), "reference");
+            frame.Source = SpatialSetup.Source(_realm, new Key("turns", new Kind("turn"), "reference"));
+            SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             frame.FollowRotation = false;
-            frame.PredictionTime = 0.1f;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
             Spatial reference = _source.Publish("reference").gameObject.AddComponent<Spatial>();
             CoordinatedTurnExtrapolation model = new CoordinatedTurnExtrapolation();
             Spatial direct = Create("packet correction", model, out Extrapolation directMotion);
@@ -163,8 +164,8 @@ namespace Emas.Tests
                 SetPose(direct, position, attitude, time);
                 SetPose(filtered, position, attitude, time);
                 Double3 velocity = ToSourceVector(Rotate(attitude, bodyVelocity));
-                directMotion.GetComponent<Spatial>().SetCartesianVelocity(velocity, Stamp(time));
-                filteredMotion.GetComponent<Spatial>().SetCartesianVelocity(velocity, Stamp(time));
+                SetVelocity(directMotion.GetComponent<Spatial>(), velocity, Stamp(time));
+                SetVelocity(filteredMotion.GetComponent<Spatial>(), velocity, Stamp(time));
                 directMotion.GetComponent<Spatial>().SetBodyAngularVelocity(rate, CoordinateSystem.Unity, Stamp(time));
                 filteredMotion.GetComponent<Spatial>().SetBodyAngularVelocity(rate, CoordinateSystem.Unity, Stamp(time));
                 _realm.Update();
@@ -173,7 +174,7 @@ namespace Emas.Tests
                 // an assumed clock error. Give the filter time to settle after startup.
                 if (time > 0.25d)
                 {
-                    double target = _realm.ProjectedTime.Value.ElapsedSince(Stamp(0));
+                    double target = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(Stamp(0));
                     Double3 expected = Path(initial, rate, bodyVelocity, default(Double3), target);
                     Quaternion expectedRotation = Attitude(initial, rate, target);
                     maxPositionError = Math.Max(maxPositionError, Math.Max(Error(direct, expected), Error(filtered, expected)));
@@ -224,8 +225,8 @@ namespace Emas.Tests
                 SetPose(currentOnly, position, attitude, time);
                 SetPose(control, position, attitude, time);
                 Double3 sourceVelocity = ToSourceVector(Rotate(attitude, velocity + acceleration * time));
-                suppliedMotion.GetComponent<Spatial>().SetCartesianVelocity(sourceVelocity, Stamp(time));
-                controlMotion.GetComponent<Spatial>().SetCartesianVelocity(sourceVelocity, Stamp(time));
+                SetVelocity(suppliedMotion.GetComponent<Spatial>(), sourceVelocity, Stamp(time));
+                SetVelocity(controlMotion.GetComponent<Spatial>(), sourceVelocity, Stamp(time));
                 if (geographic)
                 {
                     Double3 world = Rotate(attitude, rate);
@@ -239,7 +240,7 @@ namespace Emas.Tests
 
             // A feed may expose only one current SDK velocity. Retained positions can
             // still determine acceleration while keeping that velocity authoritative.
-            currentMotion.GetComponent<Spatial>().SetCartesianVelocity(ToSourceVector(Rotate(Attitude(initial, rate, 0.24d),
+            SetVelocity(currentMotion.GetComponent<Spatial>(), ToSourceVector(Rotate(Attitude(initial, rate, 0.24d),
                 velocity + acceleration * 0.24d)), Stamp(0.24d));
             AdvanceClock();
             _realm.Update();
@@ -278,7 +279,7 @@ namespace Emas.Tests
             {
                 Quaternion attitude = Attitude(initial, rate, time);
                 SetPose(spatial, Path(initial, rate, velocity, acceleration, time), attitude, time);
-                motion.GetComponent<Spatial>().SetCartesianVelocity(ToSourceVector(Rotate(attitude, velocity + acceleration * time)), Stamp(time));
+                SetVelocity(motion.GetComponent<Spatial>(), ToSourceVector(Rotate(attitude, velocity + acceleration * time)), Stamp(time));
                 motion.GetComponent<Spatial>().SetBodyAngularVelocity(rate, CoordinateSystem.Unity, Stamp(time));
             }
 
@@ -287,13 +288,13 @@ namespace Emas.Tests
             Double3 position = Path(initial, rate, velocity, acceleration, 0.24d);
             Quaternion observed = Attitude(initial, rate, 0.24d);
             Double3 currentVelocity = velocity + acceleration * 0.24d;
-            motion.GetComponent<Spatial>().SetCartesianAcceleration(default(Double3), Stamp(0.24d));
+            SetAcceleration(motion.GetComponent<Spatial>(), default(Double3), Stamp(0.24d));
             _realm.Update();
             Double3 expected = position + Path(observed, rate, currentVelocity, Cross(rate, currentVelocity) * -1d, 0.4d);
             Assert.That(Error(spatial, expected), Is.LessThan(0.008d));
 
             motion.GetComponent<Spatial>().ClearVelocity();
-            motion.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), Stamp(0.24d));
+            SetVelocity(motion.GetComponent<Spatial>(), default(Double3), Stamp(0.24d));
             _realm.Update();
             Assert.That(Error(spatial, position), Is.LessThan(0.002d));
 
@@ -321,20 +322,20 @@ namespace Emas.Tests
         public void ConstantTurnAcceleration_MissingAttitudeUsesWorldMotion()
         {
             Spatial spatial = Create("CTA no attitude", new ConstantTurnAccelerationExtrapolation { }, out Extrapolation motion);
-            Double3 origin = _realm.ReferenceFrame.Position;
+            Double3 origin = ProjectionTestValues.Source(_realm).Position;
             spatial.SetCartesianPosition(origin, Stamp(0.2d));
-            motion.GetComponent<Spatial>().SetCartesianVelocity(new Double3(5, 0, 0), Stamp(0));
-            motion.GetComponent<Spatial>().SetCartesianVelocity(new Double3(7, 0, 0), Stamp(0.1d));
+            SetVelocity(motion.GetComponent<Spatial>(), new Double3(5, 0, 0), Stamp(0));
+            SetVelocity(motion.GetComponent<Spatial>(), new Double3(7, 0, 0), Stamp(0.1d));
             AdvanceClock();
             _realm.Update();
-            Assert.That(Double3.Distance(_realm.ReferenceFrame.ToSimulationPosition(spatial.transform.position),
+            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position),
                 origin + new Double3(5.2d, 0, 0)), Is.LessThan(0.001d));
 
             motion.GetComponent<Spatial>().ClearVelocity();
-            motion.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(20, 0, 0), Stamp(0.2d));
+            SetAcceleration(motion.GetComponent<Spatial>(), new Double3(20, 0, 0), Stamp(0.2d));
             spatial.ResetPresentation();
             _realm.Update();
-            Assert.That(Double3.Distance(_realm.ReferenceFrame.ToSimulationPosition(spatial.transform.position), origin), Is.LessThan(0.001d));
+            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), origin), Is.LessThan(0.001d));
         }
 
         private Spatial Create(string id, IExtrapolationStrategy model, out Extrapolation motion)
@@ -349,27 +350,63 @@ namespace Emas.Tests
 
         private void AdvanceClock()
         {
-            _source.Publish("clock").gameObject.AddComponent<Spatial>()
-                .SetCartesianPosition(default(Double3), Stamp(2d));
+            Spatial clock = _source.Publish("clock").gameObject.AddComponent<Spatial>();
+            SetSourcePosition(clock, ProjectionTestValues.Source(_realm).Position, Stamp(2d));
+        }
+
+        private void SetSourcePosition(Spatial spatial, Double3 position, Timestamp time)
+        {
+            if (_realm.ReferenceFrame.Space == ReferenceSpace.Geographic)
+            {
+                spatial.SetEarthCenteredPosition(position, time);
+            }
+            else
+            {
+                spatial.SetCartesianPosition(position, time);
+            }
+        }
+
+        private void SetVelocity(Spatial spatial, Double3 velocity, Timestamp time)
+        {
+            if (_realm.ReferenceFrame.Space == ReferenceSpace.Geographic)
+            {
+                spatial.SetEarthCenteredVelocity(velocity, time);
+            }
+            else
+            {
+                spatial.SetCartesianVelocity(velocity, time);
+            }
+        }
+
+        private void SetAcceleration(Spatial spatial, Double3 acceleration, Timestamp time)
+        {
+            if (_realm.ReferenceFrame.Space == ReferenceSpace.Geographic)
+            {
+                spatial.SetEarthCenteredAcceleration(acceleration, time);
+            }
+            else
+            {
+                spatial.SetCartesianAcceleration(acceleration, time);
+            }
         }
 
         private void SetPose(Spatial spatial, Double3 position, Quaternion attitude, double time)
         {
             ReferenceFrame frame = _realm.ReferenceFrame;
-            spatial.SetCartesianPosition(frame.ToSimulationPosition(ToVector(position)), Stamp(time));
+            SetSourcePosition(spatial, ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(ToVector(position)), Stamp(time));
             if (frame.Space == ReferenceSpace.Geographic)
             {
-                spatial.SetEarthCenteredRotation(frame.ToEarthCenteredRotation(attitude), sampleTime: Stamp(time));
+                spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(attitude, CoordinateSystem.NorthEastDown), sampleTime: Stamp(time));
             }
             else
             {
-                spatial.SetSourceRotation(frame.ToSimulationRotation(attitude), Stamp(time));
+                spatial.SetSourceRotation(ProjectionTestValues.Local(_realm, frame).ToSimulationRotation(attitude), Stamp(time));
             }
         }
 
         private Double3 ToSourceVector(Double3 vector)
         {
-            return _realm.ReferenceFrame.ToSimulationPosition(ToVector(vector)) - _realm.ReferenceFrame.Position;
+            return ProjectionTestValues.Local(_realm).ToSimulationPosition(ToVector(vector)) - ProjectionTestValues.Source(_realm).Position;
         }
 
         private static Vector3 ToVector(Double3 value)

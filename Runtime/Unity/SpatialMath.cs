@@ -5,6 +5,18 @@ namespace Emas
 {
     internal static class SpatialMath
     {
+        /// <summary>Checks that all coordinates are finite.</summary>
+        /// <param name="position">The coordinate to validate.</param>
+        /// <param name="parameter">The caller's parameter name.</param>
+        /// <exception cref="ArgumentOutOfRangeException">A coordinate is NaN or infinite.</exception>
+        internal static void ValidatePosition(Double3 position, string parameter)
+        {
+            if (!IsFinite(position))
+            {
+                throw new ArgumentOutOfRangeException(parameter, "Spatial positions must be finite.");
+            }
+        }
+
         internal static Quaternion GeographicRotation(double yawDegrees, double pitchDegrees, double rollDegrees)
         {
             RequireFiniteAngle(yawDegrees, nameof(yawDegrees));

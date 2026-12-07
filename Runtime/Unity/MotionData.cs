@@ -153,7 +153,7 @@ namespace Emas
         internal void StoreVelocity(Double3 velocity, Timestamp? sampleTime)
         {
             // Store timestamped motion for playback. Clear that history when input has no timestamp.
-            ReferenceFrame.ValidatePosition(velocity, nameof(velocity));
+            SpatialMath.ValidatePosition(velocity, nameof(velocity));
             if (_hasVelocity && !sampleTime.HasValue && !_velocityTime.HasValue && _velocity == velocity)
             {
                 return;
@@ -184,7 +184,7 @@ namespace Emas
         internal void StoreAcceleration(Double3 acceleration, Timestamp? sampleTime)
         {
             // Store acceleration separately so later acceleration cannot change predictions from older poses.
-            ReferenceFrame.ValidatePosition(acceleration, nameof(acceleration));
+            SpatialMath.ValidatePosition(acceleration, nameof(acceleration));
             if (_hasAcceleration && !sampleTime.HasValue && !_accelerationTime.HasValue && _acceleration == acceleration)
             {
                 return;

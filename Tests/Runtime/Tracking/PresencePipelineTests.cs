@@ -711,8 +711,9 @@ namespace Emas.Tests
                 });
                 _realm.ReferenceFrame = new ReferenceFrame
                 {
-                    FollowedGhost = new Key("sdk", TrackedKind, "named-prefab-origin")
+                    Source = SpatialSetup.Source(_realm, new Key("sdk", TrackedKind, "named-prefab-origin"))
                 };
+                SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
                 Detector detector = new Detector();
                 _realm.GetOrCreateAnchor("sdk", detector);
                 Reading targetData = new Reading(new Double3(1010, 0, 0), 0);

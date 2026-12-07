@@ -262,7 +262,7 @@ namespace Emas.Tests.Samples
             Assert.That(Double3.Distance(parkedSpatial.Position, parkedPosition), Is.LessThan(0.000001));
             Assert.That(parked.transform.position.z, Is.EqualTo(-16f).Within(0.001f));
             Assert.That(parked.transform.position.x, Is.EqualTo(-6f).Within(0.001f));
-            AssertProjectedTarget(realm.ReferenceFrame, parked, parkedSpatial);
+            AssertProjectedTarget(realm, parked, parkedSpatial);
             Assert.That(parked.GetComponentInChildren<View>(), Is.SameAs(parkedView));
 
             source.Advance(1.0);
@@ -380,7 +380,7 @@ namespace Emas.Tests.Samples
             Assert.That(Vector3.Distance(bird.transform.position, new Vector3(0f, 3.2f, 4f)), Is.LessThan(0.001f));
             Assert.That(Quaternion.Angle(heading, bird.transform.rotation), Is.EqualTo(90f).Within(0.01f));
             Assert.That(Vector3.Dot(bird.transform.forward, Vector3.left), Is.GreaterThan(0.999f));
-            AssertProjectedTarget(realm.ReferenceFrame, bird, spatial);
+            AssertProjectedTarget(realm, bird, spatial);
             AssertFeetAttached(bird, leftFoot, rightFoot);
             AssertOriginPose(Car(realm, "origin"));
             source.Advance(6.0);
@@ -401,15 +401,15 @@ namespace Emas.Tests.Samples
             Assert.That(rightSpatial.AttachedTo, Is.Null);
             Assert.That(Vector3.Distance(leftFoot.transform.position, releasePosition), Is.LessThan(0.001f));
             Double3 releasedWorldPosition = leftSpatial.Position;
-            AssertProjectedTarget(realm.ReferenceFrame, leftFoot, leftSpatial);
-            AssertProjectedTarget(realm.ReferenceFrame, rightFoot, rightSpatial);
+            AssertProjectedTarget(realm, leftFoot, leftSpatial);
+            AssertProjectedTarget(realm, rightFoot, rightSpatial);
 
             source.Advance(1.0);
             realm.Update();
             Assert.That(leftSpatial.Position, Is.EqualTo(releasedWorldPosition));
             Assert.That(Vector3.Distance(leftFoot.transform.position, releasePosition), Is.EqualTo(8f).Within(0.001f));
             Assert.That(Vector3.Distance(leftFoot.transform.position, bird.transform.position), Is.GreaterThan(2f));
-            AssertProjectedTarget(realm.ReferenceFrame, leftFoot, leftSpatial);
+            AssertProjectedTarget(realm, leftFoot, leftSpatial);
             source.SetBirdFeetAttached(true);
             realm.Update();
             // Reattach and check that placement changes while roots and requested views are reused.
@@ -484,7 +484,7 @@ namespace Emas.Tests.Samples
                     Is.EqualTo(System.Math.PI / 4).Within(0.000001), "The fake SDK supplies the bird's analytical body turn rate.");
                 AssertOriginPose(origin);
                 AssertFeetAttached(bird, Foot(realm, "bird-left-foot"), Foot(realm, "bird-right-foot"));
-                Assert.That(realm.ReferenceFrame.TryToUnityPosition(bird.GetRequired<Spatial>().Position,
+                Assert.That(FrameProjection(realm).TryToUnityPosition(bird.GetRequired<Spatial>().Position,
                     out Vector3 rawBirdPosition), Is.True);
                 sawProcessedPresentation |= Vector3.Distance(rawBirdPosition, bird.transform.position) > 0.001f;
                 if (previousSample.HasValue)
@@ -512,12 +512,12 @@ namespace Emas.Tests.Samples
             Assert.That(sawMeasurementJitter, Is.True, "The parked cars must receive metre-scale measurement noise.");
             Assert.That(sawProcessedPresentation, Is.True, "The saved behaviors process raw SDK observations.");
             Timestamp heldSample = firstOrigin.GetRequired<Spatial>().PositionTime.Value;
-            Double3 beforeHold = realm.ReferenceFrame.Position;
+            Double3 beforeHold = FrameContext(realm).Source.Position;
             // Pause SDK updates so the check also works when frames are slower than packets.
             yield return null;
             realm.Update();
             Assert.That(firstOrigin.GetRequired<Spatial>().PositionTime.Value, Is.EqualTo(heldSample));
-            Assert.That(Double3.Distance(beforeHold, realm.ReferenceFrame.Position), Is.GreaterThan(0.00001),
+            Assert.That(Double3.Distance(beforeHold, FrameContext(realm).Source.Position), Is.GreaterThan(0.00001),
                 "Presentation continues between packets without refreshing the raw timestamp.");
             source.SimulateJitterAndDelay = false;
             // Switch transport mode and check that the delayed sample is replaced immediately while objects are reused.
@@ -567,7 +567,7 @@ namespace Emas.Tests.Samples
             Assert.That(Double3.Distance(restartedSpatial.Velocity, default(Double3)), Is.EqualTo(20d).Within(0.001));
             Assert.Throws<System.ArgumentOutOfRangeException>(() => source.Advance(-1d));
             double extrapolationRange = source.SpeedKilometersPerHour / 3.6 * restarted.GetRequired<Extrapolation>().MaximumExtrapolation;
-            Assert.That(Double3.Distance(realm.ReferenceFrame.Position, restartedSpatial.Position), Is.LessThan(extrapolationRange * 0.25),
+            Assert.That(Double3.Distance(FrameContext(realm).Source.Position, restartedSpatial.Position), Is.LessThan(extrapolationRange * 0.25),
                 "Restarting just the source resets its clock; the origin must not immediately extrapolate by the full horizon.");
         }
 
@@ -585,7 +585,7 @@ namespace Emas.Tests.Samples
                 yield return Load(true, true);
                 Realm realm = Find<RealmSetup>().Realm;
                 Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
-                Assert.That(realm.InterpolationDelay, Is.EqualTo(0.1f));
+                Assert.That(((BufferedInterpolation)SpatialSetup.For(realm).Timing.Playback).Delay, Is.EqualTo(0.1f));
                 Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(360));
                 Assert.That(source.SimulateJitterAndDelay, Is.True);
                 SampleMotionMetrics immediate = new SampleMotionMetrics();
@@ -622,7 +622,7 @@ namespace Emas.Tests.Samples
                 Application.targetFrameRate = 90;
                 yield return Load(true, true);
                 Realm realm = Find<RealmSetup>().Realm;
-                realm.InterpolationDelay = 0;
+                SpatialSetup.For(realm).Timing.Playback = null;
                 Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
                 Assert.That(source.AutomaticAdvance, Is.True);
                 Assert.That(source.SimulateJitterAndDelay, Is.True);
@@ -671,7 +671,7 @@ namespace Emas.Tests.Samples
                 Time.timeScale = 1f;
                 yield return Load(true, true);
                 Realm realm = Find<RealmSetup>().Realm;
-                realm.InterpolationDelay = 0;
+                SpatialSetup.For(realm).Timing.Playback = null;
                 Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
                 Assert.That(source.AutomaticAdvance, Is.True);
                 source.SimulateJitterAndDelay = false;
@@ -700,7 +700,7 @@ namespace Emas.Tests.Samples
                 extrapolation.MaximumExtrapolation = 0.5f;
                 // Increase the prediction limit and check that fresh samples do not gain extra lead.
                 yield return null;
-                Assert.That(Double3.Distance(realm.ReferenceFrame.Position, spatial.Position), Is.LessThan(5),
+                Assert.That(Double3.Distance(FrameContext(realm).Source.Position, spatial.Position), Is.LessThan(5),
                     "Fresh 100 m/s observations must not jump toward a larger cap when changing it from 0.15 s to 0.5 s.");
                 AssertOriginPose(origin);
 
@@ -731,7 +731,7 @@ namespace Emas.Tests.Samples
                 realm.Update();
                 Assert.That(Double3.Distance(spatial.Position, manuallyAdvancedPosition), Is.LessThan(1),
                     "Resuming automatic mode preserves distance travelled instead of restarting the SDK.");
-                Assert.That(Double3.Distance(realm.ReferenceFrame.Position, spatial.Position), Is.LessThan(5),
+                Assert.That(Double3.Distance(FrameContext(realm).Source.Position, spatial.Position), Is.LessThan(5),
                     "Changing source clock modes rebases the Realm clock without predicting through the manual pause or jump.");
             }
             finally
@@ -776,7 +776,7 @@ namespace Emas.Tests.Samples
                     realm.ReferenceFrame = new ReferenceFrame
                     {
                         Space = ReferenceSpace.Geographic,
-                        FollowedGhost = ghost.Key
+                        Source = SpatialSetup.Source(realm, ghost.Key)
                     };
                     realm.Update();
                     Assert.That(spatial.HasVelocity, Is.False);
@@ -824,7 +824,7 @@ namespace Emas.Tests.Samples
             float interpolationDelay, SampleMotionMetrics metrics)
         {
             // Restart the same repeatable feed for each playback setting, then let corrections settle.
-            realm.InterpolationDelay = interpolationDelay;
+            SpatialSetup.For(realm).Timing.Playback = new BufferedInterpolation(interpolationDelay);
             source.enabled = false;
             source.enabled = true;
             Key birdKey = new Key("relative-world", Emas.RelativeWorld.GeoSource.BirdKind, "bird");
@@ -942,7 +942,7 @@ namespace Emas.Tests.Samples
                     {
                         metrics.Record(previous, current, step, Double3.Distance(spatial.Position, originSpatial.Position));
                         metrics.RecordTiming(sample, sourceElapsed, step, sharedAge > 0.05,
-                            spatial.IsInRange && originSpatial.IsInRange, originSpatial.Position, realm.ReferenceFrame.Position, target);
+                            spatial.IsInRange && originSpatial.IsInRange, originSpatial.Position, FrameContext(realm).Source.Position, target);
                     }
                 }
                 previous = current;
@@ -1028,7 +1028,7 @@ namespace Emas.Tests.Samples
             Double3 heldObservation = spatial.Position;
             Assert.That(heldSample.CompareTo(beforeManualPacket), Is.GreaterThan(0));
             double initialError = Double3.Distance(heldObservation,
-                realm.ReferenceFrame.ToSimulationPosition(bird.transform.position));
+                FrameProjection(realm).ToSimulationPosition(bird.transform.position));
             double previousError = initialError;
             double deadline = Time.realtimeSinceStartupAsDouble + 0.6;
             do
@@ -1039,7 +1039,7 @@ namespace Emas.Tests.Samples
                 Assert.That(spatial.IsInRange, Is.True);
                 // Compare in ECEF so prediction on the origin cannot hide extra motion added to the bird.
                 double error = Double3.Distance(heldObservation,
-                    realm.ReferenceFrame.ToSimulationPosition(bird.transform.position));
+                    FrameProjection(realm).ToSimulationPosition(bird.transform.position));
                 Assert.That(error, Is.LessThanOrEqualTo(previousError + 0.001),
                     "Without a new packet or enabled extrapolation, only the existing smoothing correction may settle.");
                 previousError = error;
@@ -1081,7 +1081,7 @@ namespace Emas.Tests.Samples
         private static void UseDirectPresentation(Realm realm)
         {
             // These mapping tests advance SDK time in jumps, independently of the display clock.
-            realm.InterpolationDelay = 0;
+            SpatialSetup.For(realm).Timing.Playback = null;
             foreach (IGhost entity in realm.Ghosts)
             {
                 Ghost ghost = (Ghost)entity;
@@ -1140,9 +1140,24 @@ namespace Emas.Tests.Samples
             Assert.That(Quaternion.Angle(origin.transform.rotation, Quaternion.identity), Is.LessThan(0.01f));
         }
 
-        private static void AssertProjectedTarget(ReferenceFrame frame, Ghost target, Spatial spatial)
+        private static ProjectionContext FrameContext(Realm realm)
         {
-            Assert.That(frame.IsReferenceAvailable, Is.True);
+            Assert.That(SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context), Is.True);
+            return context;
+        }
+
+        private static LocalProjection FrameProjection(Realm realm)
+        {
+            ProjectionContext context = FrameContext(realm);
+            ReferenceFrame frame = realm.ReferenceFrame;
+            return new LocalProjection(context.Local.HasPosition, context.Source.Position, frame.UnityPosition,
+                context.Local.ToUnityRotation(Quaternion.identity), context.Source.Context.Coordinates,
+                frame.MaxDistance, frame.Space);
+        }
+        private static void AssertProjectedTarget(Realm realm, Ghost target, Spatial spatial)
+        {
+            LocalProjection frame = FrameProjection(realm);
+            Assert.That(frame.HasPosition, Is.True);
             Assert.That(frame.TryToUnityPosition(spatial.Position, out Vector3 expectedPosition), Is.True);
             Assert.That(Vector3.Distance(target.transform.position, expectedPosition), Is.LessThan(0.001f));
             Assert.That(Quaternion.Angle(target.transform.rotation, frame.ToUnityRotation(spatial.Rotation, GeoPosition.FromEarthCentered(spatial.Position))),

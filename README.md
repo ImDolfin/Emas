@@ -65,9 +65,9 @@ Filters return new queries; results have no ordering guarantee. Views and spatia
 
 ## Present positions and motion
 
-Add `Spatial` to a Ghost for shared-coordinate placement. Supply Cartesian `Double3`, WGS84 `GeoPosition`, or ECEF input, then configure an optional fixed or followed `ReferenceFrame`. Global positions remain doubles until projection near the Unity origin.
+Add `Spatial` to a Ghost and attach optional `ReferenceFrameSetup` components to Realm Setup or individual Anchor Setups. Unframed Anchors publish shared Cartesian/WGS84/ECEF positions; framed Anchors publish local offsets. The spatial runtime composes each local group through the Realm frame and retains doubles until final Unity placement.
 
-Optional filters such as `PacketCorrection` and `Smoothing` process observations before `Extrapolation` predicts gaps. **Prediction Interval** uses automatic calculation at zero; **Prediction limit** caps the gap. Configure traits under **Ghost > Traits** and drag their **≡ grips** to order filters. Raw input remains unchanged.
+Optional filters such as `PacketCorrection` and `Smoothing` process observations before `Extrapolation` predicts gaps. Shared `SpatialTiming` selects the target; each entity's **Prediction limit** caps its gap. Configure traits under **Ghost > Traits** and drag their **≡ grips** to order filters. Raw input remains unchanged.
 
 | Extrapolation strategy | Use |
 | --- | --- |
@@ -91,9 +91,9 @@ extrapolation.Strategy = new SingerExtrapolation
 };
 ```
 
-Use original SDK timestamps on one shared clock. `Realm.InterpolationDelay` adds shared playback buffering; half-lives control filtering, `PredictionTime` requests forward prediction, and `MaximumExtrapolation` caps prediction. These are separate settings. See [Spatial input, timing and strategies](Documentation~/Spatial.md) for units, axes and examples of every strategy.
+Use original SDK timestamps on one shared clock. Configure alignment through `SpatialSetup.For(realm).Timing` and select `ClockReference` explicitly. Optional `new BufferedInterpolation(delay)` supplies playback buffering; `Timing.PredictionTime` requests shared lead, while half-lives and per-entity prediction caps retain their own roles. See [Spatial input, timing and strategies](Documentation~/Spatial.md) for units, axes and examples of every strategy.
 
-**Realm Setup > Presentation** groups automatic views, view distance and processing distance for every Anchor. Enable **Limit processing distance** to use the latest raw poses outside that radius, without buffering, prediction or smoothing. These entities remain visible subject to the separate view-distance limit. Code-owned Realms use `realm.PoseProcessingDistance`; null processes every distance.
+**Realm Setup > Presentation** owns automatic views and processing distance. **Reference Frame Setup** owns each frame's placement and view radius. Enable **Limit processing distance** to project distant raw poses without motion processing. Code uses `SpatialSetup.For(realm).ProcessingDistance`; null processes every distance.
 
 ## Custom extrapolation strategies
 
@@ -142,6 +142,8 @@ public sealed class PositionOffset : Filter
 Add it through the Ghost Inspector or `ghost.gameObject.AddComponent<PositionOffset>();`. Enabled filters run top to bottom before prediction. Keep timestamps consistent with the estimated state and clear any stored history in `OnReset()`. See [filter and strategy details](Documentation~/Spatial.md#filter-observations-before-prediction).
 
 ## Samples and documentation
+
+See [Migrating to 0.4](Documentation~/Migration04.md) for updated binding, reference-frame and timing APIs.
 
 | Sample | Demonstrates |
 | --- | --- |

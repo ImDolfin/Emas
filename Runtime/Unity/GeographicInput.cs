@@ -87,7 +87,7 @@ namespace Emas
         {
             // Height does not change vector axes, but invalid height must still fail
             // even on a cache hit or on a packet rejected for its timestamp.
-            ReferenceFrame.ValidatePosition(value, "eastNorthUp");
+            SpatialMath.ValidatePosition(value, "eastNorthUp");
             origin.Validate();
             if (cache.HasValue && cache.Latitude == origin.LatitudeDegrees
                 && cache.Longitude == origin.LongitudeDegrees && cache.Input == value)

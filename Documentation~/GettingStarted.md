@@ -72,7 +72,7 @@ Section descriptions live in tooltips. Configuration errors remain visible.
 - **Realm Setup** groups Kind mappings, playback, reference, placement and visibility. Labels show units; rotations display Euler degrees. Startup settings become read-only while running. Stop the Realm to edit them.
 - **Anchor Setup** shows identity and the connected Realm, detector and optional initializer. Disable an attached Anchor Setup to edit its identity. **Realm Setup > Presentation** controls automatic views and the shared visibility/processing distances, including during Play Mode. Ghost construction and appearance belong in the Realm's blueprint list.
 - **Ghost** shows read-only identity, raw and projected pose, and editable traits. Trait settings support Undo and prefab overrides; the row menu removes a trait. Motion settings show seconds, and the strategy selector exposes each model's settings inline. Disabling the Ghost skips its `OnUpdate` hook; traits and Spatial have their own switches.
-- **Window > Emas** opens the pose debugger: activate its Scene tool to compare raw observations with presented poses, pin a target or choose the followed Ghost. Its **Tracking** tab groups live data by Realm, Anchor and detector. The optional Scene view **Emas** overlay shares pose controls and a health summary. Inspection never creates a Realm or starts a detector.
+- **Window > Emas** opens the pose debugger: activate its Scene tool to compare raw observations with presented poses, pin a selected target. Its **Tracking** tab groups live data by Realm, Anchor and detector. The optional Scene view **Emas** overlay shares pose controls and a health summary. Inspection never creates a Realm or starts a detector.
 
 ### Find and manifest a presence
 
@@ -143,9 +143,20 @@ Call all Emas APIs, including SDK publish and disappear callbacks, on Unity's ma
 
 ## Keep a network vehicle fixed in Unity
 
-For moving-reference worlds or large global coordinates, configure the **Reference Frame** section of Realm Setup or assign `realm.ReferenceFrame` by code, and add `Spatial` to participating Ghost roots. Choose **Cartesian** for shared XYZ input or **Geographic** for WGS84 input. Geographic traits call `Spatial.SetGeographicPosition(new GeoPosition(latitude, longitude, ellipsoidalHeight))`; the reference itself defines local ENU. Choose a manual position or a Ghost key to follow. For a runtime-selected target, enable **Follow a Ghost**, leave **Entity ID** empty and assign `realmSetup.Realm.ReferenceFrame.FollowedGhost = ghost.Key` after startup; optionally set a presentation distance. Publish positions in that shared system as `Double3`; the realm calculates the relative displacement before converting to Unity floats. Position and orientation publications can arrive independently. A presentation range hides distant views while keeping their data tracked.
+For large shared positions, add **Reference Frame Setup** beside Realm Setup. Choose Cartesian or Geographic, then configure a manual origin or a complete tracked identity. Geographic traits publish `Spatial.SetGeographicPosition(new GeoPosition(latitude, longitude, ellipsoidalHeight))`; the frame projects ECEF metres into local east/up/north.
 
-Follow the [relative-world guide](Spatial.md) for a fixed ego car, reference loss and SDK data mapping. Import the separate **Relative world** sample, open `RelativeWorld.unity`, and press Play to see the demonstration with a prefab-configured realm and authored car roots, view prefabs, variants and blueprints. Its `GeoSource` component connects the SDK data; Realm Setup owns the reference frame.
+For runtime selection, enable **Follow a Ghost**, leave **Entity ID** empty, then set the live source:
+
+```csharp
+Realm realm = realmSetup.Realm;
+realm.ReferenceFrame.Source = SpatialSetup.Source(realm, ghost.Key);
+```
+
+Reference Frame Setup can instead target an Anchor Setup. If both setups share one GameObject, select **Target host: Anchor** explicitly; Automatic selects the Realm. That Anchor's entities then publish local Cartesian offsets; other Anchors can keep shared coordinates or use their own frames. The spatial runtime resolves each local group first, then applies the optional Realm projection. Origins must come from the group's outer context.
+
+Select timing independently through `SpatialSetup.For(realm).Timing`. Assign `ClockReference` explicitly when aligning to a particular SDK stream, and install `new BufferedInterpolation(0.1f)` as `Playback` when buffering is useful. Geometric sources and Extrapolation traits do not own shared clock policy.
+
+See [Spatial](Spatial.md) for composition, source loss, runtime origin edits and conversion helpers. The **Relative world** sample uses a separate ReferenceFrameSetup for its moving origin and GeoSource for SDK input. Import it, open `RelativeWorld.unity`, and press Play.
 
 ## Troubleshooting
 

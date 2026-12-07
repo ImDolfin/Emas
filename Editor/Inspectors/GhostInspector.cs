@@ -148,12 +148,7 @@ namespace Emas.Editor
                     if (spatial.RotationSpace == RotationSpace.Geographic)
                     {
                         DrawGeographicBank("Observed bank", spatial.Rotation);
-                        ReferenceFrame frame = ghost.Anchor != null ? ghost.Anchor.Realm.ReferenceFrame : null;
-                        if (frame != null && frame.FollowedGhost.HasValue && frame.FollowedGhost.Value.Equals(ghost.Key)
-                            && frame.RotationSpace == RotationSpace.Geographic)
-                        {
-                            DrawGeographicBank("Reference bank", frame.Rotation);
-                        }
+
                     }
                 }
                 using (new EditorGUI.DisabledScope(true))
@@ -268,13 +263,8 @@ namespace Emas.Editor
             // Read cached observations only. Inspecting a Ghost must never advance the
             // Realm, sample an SDK reader or change the reference's clock settings.
             Realm realm = ghost.Anchor != null ? ghost.Anchor.Realm : null;
-            ReferenceFrame frame = realm != null ? realm.ReferenceFrame : null;
-            IGhost followed;
-            Spatial reference = null;
-            bool shared = frame != null && frame.FollowedGhost.HasValue
-                && realm.TryGetGhost(frame.FollowedGhost.Value, out followed) && followed.IsAvailable
-                && followed.TryGet(out reference) && reference.enabled && !reference.AttachedTo.HasValue
-                && (reference.PositionTime.HasValue || reference.RotationTime.HasValue);
+            SpatialRuntime runtime = realm != null ? SpatialSetup.For(realm) : null;
+            bool shared = runtime != null && runtime.ProjectedTime.HasValue;
             Spatial spatial;
             if (!ghost.TryGet(out spatial))
             {
@@ -292,12 +282,12 @@ namespace Emas.Editor
                 InspectorLayout.ReadOnly("Prediction status", inactive);
             }
 
-            Timestamp? target = shared ? realm.ProjectedTime : null;
+            Timestamp? target = shared ? runtime.ProjectedTime : null;
             if (shared)
             {
                 InspectorLayout.ReadOnly("Projected time", target.HasValue ? SampleTime(target) : "Awaiting projection pass",
                     "The shared target captured by the last Realm projection pass, including playback delay and shared lead.");
-                double? packetAge = realm.EstimatedPacketAge;
+                double? packetAge = runtime.EstimatedPacketAge;
                 InspectorLayout.ReadOnly("Packet age (ms)", packetAge.HasValue ? (packetAge.Value * 1000d).ToString("F1") : "Unavailable",
                     "The reference clock's median creation-to-receipt age after clock calibration. Automatic timing uses this estimate; manual timing retains it for diagnostics without applying it. It excludes playback delay, manual lead and smoothing. Unavailable without Unix clock alignment.");
             }
