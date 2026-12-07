@@ -27,6 +27,10 @@
 .DS_Store
 Thumbs.db
 
+# Temporary files and notes (including name.tmp.md)
+*.tmp
+*.tmp.*
+
 # Builds
 *.apk
 *.aab

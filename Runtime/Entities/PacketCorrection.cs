@@ -4,7 +4,10 @@ namespace Emas
 {
     /// <summary>Filters packet discontinuities in source observations before extrapolation.</summary>
     /// <remarks>Place before Smoothing to smooth packet correction error as well. Runs independently of the
-    /// selected extrapolation strategy. Coherent measured motion is retained while correction error fades.</remarks>
+    /// selected extrapolation strategy. Supplied motion, including explicit zero, remains authoritative.
+    /// Missing motion is estimated from incoming poses before correction, using a median of three packet rates
+    /// to reject isolated correction jumps. Estimates stay local to this filter and reset with its state.
+    /// Sample timestamps are retained; Duration is a correction interval, not extra prediction lead.</remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Emas/Packet Correction")]
     public sealed class PacketCorrection : Filter

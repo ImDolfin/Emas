@@ -7,6 +7,46 @@ namespace Emas
     // Use a Hermite curve for position error and a spherical Bezier curve for rotation error.
     internal struct PacketSmoother
     {
+        private struct MotionEstimate
+        {
+            private Double3 _first;
+            private Double3 _second;
+            private Double3 _third;
+            private int _count;
+            private int _next;
+
+            internal Double3 Value { get; private set; }
+
+            internal void Observe(Double3 rate)
+            {
+                if (_next == 0)
+                {
+                    _first = rate;
+                }
+                else if (_next == 1)
+                {
+                    _second = rate;
+                }
+                else
+                {
+                    _third = rate;
+                }
+                _next = (_next + 1) % 3;
+                _count = Math.Min(3, _count + 1);
+
+                // One packet may correct the pose without changing its motion. Reject that single rate spike.
+                Value = _count < 3 ? _first : new Double3(
+                    Median(_first.X, _second.X, _third.X),
+                    Median(_first.Y, _second.Y, _third.Y),
+                    Median(_first.Z, _second.Z, _third.Z));
+            }
+
+            private static double Median(double first, double second, double third)
+            {
+                return Math.Max(Math.Min(first, second), Math.Min(Math.Max(first, second), third));
+            }
+        }
+
         private Double3 _targetPosition;
         private Double3 _targetVelocity;
         private Quaternion _targetRotation;
@@ -25,6 +65,8 @@ namespace Emas
         private FilterState _input;
         private double _positionChangedAt;
         private double _rotationChangedAt;
+        private MotionEstimate _positionMotion;
+        private MotionEstimate _rotationMotion;
 
         internal FilterState Apply(FilterState input, FilterContext context, float duration)
         {
@@ -43,18 +85,28 @@ namespace Emas
                 {
                     double step = input.PositionTime.HasValue && _input.PositionTime.HasValue
                         ? input.PositionTime.Value.ElapsedSince(_input.PositionTime.Value) : positionChanged ? context.Time - _positionChangedAt : 0;
-                    Double3 velocity = Eligible(input.VelocityTime, input.PositionTime) ? input.Velocity.GetValueOrDefault() : default(Double3);
+                    Double3 velocity = PositionMotion(input, positionChanged, step);
                     output.Position = Position(input.Position.Value, velocity, _positionVersion + (positionChanged ? 1 : 0),
                         Math.Max(0d, step), context.Time, duration);
+                }
+                else
+                {
+                    _hasPosition = false;
+                    _positionMotion = default(MotionEstimate);
                 }
 
                 if (input.Rotation.HasValue)
                 {
                     double step = input.RotationTime.HasValue && _input.RotationTime.HasValue
                         ? input.RotationTime.Value.ElapsedSince(_input.RotationTime.Value) : rotationChanged ? context.Time - _rotationChangedAt : 0;
-                    Double3 rate = Eligible(input.AngularVelocityTime, input.RotationTime) ? context.WorldAngularVelocity(input) : default(Double3);
+                    Double3 rate = RotationMotion(input, context, rotationChanged, step);
                     output.Rotation = Rotation(input.Rotation.Value, rate, _rotationVersion + (rotationChanged ? 1 : 0),
                         Math.Max(0d, step), context.Time, duration);
+                }
+                else
+                {
+                    _hasRotation = false;
+                    _rotationMotion = default(MotionEstimate);
                 }
 
                 // Advance by observation time only on a new sample. Render-time motion is
@@ -84,6 +136,54 @@ namespace Emas
         private static bool Eligible(Timestamp? motionTime, Timestamp? poseTime)
         {
             return !motionTime.HasValue || !poseTime.HasValue || motionTime.Value.CompareTo(poseTime.Value) <= 0;
+        }
+
+        private Double3 PositionMotion(FilterState input, bool changed, double elapsed)
+        {
+            if (changed && elapsed < 0)
+            {
+                // A retimed estimate starts a new trajectory instead of using motion from its future.
+                _hasPosition = false;
+                _positionMotion = default(MotionEstimate);
+            }
+
+            // Supplied zero is an explicit stop. Skip pose fitting whenever SDK motion is usable.
+            if (input.Velocity.HasValue && Eligible(input.VelocityTime, input.PositionTime))
+            {
+                _positionMotion = default(MotionEstimate);
+                return input.Velocity.Value;
+            }
+
+            if (changed && elapsed > 0 && _input.Position.HasValue)
+            {
+                // Estimate from the incoming observations, before correction can introduce apparent lag.
+                _positionMotion.Observe((input.Position.Value - _input.Position.Value) * (1d / elapsed));
+            }
+
+            return _positionMotion.Value;
+        }
+
+        private Double3 RotationMotion(FilterState input, FilterContext context, bool changed, double elapsed)
+        {
+            if (changed && elapsed < 0)
+            {
+                _hasRotation = false;
+                _rotationMotion = default(MotionEstimate);
+            }
+
+            if (input.AngularVelocity.HasValue && Eligible(input.AngularVelocityTime, input.RotationTime))
+            {
+                _rotationMotion = default(MotionEstimate);
+                return context.WorldAngularVelocity(input);
+            }
+
+            if (changed && elapsed > 0 && _input.Rotation.HasValue)
+            {
+                // Quaternion differences already use the world axes required by the correction curve.
+                _rotationMotion.Observe(SpatialMath.RotationRate(_input.Rotation.Value, input.Rotation.Value, elapsed));
+            }
+
+            return _rotationMotion.Value;
         }
 
         private Double3 Position(Double3 target, Double3 velocity, long version,
