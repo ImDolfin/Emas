@@ -11,6 +11,8 @@ namespace Emas
         internal readonly UnityEngine.GameObject RootObject;
         internal IdentityMap IdentityMap;
         internal Presence Presence;
+        /// <summary>Owns typed reader caches for the current initializer generation.</summary>
+        internal BindingScope Bindings;
         internal PresenceDetector Owner;
         internal ManifestationBlueprintSnapshot ManifestationBlueprint;
         internal View View;

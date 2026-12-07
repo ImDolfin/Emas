@@ -547,6 +547,8 @@ namespace Emas
                 _entityCallbackDepth++;
                 try
                 {
+                    // Clear every cached packet, including readers whose traits are disabled in this pass.
+                    record.Bindings?.BeginReadPass();
                     IReadOnlyList<Trait> traits = record.Ghost.Traits;
                     for (int index = 0; index < traits.Count; index++)
                     {
@@ -567,6 +569,10 @@ namespace Emas
 
                         trait.Refresh();
                     }
+                }
+                catch (ReadingUnavailableException)
+                {
+                    SuspendUnavailableReading(record, owner, generation, ownership);
                 }
                 catch (Exception exception)
                 {
@@ -616,7 +622,8 @@ namespace Emas
             for (int index = 0; index < records.Count; index++)
             {
                 Record record = records[index];
-                if (!CanFinalize(record, onlyOwner) || !record.PendingActivation)
+                if (!CanFinalize(record, onlyOwner) || !record.PendingActivation
+                    || (record.Bindings != null && record.Bindings.Pass == 0))
                 {
                     continue;
                 }
@@ -882,6 +889,18 @@ namespace Emas
             _entityCallbackDepth++;
             try
             {
+                // Capability-only reinitialization replaces the complete preceding binding generation too.
+                if (record.Bindings != null)
+                {
+                    ClearTraitBindings(record);
+                    if (!IsCurrentOwnership(record, owner, generation, ownership))
+                    {
+                        return;
+                    }
+                }
+
+                record.Bindings = new BindingScope();
+                record.Presence.SetBindingScope(record.Bindings);
                 if (localInitializer != null)
                 {
                     localInitializer(record.Presence, record.Ghost);
@@ -1056,7 +1075,16 @@ namespace Emas
 
         private void ClearTraitBindings(Record record)
         {
-            if (record.RootObject == null || record.ClearingBindings)
+            if (record.ClearingBindings)
+            {
+                return;
+            }
+
+            // Typed readers must lose cached packets even when Unity has already destroyed the root container.
+            record.Bindings?.Release();
+            record.Bindings = null;
+            record.Presence?.SetBindingScope(null);
+            if (record.RootObject == null)
             {
                 return;
             }
@@ -1118,6 +1146,21 @@ namespace Emas
                 {
                     _sceneChanges.SetActive(record.Ghost.gameObject, false);
                 }
+            }
+        }
+
+        private void SuspendUnavailableReading(Record record, PresenceDetector owner, long generation, long ownership)
+        {
+            if (!IsCurrentOwnership(record, owner, generation, ownership))
+            {
+                return;
+            }
+
+            // Missing data is an availability transition; it does not retain an exception or stop the detector.
+            InvalidateAvailability(record, releaseSource: false);
+            if (_identities.Contains(record) && record.Ghost != null && !record.Ghost.IsAvailable)
+            {
+                _sceneChanges.SetActive(record.RootObject, false);
             }
         }
     }

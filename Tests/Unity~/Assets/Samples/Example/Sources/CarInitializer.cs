@@ -10,24 +10,44 @@ namespace Emas.Sample
         /// <param name="root">The retained car Ghost whose readers are replaced during source handover.</param>
         protected override void Initialize(Presence presence, Ghost root)
         {
-            string id = presence.Key.EntityId;
             PositionTrait position = root.GetRequired<PositionTrait>();
             ArticulationTrait articulation = root.GetRequired<ArticulationTrait>();
-            // Look up Source on each read so the reader keeps the Presence without keeping an old SDK feed alive.
+            // Capture one value packet per read pass without retaining either SDK's mutable proxy.
+            Reader<(Vector3 Position, float Steering)> packet;
             if (presence.Source is SdkTwoVehicleFeed)
             {
-                position.Bind(() => ((SdkTwoVehicleFeed)presence.Source).Current[id].Coordinates);
-                articulation.Bind(() => ((SdkTwoVehicleFeed)presence.Source).Current[id].WheelAngle);
+                packet = presence.Read<SdkTwoVehicleFeed, (Vector3 Position, float Steering)>(ReadSdkTwo);
             }
             else
             {
-                position.Bind(() =>
-                {
-                    SdkOneVehicleProxy proxy = ((SdkOneVehicleFeed)presence.Source).Current[id];
-                    return new Vector3(proxy.PositionX, proxy.PositionY, proxy.PositionZ);
-                });
-                articulation.Bind(() => ((SdkOneVehicleFeed)presence.Source).Current[id].Steering);
+                packet = presence.Read<SdkOneVehicleFeed, (Vector3 Position, float Steering)>(ReadSdkOne);
             }
+
+            presence.Bind(position, packet.Select(value => value.Position), MissingData.Unavailable);
+            presence.Bind(articulation, packet.Select(value => value.Steering));
+        }
+
+        private static ReadResult<(Vector3 Position, float Steering)> ReadSdkOne(SdkOneVehicleFeed source, Key key)
+        {
+            SdkOneVehicleProxy proxy;
+            if (!source.Current.TryGetValue(key.EntityId, out proxy))
+            {
+                return ReadResult<(Vector3 Position, float Steering)>.Unavailable;
+            }
+
+            Vector3 position = new Vector3(proxy.PositionX, proxy.PositionY, proxy.PositionZ);
+            return ReadResult<(Vector3 Position, float Steering)>.FromValue((position, proxy.Steering));
+        }
+
+        private static ReadResult<(Vector3 Position, float Steering)> ReadSdkTwo(SdkTwoVehicleFeed source, Key key)
+        {
+            SdkTwoVehicleProxy proxy;
+            if (!source.Current.TryGetValue(key.EntityId, out proxy))
+            {
+                return ReadResult<(Vector3 Position, float Steering)>.Unavailable;
+            }
+
+            return ReadResult<(Vector3 Position, float Steering)>.FromValue((proxy.Coordinates, proxy.WheelAngle));
         }
     }
 }

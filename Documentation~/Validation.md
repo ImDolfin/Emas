@@ -53,6 +53,10 @@ retained-root recovery, initialization and hook failures, reentrant removal, rea
 destruction. Typed-query coverage checks unique root contracts, disabled and replaced components, enumeration
 snapshots with live data, and equal Keys across different Realms.
 
+Typed-binding coverage checks shared packet capture, independent timestamps, unchanged versus explicit zero data,
+channel clearing, temporary unavailability and explicit recovery, weak and destroyed sources, source replacement,
+and stale results or failures from reentrant readers.
+
 Ghost Inspector authoring coverage uses GUI drag events to verify trait/filter component order, deferred moves in both directions, visibility and setting preservation, Undo/Redo, rejection of cross-root drops and prefab persistence.
 
 Prediction-limit coverage checks the 7 ms minimum through API assignments, runtime deserialization and live Inspector edits, plus disabling and re-enabling prediction while retaining supplied motion.

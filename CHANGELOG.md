@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add typed weak-source readers through `Presence.Read` and `Bind`, shared packet/channel projections, explicit value/unchanged/unavailable outcomes, and retain/clear/unavailable policies. Release generation-owned caches before processing cleanup and reject stale results and errors after source replacement.
 - Add `Ghost.Stage` and optional protected `OnPrepared`, `OnAvailable`, `OnUnavailable` and `OnRemoved` lifecycle hooks. Preserve direct trait access, isolate callback failures, and order final cleanup after reader release and deactivation, including reentrant removal.
 - Add `Query.Resolve<T>()` to enumerate each matching Ghost together with its unique root contract. Preserve immutable filters, live component data, fresh enumeration membership and global Realm identity without introducing a new entity owner.
 

@@ -6,8 +6,14 @@ namespace Emas
     /// <typeparam name="TData">The input value needed by this trait.</typeparam>
     public abstract class Trait<TData> : Trait
     {
-        private Func<TData> _read;
+        private Func<ReadResult<TData>> _read;
+        private Func<bool> _isCurrent;
+        private MissingData _missing;
+        private Action _clear;
+        private long _bindingVersion;
 
+        /// <summary>Gets whether this trait has a bound reader.</summary>
+        /// <value>True until the reader is cleared or replaced.</value>
         internal override bool NeedsRefresh => _read != null;
 
         /// <summary>Connects this trait to a value reader without depending on the SDK's proxy type.</summary>
@@ -23,7 +29,16 @@ namespace Emas
         /// <exception cref="ArgumentNullException">The reader is null.</exception>
         public void Bind(Func<TData> read)
         {
-            _read = read ?? throw new ArgumentNullException(nameof(read));
+            if (read == null)
+            {
+                throw new ArgumentNullException(nameof(read));
+            }
+
+            _bindingVersion++;
+            _read = () => ReadResult<TData>.FromValue(read());
+            _isCurrent = null;
+            _missing = MissingData.Retain;
+            _clear = null;
         }
 
         /// <summary>Applies a value without knowledge of where it came from.</summary>
@@ -31,26 +46,63 @@ namespace Emas
         /// <remarks>The realm calls this after reading a bound, enabled trait. Direct calls require Unity's main thread.</remarks>
         public abstract void Apply(TData data);
 
+        /// <summary>Connects a validated root-scoped typed reader.</summary>
+        /// <param name="reader">The current initializer generation's reader.</param>
+        /// <param name="missing">The policy for an Unavailable result.</param>
+        /// <param name="clear">The explicit channel clear operation for MissingData.Clear.</param>
+        internal void BindReader(Reader<TData> reader, MissingData missing, Action clear)
+        {
+            _bindingVersion++;
+            _read = reader.ReadCurrent;
+            _isCurrent = () => reader.IsCurrent;
+            _missing = missing;
+            _clear = clear;
+        }
+
+        /// <summary>Applies this binding's current observation or missing-data policy.</summary>
         internal override void Refresh()
         {
-            // Save this reader's binding so its result cannot overwrite a new binding set during the read.
-            Func<TData> read = _read;
+            // Capture the binding before callbacks so reentrant replacement cannot apply stale data or policy.
+            long version = _bindingVersion;
+            Func<ReadResult<TData>> read = _read;
+            Func<bool> isCurrent = _isCurrent;
+            MissingData missing = _missing;
+            Action clear = _clear;
             if (read == null)
             {
                 return;
             }
 
-            TData data = read();
-            // The reader may remove, disable or reconnect its own trait before returning.
-            if (this != null && enabled && ReferenceEquals(_read, read))
+            ReadResult<TData> result = read();
+            if (this == null || !enabled || _bindingVersion != version || (isCurrent != null && !isCurrent()))
             {
-                Apply(data);
+                return;
+            }
+
+            if (result.Status == ReadStatus.Value)
+            {
+                Apply(result.Value);
+            }
+            else if (result.Status == ReadStatus.Unavailable)
+            {
+                if (missing == MissingData.Clear)
+                {
+                    clear();
+                }
+                else if (missing == MissingData.Unavailable)
+                {
+                    throw new ReadingUnavailableException();
+                }
             }
         }
 
+        /// <summary>Releases the reader and invalidates unfinished reads before processing reset.</summary>
         internal override void ClearBinding()
         {
+            _bindingVersion++;
             _read = null;
+            _isCurrent = null;
+            _clear = null;
         }
     }
 }

@@ -96,6 +96,11 @@ Application callbacks can remove, restart or create objects. Traversal snapshots
 
 Initializer recursion for the same entity is rejected before metadata or bindings change. Availability and ownership versions are invalidated before binding cleanup. Readers are released before processing resets; a failed reset is logged without aborting cleanup of the remaining traits or roots. Retained errors also appear in the Ghost and Realm Setup Inspectors after the Console is cleared.
 
+Record owns one internal binding scope per initializer generation. Typed readers cache one source-independent
+packet per root read pass and share it with channel projections. Beginning a pass clears all prior packet caches,
+including unused readers. Source replacement and cleanup invalidate the scope before processing resets. Presence
+provides typed reader access; the scope owns no entity identity, availability or SDK source object.
+
 `CommandQueue<T>` provides FIFO sequence tracking and a reentrancy guard. Detector dispatch drains a bounded entry batch. `SceneChangeQueue` uses a separate queue that drains nested activation/destruction changes after the current scene operation returns. This keeps scene cleanup independent of pending detector work.
 
 Inspector edits use Unity serialization for Undo and prefab overrides. Delayed menu callbacks retain target objects and property paths, then open their own serialized state; they cannot retain per-draw state that has already been disposed. Diagnostics observe existing Realms without advancing or creating them.

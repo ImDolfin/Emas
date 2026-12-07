@@ -66,8 +66,24 @@ Repeated detection refreshes activity. Trait reads do not. Use inactivity expiry
 | `LastError` / `LastErrorContext` | Original entity callback failure and captured source/operation/identity. Retained after removal; cleared when a new detector attachment reports the tracked entity. Also available on `Ghost`. |
 | `Source` | Weak application object; null when absent, collected or destroyed. Resolve inside readers. |
 | `Capabilities` / `HasCapability<T>()` | Validated, deduplicated interface metadata. Does not create components or guarantee root contracts. |
+| `Read<TSource,TReading>(read)` | Resolve the weak source and cache one mapped observation per root read pass. Create readers in the initializer. |
+| `Bind(trait, reader, missing, clear)` | Bind an authored root trait to a current reader, with an explicit missing-data policy. |
 
 Initializers rerun on source/capability changes, rediscovery and handover. Label/Variant changes alone do not. Existing readers are released on disappearance, handover and removal.
+
+Typed readers share a source-independent packet through `reader.Select(...)` or `SelectResult(...)`. The latter
+can select a different outcome for each channel while retaining timestamps in the mapped values. Return
+`ReadResult<T>.FromValue(value)`, `NoNewObservation`, or `Unavailable`; a default result is Unavailable.
+Explicit zero and null values remain supplied values. NoNewObservation skips Apply and keeps the preceding value.
+
+`MissingData.Retain` is the default. `Clear` requires a callback that clears the actual channel; it never assumes
+default(T) means missing. `Unavailable` releases this root's readers and retains it unavailable without a callback
+error; a new detector publication reruns initialization to recover. A wrong source type or current mapper exception
+remains an entity failure. Superseded readers and results cannot overwrite replacement bindings.
+
+Readers resolve `Presence.Source` at read time. Keep SDK ownership in the application, avoid capturing the SDK
+target in mapper closures, and return source-independent packet values. Removing or replacing a binding generation
+releases cached packets and mapper delegates. `Trait<TData>.Bind(Func<TData>)` remains available for direct readers.
 
 An exception in a Ghost initializer, bound reader, trait `Apply`, `Ghost.OnUpdate`, filter or prediction strategy leaves only that entity unavailable. Its root stays inactive and out of queries. Healthy entities in the same detector continue. Emas clears partial bindings and saves the exception and context on `Presence` and `Ghost`; cleanup errors do not replace the original error. The Console entry selects the failed root. Realm Setup lists retained failures, and the Ghost Inspector shows the full error.
 
