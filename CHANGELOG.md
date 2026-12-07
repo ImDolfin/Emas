@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Remove generated HTML diagrams and their source specifications from package documentation.
 - Preserve pose-only movement through PacketCorrection by estimating missing linear and angular motion from incoming observations. Reject isolated rate spikes from packet corrections, keep supplied motion and explicit zero rates authoritative, and retain the original sample timestamps and automatic prediction target.
 - Isolate Ghost initializer, bound reader, trait Apply, Ghost.OnUpdate and custom presentation failures per entity. Keep healthy siblings and their detector running, release partial bindings, retain errors on Ghost/Presence and show them in the Inspectors. Reject recursive reporting and continue cleanup when a trait reset fails.
 - Present missing pose channels supplied by observation filters, including followed references, while retaining raw SDK availability and observation-based range checks. Reset live tuning only for channels whose availability changes.

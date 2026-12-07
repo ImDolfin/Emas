@@ -11,5 +11,3 @@ Start with the [package README](../README.md) for the roles and sample choices, 
 | [Architecture](Architecture.md) | Ownership, update order, failures and cleanup |
 | [Spatial and motion](Spatial.md) | Input units/axes, moving references, buffering, smoothing and extrapolation strategies |
 | [Validation](Validation.md) | Test project setup and focused API contract coverage |
-
-Diagrams: [architecture](Diagrams/Architecture.html) / [lifecycle](Diagrams/Lifecycle.html). Editable Archify specifications sit beside the HTML files.

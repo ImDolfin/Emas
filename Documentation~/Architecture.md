@@ -2,8 +2,6 @@
 
 Emas separates SDK membership, root state and presentation. All operations run on Unity's main thread. Applications own SDK clients, integrations and prefab assets; a Realm owns the tracked Unity objects and their lifecycle.
 
-[Architecture diagram](Diagrams/Architecture.html) · [Lifecycle diagram](Diagrams/Lifecycle.html)
-
 ## Ownership
 
 ```text
