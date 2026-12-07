@@ -81,6 +81,23 @@ their data can change and their Unity objects can be destroyed. Holding an array
 availability or freeze source data. A scoped query returns empty results after its Realm is disposed;
 `FirstOrDefault()` returns null, and `Single()` still throws because the count is zero.
 
+Use `Resolve<T>()` when the consumer needs both the identity and the selected root contract:
+
+```csharp
+foreach (var match in parkedCars.Resolve<Spatial>())
+{
+    if (match.Part.HasPosition)
+    {
+        Debug.Log(match.Ghost.Key + ": " + match.Part.Position);
+    }
+}
+```
+
+Each pair borrows the existing Ghost and component; it owns no entity state. The original query stays unchanged.
+Resolution uses the same root-only, unique-match rules as `With<T>()`. Each enumeration captures fresh membership
+and component references, including disabled components. Component values remain live, and later removal or
+replacement does not make an already captured reference valid forever. `With<T>()` remains a filter returning Ghosts.
+
 ## Observe membership and own the subscription
 
 Use `Observe` when a consumer keeps a set, list, or dictionary of matching identities. Initialize callback

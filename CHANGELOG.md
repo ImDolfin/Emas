@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `Query.Resolve<T>()` to enumerate each matching Ghost together with its unique root contract. Preserve immutable filters, live component data, fresh enumeration membership and global Realm identity without introducing a new entity owner.
+
 ## 0.3.0
 
 - Remove generated HTML diagrams and their source specifications from package documentation.

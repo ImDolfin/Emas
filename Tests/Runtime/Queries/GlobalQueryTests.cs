@@ -72,15 +72,21 @@ namespace Emas.Tests
 
             // Keep equal Keys in different Realms separate. Reuse the filters to search just one Realm.
             Query all = Query.All().OfKind(TestKind);
+            IEnumerable<(IGhost Ghost, TestGhost Part)> resolved = all.Resolve<TestGhost>();
             Assert.That(left.Key, Is.EqualTo(right.Key));
             Assert.That(all.ToArray(), Is.EquivalentTo(new IGhost[] { left, right }));
+            Assert.That(resolved.Select(match => match.Ghost), Is.EquivalentTo(new IGhost[] { left, right }));
+            Assert.That(resolved.Select(match => match.Part), Is.EquivalentTo(new[] { left, right }));
             Assert.That(first.Query(all).Single(), Is.SameAs(left));
             Assert.That(second.Query(all).Single(), Is.SameAs(right));
+            Assert.That(first.Query(all).Resolve<TestGhost>().Single().Part, Is.SameAs(left));
 
             first.Dispose();
             Assert.That(all.Single(), Is.SameAs(right));
+            Assert.That(resolved.Single().Part, Is.SameAs(right));
             second.Dispose();
             Assert.That(all.Count, Is.Zero);
+            Assert.That(resolved.Count(), Is.Zero);
         }
 
         /// <summary>

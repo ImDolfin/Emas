@@ -12,6 +12,44 @@ namespace Emas
     /// </remarks>
     public sealed class Query : IEnumerable<IGhost>
     {
+        /// <summary>Resolves one root contract while capturing each enumeration's membership.</summary>
+        private sealed class ResolvedParts<T> : IEnumerable<(IGhost Ghost, T Part)> where T : class
+        {
+            private readonly Query _query;
+
+            /// <summary>Retains the immutable query description for later evaluations.</summary>
+            /// <param name="query">The query to reevaluate when enumeration is requested.</param>
+            internal ResolvedParts(Query query)
+            {
+                _query = query;
+            }
+
+            /// <summary>Captures current matching roots and their unique component contracts.</summary>
+            /// <returns>An enumerator over borrowed Ghost and component references.</returns>
+            public IEnumerator<(IGhost Ghost, T Part)> GetEnumerator()
+            {
+                List<(IGhost Ghost, T Part)> matches = new List<(IGhost Ghost, T Part)>();
+                foreach (IGhost ghost in _query.Evaluate())
+                {
+                    // Capture the contract with membership so later component edits do not change this enumeration.
+                    T part;
+                    if (ghost.TryGet(out part))
+                    {
+                        matches.Add((ghost, part));
+                    }
+                }
+
+                return matches.GetEnumerator();
+            }
+
+            /// <summary>Enumerates the same captured pairs through the nongeneric collection contract.</summary>
+            /// <returns>An enumerator over current borrowed references.</returns>
+            IEnumerator IEnumerable.GetEnumerator()
+            {
+                return GetEnumerator();
+            }
+        }
+
         private readonly Realm _realm;
         private readonly string _partialName;
         private readonly string _exactName;
@@ -45,6 +83,8 @@ namespace Emas
             }
         }
 
+        /// <summary>Gets the bound realm used by scoped subscriptions.</summary>
+        /// <value>The owning realm, or null for a global query.</value>
         internal Realm Realm
         {
             get
@@ -53,6 +93,9 @@ namespace Emas
             }
         }
 
+        /// <summary>Creates a scoped or global query with an optional display-name filter.</summary>
+        /// <param name="realm">The scoped realm, or null to evaluate all live realms.</param>
+        /// <param name="partialName">The optional case-insensitive display-name substring.</param>
         internal Query(Realm realm, string partialName)
             : this(realm, partialName, null, null, null, null, new List<Func<IGhost, bool>>())
         {
@@ -115,6 +158,19 @@ namespace Emas
             List<Func<IGhost, bool>> parts = new List<Func<IGhost, bool>>(_parts);
             parts.Add(HasPart<T>);
             return Copy(_partialName, _exactName, _anchorId, _kind, _variant, parts);
+        }
+
+        /// <summary>Pairs each matching Ghost with its unique requested root contract.</summary>
+        /// <typeparam name="T">The interface or root MonoBehaviour class resolved through IGhost.TryGet.</typeparam>
+        /// <returns>A live enumerable of borrowed Ghost and component references; roots without one unique match are excluded.</returns>
+        /// <remarks>
+        /// Preserves this query's filters without changing it. Disabled root components count; children and views do not.
+        /// Each GetEnumerator call captures membership and component references on Unity's main thread. Data remains live,
+        /// and retaining a pair does not retain tracking availability or prevent either Unity component from being destroyed.
+        /// </remarks>
+        public IEnumerable<(IGhost Ghost, T Part)> Resolve<T>() where T : class
+        {
+            return new ResolvedParts<T>(this);
         }
 
         /// <summary>Restricts the query to one display name.</summary>
@@ -303,6 +359,9 @@ namespace Emas
             return Evaluate().GetEnumerator();
         }
 
+        /// <summary>Checks current availability and this description's metadata and root-contract filters.</summary>
+        /// <param name="ghost">The root to evaluate.</param>
+        /// <returns>True when the live root satisfies every filter.</returns>
         internal bool Matches(IGhost ghost)
         {
             // Check for a destroyed Unity component, which can still look non-null through an interface.
@@ -349,6 +408,9 @@ namespace Emas
             return true;
         }
 
+        /// <summary>Copies this description for evaluation in a selected realm.</summary>
+        /// <param name="realm">The realm used by the copied query.</param>
+        /// <returns>A new scoped query retaining all filters.</returns>
         internal Query Rebind(Realm realm)
         {
             return new Query(realm, _partialName, _exactName, _anchorId, _kind, _variant, _parts);

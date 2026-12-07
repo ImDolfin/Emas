@@ -152,6 +152,10 @@ IDisposable subscription = compact.Observe(
 
 `Count`, `FirstOrDefault`, `Single` and enumeration evaluate current membership; ordering is unspecified. Known identities use exact lookup instead. `Query.All()` spans live Realms; `ObserveWithRealm` distinguishes identical Keys across them. Entries may be synchronous, so initialize callback state before subscribing. Departures precede arrivals at notification. Disposal cancels pending callbacks without clearing application collections.
 
+`query.Resolve<T>()` returns borrowed `(Ghost, Part)` pairs for roots with exactly one matching root contract.
+Each enumeration captures membership and component references; component data remains live. Existing filters
+and `With<T>()` keep their behavior. Child views do not provide root contracts.
+
 ## Typed values
 
 Declare application constants for discoverability:
