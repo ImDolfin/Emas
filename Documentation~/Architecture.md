@@ -48,11 +48,19 @@ Each `Realm.Update()` performs these phases:
 4. Read and apply all enabled, bound traits.
 5. Invoke enabled `Ghost.OnUpdate()` hooks.
 6. Align the SDK clock, evaluate presentation and project roots against one reference.
-7. Publish availability and activate initialized roots.
+7. Publish availability, invoke `Ghost.OnAvailable()` and activate initialized roots.
 8. Refresh requested views and presentation suppression.
 9. Notify query observers, delivering departures before arrivals for each paired subscription.
 
-Trait reads complete across all roots before Ghost hooks. Hooks may run before initial activation; their order across roots is unspecified. Prepared and disappeared roots do not tick. Successful startup can finalize directly reported entities before the next update, but does not invoke Ghost hooks.
+Trait reads complete across all roots before `Ghost.OnUpdate` hooks. These hooks may run before initial activation;
+their order across roots is unspecified. Prepared and disappeared roots do not tick. Successful startup can
+finalize directly reported entities and invoke `OnAvailable` before the next update, without invoking `OnUpdate`.
+
+Tracking assigns `Ghost.Stage` and invokes separate optional protected stage hooks. `OnPrepared` runs once after
+inactive registration and before source initialization. Availability loss releases readers before `OnUnavailable`
+and deactivation. Final removal clears ownership, deactivates the root, and invokes `OnRemoved` before normal
+destruction. Scene changes requested by a lifecycle callback wait until that callback completes. Recovery reuses
+the retained root and invokes `OnAvailable` again; metadata/source-only rebinding does not synthesize transitions.
 
 Dispatch defers main-thread work; it does not transfer SDK callbacks between threads. Actions queued during a batch wait for a later update. A captured dispatcher belongs to one detector attachment and rejects stale callbacks after restart. The count budget does not limit callback execution time.
 

@@ -17,8 +17,8 @@ namespace Emas
             /// <param name="name">The display name, or null to retain the existing value.</param>
             /// <param name="anchor">The owning anchor and scene parent for a newly created root.</param>
             /// <param name="blueprint">The captured root and view configuration, or null when none is registered.</param>
-            /// <returns>The compatible root currently assigned to this identity.</returns>
-            Ghost GetOrCreate(Population population, PresenceDetector detector, Key key, Variant? variant,
+            /// <returns>The tracking record for this identity, including removal requested by preparation hooks.</returns>
+            Record GetOrCreate(Population population, PresenceDetector detector, Key key, Variant? variant,
                 string name, Anchor anchor, ManifestationBlueprintSnapshot blueprint);
 
             /// <summary>Binds the configured root's traits to the detected source.</summary>
@@ -43,12 +43,12 @@ namespace Emas
             /// <param name="name">The display name, or null to retain the existing value.</param>
             /// <param name="anchor">The owning anchor and scene parent for a newly created root.</param>
             /// <param name="blueprint">The captured root and view configuration, or null when none is registered.</param>
-            /// <returns>The compatible root currently assigned to this identity.</returns>
-            public Ghost GetOrCreate(Population population, PresenceDetector detector, Key key, Variant? variant,
+            /// <returns>The tracking record for this identity, including removal requested by preparation hooks.</returns>
+            public Record GetOrCreate(Population population, PresenceDetector detector, Key key, Variant? variant,
                 string name, Anchor anchor, ManifestationBlueprintSnapshot blueprint)
             {
-                return population.GetOrCreate<TGhost>(detector, key.AnchorId, key.EntityId, key.Kind, variant,
-                    name, anchor, blueprint);
+                return population.GetOrCreateRecord<TGhost>(detector, key.AnchorId, key.EntityId, key.Kind, variant,
+                    name, anchor, blueprint, true);
             }
 
             /// <summary>Applies the registered trait setup to this presence.</summary>
@@ -174,54 +174,8 @@ namespace Emas
             Anchor anchor,
             ManifestationBlueprintSnapshot blueprint) where TGhost : Ghost
         {
-            if (_realm.IsDisposed)
-            {
-                throw new ObjectDisposedException(nameof(Realm));
-            }
-
-            if (owner != null && !owner.IsActive)
-            {
-                throw new InvalidOperationException("A stopped source cannot publish ghosts.");
-            }
-
-            if (!kind.IsValid || string.IsNullOrEmpty(anchorId) || string.IsNullOrEmpty(entityId))
-            {
-                throw new ArgumentException("Anchor, kind and entity identifiers are required.");
-            }
-
-            // Keep live roots, but remove a destroyed root before starting a new lifetime.
-            Key key = new Key(anchorId, kind, entityId);
-            long generation = owner == null ? 0 : owner.RegistrationGeneration;
-            Record record;
-            // Cleanup callbacks may report a replacement, so check the Key again after each removal.
-            while (_identities.TryGetValue(key, out record))
-            {
-                if (record.Ghost != null)
-                {
-                    if (record.InitializingOwnership == record.OwnershipVersion || record.ClearingBindings)
-                    {
-                        throw new InvalidOperationException("Cannot report an entity while its initializer or binding cleanup is running: " + key);
-                    }
-
-                    return ReuseRoot<TGhost>(record, owner, variant, nameValue, blueprint);
-                }
-
-                RemoveRecord(record);
-
-                // Scene cleanup may dispose the owner or start a different attachment.
-                _realm.ThrowIfDisposed();
-                if (anchor != null)
-                {
-                    anchor.ThrowIfDisposed();
-                }
-
-                if (owner != null && !owner.IsRegistration(_realm, generation))
-                {
-                    throw new InvalidOperationException("The source attachment changed while removing a destroyed ghost.");
-                }
-            }
-
-            return CreateRoot<TGhost>(owner, key, variant, nameValue, anchor, blueprint);
+            return (TGhost)GetOrCreateRecord<TGhost>(owner, anchorId, entityId, kind, variant, nameValue,
+                anchor, blueprint, false).Ghost;
         }
 
         internal Presence ApplyPresenceDetection(PresenceDetector detector, string anchorId, string entityId,
@@ -230,22 +184,27 @@ namespace Emas
         {
             // Use the Anchor's setup callback when present. Otherwise use the Realm's setup rules.
             Key key = new Key(anchorId, kind, entityId);
+            long detectedGeneration = detector.RegistrationGeneration;
             IPresenceInitializer initializer = null;
-            Ghost root;
+            Record record;
             if (localInitializer == null && _presenceInitializers.TryGetValue(kind.Id, out initializer))
             {
-                root = initializer.GetOrCreate(this, detector, key, variant, name, anchor, blueprint);
+                record = initializer.GetOrCreate(this, detector, key, variant, name, anchor, blueprint);
             }
             else
             {
-                root = GetOrCreate<Ghost>(detector, anchorId, entityId, kind, variant, name, anchor, blueprint);
+                record = GetOrCreateRecord<Ghost>(detector, anchorId, entityId, kind, variant, name, anchor, blueprint, true);
             }
 
             // Keep the same Presence and check whether a changed source needs new readers.
-            Record record = _identities.Find(root);
-            Presence presence = EnsurePresence(record);
-            long generation = record.RegistrationGeneration;
+            Ghost root = record.Ghost;
+            Presence presence = record.Presence ?? EnsurePresence(record);
+            long generation = detectedGeneration;
             long ownership = record.OwnershipVersion;
+            if (!IsCurrentOwnership(record, detector, generation, ownership) || record.IsMissing)
+            {
+                return presence;
+            }
             bool sourceChanged = source != null && presence.SetSource(source);
             if (sourceChanged && root.LastError == null)
             {
@@ -558,12 +517,9 @@ namespace Emas
             {
                 record.Presence.MarkRemoved();
             }
+            record.RemovalPending = true;
             InvalidateAvailability(record);
-            _views.Destroy(record);
-            if (record.RootObject != null)
-            {
-                _sceneChanges.Destroy(record.RootObject);
-            }
+            CompletePendingLifecycle(record);
         }
 
         internal bool CanFinalize(Record record, PresenceDetector onlyOwner)
@@ -673,10 +629,16 @@ namespace Emas
                     // Set IsAvailable before OnEnable so callbacks see a ready root.
                     record.PendingActivation = false;
                     record.ViewDirty = true;
-                    record.Ghost.SetAvailable(true);
+                    record.Ghost.SetStage(GhostStage.Available);
                     if (record.Presence != null)
                     {
                         record.Presence.SetAvailable(true);
+                    }
+                    InvokeLifecycleHook(record, GhostStage.Available);
+                    if (!CanFinalize(record, onlyOwner) || record.Owner != owner
+                        || record.RegistrationGeneration != generation || record.OwnershipVersion != ownership)
+                    {
+                        continue;
                     }
                     _sceneChanges.SetActive(record.Ghost.gameObject, true);
                     if (!CanFinalize(record, onlyOwner) || record.OwnershipVersion != ownership)
@@ -689,6 +651,57 @@ namespace Emas
                     Fail(record, owner, generation, ownership, exception, "Activate");
                 }
             }
+        }
+
+        private Record GetOrCreateRecord<TGhost>(PresenceDetector owner, string anchorId, string entityId,
+            Kind kind, Variant? variant, string nameValue, Anchor anchor,
+            ManifestationBlueprintSnapshot blueprint, bool createPresence) where TGhost : Ghost
+        {
+            _realm.ThrowIfDisposed();
+            if (owner != null && !owner.IsActive)
+            {
+                throw new InvalidOperationException("A stopped source cannot publish ghosts.");
+            }
+
+            if (!kind.IsValid || string.IsNullOrEmpty(anchorId) || string.IsNullOrEmpty(entityId))
+            {
+                throw new ArgumentException("Anchor, kind and entity identifiers are required.");
+            }
+
+            // Cleanup can report a replacement with this Key, so inspect ownership again after each removal.
+            Key key = new Key(anchorId, kind, entityId);
+            long generation = owner == null ? 0 : owner.RegistrationGeneration;
+            Record record;
+            while (_identities.TryGetValue(key, out record))
+            {
+                if (record.Ghost != null)
+                {
+                    if (record.InitializingOwnership == record.OwnershipVersion || record.ClearingBindings)
+                    {
+                        throw new InvalidOperationException("Cannot report an entity while its initializer or binding cleanup is running: " + key);
+                    }
+
+                    ReuseRoot<TGhost>(record, owner, variant, nameValue, blueprint);
+                    if (createPresence)
+                    {
+                        EnsurePresence(record);
+                    }
+                    return record;
+                }
+
+                RemoveRecord(record);
+                _realm.ThrowIfDisposed();
+                if (anchor != null)
+                {
+                    anchor.ThrowIfDisposed();
+                }
+                if (owner != null && !owner.IsRegistration(_realm, generation))
+                {
+                    throw new InvalidOperationException("The source attachment changed while removing a destroyed ghost.");
+                }
+            }
+
+            return CreateRoot<TGhost>(owner, key, variant, nameValue, anchor, blueprint, createPresence);
         }
 
         private TGhost ReuseRoot<TGhost>(Record record, PresenceDetector owner, Variant? variant,
@@ -739,7 +752,6 @@ namespace Emas
             {
                 if (!record.Ghost.IsAvailable && record.Ghost.LastError == null)
                 {
-                    record.Ghost.SetAvailable(false);
                     record.PendingActivation = true;
                 }
             }
@@ -752,8 +764,8 @@ namespace Emas
             return existingTyped;
         }
 
-        private TGhost CreateRoot<TGhost>(PresenceDetector owner, Key key, Variant? variant, string nameValue,
-            Anchor anchor, ManifestationBlueprintSnapshot blueprint) where TGhost : Ghost
+        private Record CreateRoot<TGhost>(PresenceDetector owner, Key key, Variant? variant, string nameValue,
+            Anchor anchor, ManifestationBlueprintSnapshot blueprint, bool createPresence) where TGhost : Ghost
         {
             Ghost prefab = blueprint == null ? null : blueprint.GhostPrefab;
             if (anchor == null || anchor.Transform == null)
@@ -802,14 +814,33 @@ namespace Emas
             }
 
             UnityEngine.Object.Destroy(staging);
-            typed.SetAvailable(false);
             // Add the ready root to tracking so failed startup can undo it or restore a prepared root.
             Record newRecord = new Record(typed, owner, blueprint);
             newRecord.LastPublishedAt = owner == null ? 0 : _elapsedSeconds();
             newRecord.PendingActivation = owner != null;
             newRecord.ViewDirty = true;
             _identities.Add(newRecord);
-            return typed;
+            if (createPresence)
+            {
+                EnsurePresence(newRecord);
+            }
+            typed.SetStage(GhostStage.Prepared);
+            long? previousInitialization = newRecord.InitializingOwnership;
+            newRecord.InitializingOwnership = newRecord.OwnershipVersion;
+            try
+            {
+                InvokeLifecycleHook(newRecord, GhostStage.Prepared, owner == null);
+            }
+            catch
+            {
+                RemoveRecord(newRecord);
+                throw;
+            }
+            finally
+            {
+                newRecord.InitializingOwnership = previousInitialization;
+            }
+            return newRecord;
         }
 
         private Presence EnsurePresence(Record record)
@@ -884,6 +915,103 @@ namespace Emas
                 && record.OwnershipVersion == ownership && owner != null && owner.IsRegistration(_realm, generation);
         }
 
+        private void InvokeLifecycleHook(Record record, GhostStage stage, bool propagateFailure = false)
+        {
+            if (record.Ghost == null)
+            {
+                return;
+            }
+
+            PresenceDetector owner = record.Owner;
+            long generation = record.RegistrationGeneration;
+            long ownership = record.OwnershipVersion;
+            string operation = "Ghost.On" + stage;
+            record.LifecycleCallbackDepth++;
+            _entityCallbackDepth++;
+            _sceneChanges.BeginDeferredChanges();
+            try
+            {
+                record.Ghost.InvokeStageHook(stage);
+            }
+            catch (Exception exception)
+            {
+                string context = PresenceDetector.DescribeError(owner == null ? "realm" : owner.CaptureErrorContext(),
+                    operation, record.Key.Kind, record.Key.EntityId);
+                if (propagateFailure)
+                {
+                    SetError(record, exception, context);
+                    throw;
+                }
+
+                if (stage == GhostStage.Removed || !IsCurrentOwnership(record, owner, generation, ownership))
+                {
+                    // Cleanup for a stopped or removed root keeps its own diagnostics without touching a new attachment.
+                    if ((stage == GhostStage.Removed || stage == GhostStage.Unavailable)
+                        && record.Ghost.LastError == null && record.Owner == owner
+                        && record.RegistrationGeneration == generation && record.OwnershipVersion == ownership)
+                    {
+                        SetError(record, exception, context);
+                    }
+                    PresenceDetector.LogError(exception, context, record.Ghost);
+                }
+                else if (record.Ghost.LastError != null)
+                {
+                    PresenceDetector.LogError(exception, context, record.Ghost);
+                }
+                else
+                {
+                    Fail(record, owner, generation, ownership, exception, operation);
+                }
+            }
+            finally
+            {
+                _entityCallbackDepth--;
+                record.LifecycleCallbackDepth--;
+                try
+                {
+                    CompletePendingLifecycle(record);
+                }
+                finally
+                {
+                    _sceneChanges.EndDeferredChanges();
+                }
+            }
+        }
+
+        private void CompletePendingLifecycle(Record record)
+        {
+            if (record.ClearingBindings || record.LifecycleCallbackDepth > 0)
+            {
+                return;
+            }
+
+            if (record.UnavailableHookPending)
+            {
+                record.UnavailableHookPending = false;
+                if (record.Ghost != null && record.Ghost.Stage == GhostStage.Unavailable)
+                {
+                    InvokeLifecycleHook(record, GhostStage.Unavailable);
+                }
+            }
+
+            if (!record.RemovalPending)
+            {
+                return;
+            }
+
+            record.RemovalPending = false;
+            _views.Destroy(record);
+            // Scene callbacks can queue deactivation; enter Removed only after that queued change actually completes.
+            _sceneChanges.Destroy(record.RootObject, () =>
+            {
+                if (!ReferenceEquals(record.Ghost, null) && record.Ghost.SetStage(GhostStage.Removed)
+                    && record.Ghost != null)
+                {
+                    InvokeLifecycleHook(record, GhostStage.Removed);
+                }
+            });
+        }
+
         private static void SetError(Record record, Exception exception, string context)
         {
             record.Ghost.SetError(exception, context);
@@ -905,7 +1033,10 @@ namespace Emas
             record.ViewDirty = true;
             if (!ReferenceEquals(record.Ghost, null))
             {
-                record.Ghost.SetAvailable(false);
+                if (!record.RemovalPending || record.Ghost.Stage != GhostStage.Prepared)
+                {
+                    record.UnavailableHookPending |= record.Ghost.SetStage(GhostStage.Unavailable);
+                }
             }
 
             if (record.Presence != null)
@@ -920,6 +1051,7 @@ namespace Emas
             // Report the loss to queries even if the source reports the same Key again right away.
             _subscriptions.Forget(record.Key);
             ClearTraitBindings(record);
+            CompletePendingLifecycle(record);
         }
 
         private void ClearTraitBindings(Record record)
@@ -934,6 +1066,7 @@ namespace Emas
                 ? record.Ghost.Traits : record.RootObject.GetComponents<Trait>();
             record.ClearingBindings = true;
             _entityCallbackDepth++;
+            _sceneChanges.BeginDeferredChanges();
             try
             {
                 // Release readers before resetting processing traits, whose reset hooks may call application code.
@@ -963,6 +1096,14 @@ namespace Emas
             {
                 _entityCallbackDepth--;
                 record.ClearingBindings = false;
+                try
+                {
+                    CompletePendingLifecycle(record);
+                }
+                finally
+                {
+                    _sceneChanges.EndDeferredChanges();
+                }
             }
         }
 

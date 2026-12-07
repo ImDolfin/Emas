@@ -547,7 +547,7 @@ namespace Emas
         /// before Ghost.OnUpdate hooks and spatial projection. Availability and views finalize before query notifications.
         /// A disposed realm does nothing.
         /// </remarks>
-        /// <exception cref="InvalidOperationException">Called inside another update, source callback or finalization phase.</exception>
+        /// <exception cref="InvalidOperationException">Called inside another update, source or entity callback, or finalization phase.</exception>
         public void Update()
         {
             if (_disposed)
@@ -555,7 +555,7 @@ namespace Emas
                 return;
             }
 
-            if (_updating || _sourceDepth > 0 || _finalizing)
+            if (_updating || _sourceDepth > 0 || _finalizing || _population.IsInvokingEntityCallback)
             {
                 throw new InvalidOperationException("Emas realm updates cannot be reentrant.");
             }
@@ -847,7 +847,7 @@ namespace Emas
 
         internal void FinalizeSource(PresenceDetector owner)
         {
-            if (!_updating && _sourceDepth == 0 && !_finalizing && !_disposed)
+            if (!_updating && _sourceDepth == 0 && !_finalizing && !_disposed && !_population.IsInvokingEntityCallback)
             {
                 FinalizeChanges(owner);
             }

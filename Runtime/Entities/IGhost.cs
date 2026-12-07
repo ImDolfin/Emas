@@ -50,6 +50,13 @@ namespace Emas
             get;
         }
 
+        /// <summary>Gets this root's current tracked lifecycle stage.</summary>
+        /// <value>Untracked before registration; Removed permanently ends the tracked lifetime.</value>
+        GhostStage Stage
+        {
+            get;
+        }
+
         /// <summary>Gets a read-only snapshot of all Trait components on the Ghost root, including disabled and unbound traits.</summary>
         /// <value>The current root traits; empty when the root has no traits.</value>
         /// <remarks>

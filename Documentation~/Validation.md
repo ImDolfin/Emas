@@ -48,6 +48,11 @@ Reopen Unity if the tests remain hidden. [Unity requires this opt-in for install
 
 Tests exercise public Emas APIs, supported detector extension points and Unity serialized authoring. They do not use friend assemblies or reflection into private package state. Each test's XML summary states its consumer contract.
 
+Ghost lifecycle coverage checks preparation, data/projection readiness before availability, activation/query ordering,
+retained-root recovery, initialization and hook failures, reentrant removal, reader cleanup, and external component
+destruction. Typed-query coverage checks unique root contracts, disabled and replaced components, enumeration
+snapshots with live data, and equal Keys across different Realms.
+
 Ghost Inspector authoring coverage uses GUI drag events to verify trait/filter component order, deferred moves in both directions, visibility and setting preservation, Undo/Redo, rejection of cross-root drops and prefab persistence.
 
 Prediction-limit coverage checks the 7 ms minimum through API assignments, runtime deserialization and live Inspector edits, plus disabling and re-enabling prediction while retaining supplied motion.

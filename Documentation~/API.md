@@ -76,6 +76,7 @@ Repeated detections update activity, metadata and the weak source without rerunn
 | Ghost/trait member | Contract |
 | --- | --- |
 | `Ghost.Anchor` / `IGhost.Anchor` | Actual owner, independent of scene reparenting; cleared before final cleanup callbacks. |
+| `Ghost.Stage` / `IGhost.Stage` | Read-only tracked stage: Untracked, Prepared, Available, Unavailable or Removed. `IsAvailable` is true only at Available. |
 | `Traits` | Snapshot of root traits, including disabled/unbound ones; excludes children. |
 | `Trait<TTrait>()` / `GetRequired<T>()` | Resolve exactly one root component, including while inactive; throw for missing/ambiguous matches. |
 | `TryGet<T>(out value)` | Resolve an optional root contract; returns false for missing/ambiguous matches and logs ambiguity. |
@@ -83,6 +84,16 @@ Repeated detections update activity, metadata and the weak source without rerunn
 | `Trait<TData>.Bind(read)` | Replace the reader used during enabled trait updates. Bind before first activation. |
 | `Trait<TData>.Apply(data)` | Application implementation that updates root state from an SDK-independent value. |
 | `Ghost.OnUpdate()` | Optional protected behavior hook after all trait reads and before projection; may precede first activation. |
+| `Ghost.OnPrepared()` | Optional protected hook after inactive root registration and before source initialization. Identity and authored traits are ready. |
+| `Ghost.OnAvailable()` | Optional protected hook after data and projection, before activation and query notification. Runs again on recovery. |
+| `Ghost.OnUnavailable()` | Optional protected hook after availability invalidation and reader release, before deactivation. Can follow failed first initialization. |
+| `Ghost.OnRemoved()` | Optional protected hook after ownership removal and deactivation, before normal root destruction. Runs once. |
+
+Override only the hooks needed by a Ghost subclass; their default implementations do nothing. Repeated detection,
+metadata edits and source-only rebinding do not repeat lifecycle stages. Final removal of an available root runs
+`OnUnavailable` before `OnRemoved`. A prepared root can be removed before its first availability. Removal is
+terminal for that root; a later detection creates a new lifetime. Use Unity `OnDestroy` for cleanup that must
+also handle external component destruction, which cannot guarantee a live Emas removal hook.
 
 For example, a `Trait<GeoPosition?>` can preserve its previous pose when the mapped SDK reading is unavailable:
 

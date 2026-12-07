@@ -27,7 +27,7 @@ namespace Emas
         [SerializeField, HideInInspector]
         private Variant _variant;
         [SerializeField, HideInInspector]
-        private bool _isAvailable;
+        private GhostStage _stage;
         private GhostPartResolver _partResolver;
         private List<Trait> _traitBuffer;
         private IReadOnlyList<Trait> _traits = Array.AsReadOnly(Array.Empty<Trait>());
@@ -71,7 +71,17 @@ namespace Emas
         {
             get
             {
-                return _isAvailable;
+                return _stage == GhostStage.Available;
+            }
+        }
+
+        /// <summary>Gets the current tracked lifecycle stage.</summary>
+        /// <value>Untracked before registration; Removed permanently ends this component's tracked lifetime.</value>
+        public GhostStage Stage
+        {
+            get
+            {
+                return _stage;
             }
         }
 
@@ -156,11 +166,13 @@ namespace Emas
             return this.GetRequired<TTrait>();
         }
 
+        /// <summary>Invokes the entity's update hook during the realm's behavior phase.</summary>
         internal void Tick()
         {
             OnUpdate();
         }
 
+        /// <summary>Releases the owning anchor when tracking permanently removes this root.</summary>
         internal void ClearAnchor()
         {
             Anchor = null;
@@ -179,7 +191,7 @@ namespace Emas
             _kindId = key.Kind.Id;
             _name = nameValue ?? key.EntityId;
             _variant = variantValue;
-            _isAvailable = false;
+            _stage = GhostStage.Untracked;
 
             // Clear warnings from lookups made before the root received its Key and ran setup.
             if (_partResolver != null)
@@ -188,13 +200,44 @@ namespace Emas
             }
         }
 
-        /// <summary>Sets the source availability state.</summary>
-        /// <param name="available">The new availability state.</param>
-        internal void SetAvailable(bool available)
+        /// <summary>Assigns a stage before its callback observes the transition.</summary>
+        /// <param name="stage">The next tracked stage.</param>
+        /// <returns>True when the stage changed; a removed root cannot enter another stage.</returns>
+        internal bool SetStage(GhostStage stage)
         {
-            _isAvailable = available;
+            if (_stage == stage || _stage == GhostStage.Removed)
+            {
+                return false;
+            }
+
+            _stage = stage;
+            return true;
         }
 
+        /// <summary>Invokes the optional callback for a stage already assigned by tracking.</summary>
+        /// <param name="stage">The stage whose entry callback is ready to run.</param>
+        internal void InvokeStageHook(GhostStage stage)
+        {
+            switch (stage)
+            {
+                case GhostStage.Prepared:
+                    OnPrepared();
+                    break;
+                case GhostStage.Available:
+                    OnAvailable();
+                    break;
+                case GhostStage.Unavailable:
+                    OnUnavailable();
+                    break;
+                case GhostStage.Removed:
+                    OnRemoved();
+                    break;
+            }
+        }
+
+        /// <summary>Retains the callback failure and its source context.</summary>
+        /// <param name="exception">The original error, or null when beginning a fresh attachment.</param>
+        /// <param name="context">The operation and entity context, or null when clearing diagnostics.</param>
         internal void SetError(Exception exception, string context)
         {
             _lastError = exception;
@@ -226,6 +269,30 @@ namespace Emas
         /// Correct the code and start a new attachment to run initialization again.
         /// </remarks>
         protected virtual void OnUpdate()
+        {
+        }
+
+        /// <summary>Runs once after inactive root registration and before source initialization.</summary>
+        /// <remarks>Key, Anchor and authored components are ready. Current source data is not promised.</remarks>
+        protected virtual void OnPrepared()
+        {
+        }
+
+        /// <summary>Runs when initialized data becomes available, after projection and before activation.</summary>
+        /// <remarks>Runs again after recovery. Spatial visibility and view creation remain independent of availability.</remarks>
+        protected virtual void OnAvailable()
+        {
+        }
+
+        /// <summary>Runs after availability invalidation and reader release, before deactivation.</summary>
+        /// <remarks>Can follow initialization failure before the first OnAvailable. Cleanup must tolerate partial setup.</remarks>
+        protected virtual void OnUnavailable()
+        {
+        }
+
+        /// <summary>Runs after tracking removal and deactivation, before normal Emas destruction.</summary>
+        /// <remarks>Anchor is cleared. External Unity destruction cannot guarantee this callback; use OnDestroy for Unity cleanup.</remarks>
+        protected virtual void OnRemoved()
         {
         }
     }

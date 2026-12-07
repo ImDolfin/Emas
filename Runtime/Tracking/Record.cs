@@ -20,6 +20,12 @@ namespace Emas
         internal bool PresenceInitialized;
         internal long? InitializingOwnership;
         internal bool ClearingBindings;
+        /// <summary>Defers the loss hook until all readers have been released.</summary>
+        internal bool UnavailableHookPending;
+        /// <summary>Defers terminal cleanup while a lifecycle callback or reader cleanup is running.</summary>
+        internal bool RemovalPending;
+        /// <summary>Counts nested lifecycle callbacks that must finish before terminal cleanup.</summary>
+        internal int LifecycleCallbackDepth;
         internal bool IsMissing;
         internal double MissingUntil;
         internal bool PendingActivation;
