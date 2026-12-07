@@ -55,18 +55,18 @@ namespace Emas
                     return;
                 }
 
-                if (record.ManifestationBlueprint == null || record.ManifestationBlueprint.Asset == null)
+                if (record.Appearances == null || record.Appearances.Asset == null)
                 {
                     Destroy(record);
                     return;
                 }
 
                 // Use the saved blueprint settings. Asset edits take effect after registration is repeated.
-                GameObject prefab = record.ManifestationBlueprint.ResolveViewPrefab(record.Ghost.Variant);
+                GameObject prefab = record.Appearances.ResolveViewPrefab(record.Ghost.Variant);
                 if (prefab == null)
                 {
                     Destroy(record);
-                    if (record.ManifestationBlueprint.HasManifestationPrefab)
+                    if (record.Appearances.HasManifestationPrefab)
                     {
                         Debug.LogWarning("No Emas view prefab resolves for ghost " + record.Key + " with variant '" + record.Ghost.Variant + "'.");
                     }

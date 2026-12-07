@@ -121,12 +121,14 @@ namespace Emas
             return GetConfigurationError(Kind, _variants);
         }
 
-        internal ManifestationBlueprintSnapshot CaptureSnapshot()
+        /// <summary>Captures named views independently of root construction and source binding.</summary>
+        /// <returns>The appearance settings retained until this realm registers the asset again.</returns>
+        internal AppearanceSnapshot CaptureAppearances()
         {
             // Copy the rows for this registration. The caller still owns the Unity assets they refer to.
             ManifestationVariant[] variants = _variants == null
                 ? new ManifestationVariant[0] : _variants.ToArray();
-            return new ManifestationBlueprintSnapshot(this, Kind, _ghostPrefab, variants, _fallbackViewPrefab);
+            return new AppearanceSnapshot(this, Kind, variants, _fallbackViewPrefab);
         }
 
         internal static GameObject ResolveViewPrefab(IReadOnlyList<ManifestationVariant> variants,

@@ -252,8 +252,39 @@ namespace Emas
         {
             ThrowIfDisposed();
             ValidateManifestationBlueprint(blueprint);
-            // Copy the blueprint settings, then refresh views that use them. Keep existing roots.
-            List<Kind> staleKinds = _blueprints.Register(blueprint);
+            // Validate both snapshots before replacing either registration. Existing roots keep their binding plan.
+            KindDefinition definition = _population.CaptureBlueprintDefinition(blueprint);
+            AppearanceSnapshot appearances = blueprint.CaptureAppearances();
+            List<Kind> staleKinds = _blueprints.Register(appearances);
+            _population.RegisterDefinition(definition, staleKinds, false);
+            RebindManifestationBlueprintRegistration(staleKinds, blueprint.Kind);
+        }
+
+        /// <summary>Registers a validated root definition and independent appearances for future Ghosts of a Kind.</summary>
+        /// <typeparam name="TGhost">The Ghost component required by the initializer and root prefab.</typeparam>
+        /// <param name="blueprint">The application-owned asset containing the Kind, optional root prefab and appearances.</param>
+        /// <param name="initialize">The optional callback binding future roots to their detected sources.</param>
+        /// <param name="requiredContracts">Root interfaces or MonoBehaviour types that must each have one provider.</param>
+        /// <remarks>
+        /// Registration validates inactive and disabled root components without searching children or running SDK callbacks.
+        /// Prefab-free roots use TGhost and its RequireComponent declarations. Each created root retains its definition,
+        /// including its effective Anchor override, across rediscovery and source handover. Re-registration changes future
+        /// roots and refreshes requested views; it does not rebind retained roots. Asset objects remain application-owned.
+        /// </remarks>
+        /// <exception cref="ArgumentException">The blueprint, root type, appearances or declared contracts are invalid.</exception>
+        /// <exception cref="ObjectDisposedException">The realm was disposed.</exception>
+        public void RegisterKind<TGhost>(ManifestationBlueprint blueprint, Action<Presence, TGhost> initialize = null,
+            params Type[] requiredContracts) where TGhost : Ghost
+        {
+            ThrowIfDisposed();
+            ValidateManifestationBlueprint(blueprint);
+            Action<Presence, Ghost> callback = initialize == null
+                ? (Action<Presence, Ghost>)null : (presence, root) => initialize(presence, (TGhost)root);
+            KindDefinition definition = new KindDefinition(blueprint.Kind, blueprint, blueprint.GhostPrefab,
+                typeof(TGhost), callback, requiredContracts);
+            AppearanceSnapshot appearances = blueprint.CaptureAppearances();
+            List<Kind> staleKinds = _blueprints.Register(appearances);
+            _population.RegisterDefinition(definition, staleKinds, true);
             RebindManifestationBlueprintRegistration(staleKinds, blueprint.Kind);
         }
 
@@ -449,15 +480,14 @@ namespace Emas
         /// <param name="kind">The kind this initializer handles.</param>
         /// <param name="initialize">Connects the Ghost's traits to their source-independent value readers.</param>
         /// <remarks>
-        /// Register before roots of this Kind exist. Bind authored traits using the already assigned Presence.Source.
+        /// Re-registration affects future roots only. Bind authored traits using the already assigned Presence.Source.
         /// Initialization repeats on source/capability changes, rediscovery and handover. An Anchor's GhostInitializer
         /// overrides this registration. The callback runs before trait reads and availability.
         /// Exceptions leave only that entity unavailable, clear its bindings and retain Presence.LastError.
         /// Correct the code and start a new attachment. Repeated detection does not rerun a failed initializer.
         /// </remarks>
-        /// <exception cref="ArgumentException">The kind is invalid.</exception>
+        /// <exception cref="ArgumentException">The Kind or its configured root composition is invalid.</exception>
         /// <exception cref="ArgumentNullException">The initializer is null.</exception>
-        /// <exception cref="InvalidOperationException">A root of this kind already exists, including a prepared root.</exception>
         /// <exception cref="ObjectDisposedException">The realm was disposed.</exception>
         public void RegisterPresenceInitializer<TGhost>(Kind kind, Action<Presence, TGhost> initialize)
             where TGhost : Ghost
@@ -644,6 +674,7 @@ namespace Emas
             }
 
             _blueprints.Clear();
+            _population.ClearDefinitions();
             _referenceFrame = null;
         }
 
@@ -784,7 +815,7 @@ namespace Emas
             try
             {
                 return _population.ApplyPresenceDetection(detector, anchorId, entityId, kind, name, variant, capabilitySnapshot, source,
-                    GetAnchor(anchorId), ResolveManifestationBlueprint(kind), _anchors[anchorId].InitializeGhost);
+                    GetAnchor(anchorId), ResolveAppearances(kind));
             }
             catch (Exception exception)
             {
@@ -836,7 +867,7 @@ namespace Emas
             }
 
             return _population.GetOrCreate<TGhost>(owner, anchorId, entityId, kind, variant, nameValue,
-                GetAnchor(anchorId), ResolveManifestationBlueprint(kind));
+                GetAnchor(anchorId), ResolveAppearances(kind));
         }
 
         internal void MarkPublished(PresenceDetector owner, IGhost ghost)
@@ -949,6 +980,13 @@ namespace Emas
             _population.RollbackSource(owner, previous);
         }
 
+        /// <summary>Validates an Anchor initializer's requirements against currently registered root definitions.</summary>
+        /// <param name="requirements">Captures required contracts independently for each Kind.</param>
+        internal void ValidateInitializer(Func<Kind, IEnumerable<Type>> requirements)
+        {
+            _population.ValidateInitializer(requirements);
+        }
+
         internal static bool IsValidPoseProcessingDistance(double? distance)
         {
             return !distance.HasValue || (SpatialMath.IsFinite(distance.Value) && distance.Value > 0);
@@ -960,11 +998,11 @@ namespace Emas
             {
                 for (int index = 0; index < staleKinds.Count; index++)
                 {
-                    RebindManifestationBlueprints(staleKinds[index]);
+                    RebindAppearances(staleKinds[index]);
                 }
             }
 
-            RebindManifestationBlueprints(kind);
+            RebindAppearances(kind);
         }
 
         private static void ValidateManifestationBlueprint(ManifestationBlueprint blueprint)
@@ -1038,14 +1076,14 @@ namespace Emas
             }
         }
 
-        private ManifestationBlueprintSnapshot ResolveManifestationBlueprint(Kind kind)
+        private AppearanceSnapshot ResolveAppearances(Kind kind)
         {
-            ManifestationBlueprintSnapshot blueprint;
+            AppearanceSnapshot blueprint;
             _blueprints.TryGet(kind.Id, out blueprint);
             return blueprint;
         }
 
-        private void RebindManifestationBlueprints(Kind kind)
+        private void RebindAppearances(Kind kind)
         {
             // Copy the root list before view callbacks can change tracking.
             IReadOnlyList<Record> records = _identities.Snapshot();
@@ -1057,7 +1095,7 @@ namespace Emas
                     continue;
                 }
 
-                record.ManifestationBlueprint = ResolveManifestationBlueprint(kind);
+                record.Appearances = ResolveAppearances(kind);
                 if (record.ViewRequested)
                 {
                     record.ViewVersion++;

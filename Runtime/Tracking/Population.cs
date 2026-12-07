@@ -7,66 +7,16 @@ namespace Emas
     /// <summary>Owns tracked entity creation, initialization, ownership and availability transitions.</summary>
     internal sealed class Population
     {
-        private interface IPresenceInitializer
-        {
-            /// <summary>Resolves or creates the root type selected by this registered initializer.</summary>
-            /// <param name="population">The population that owns identity lookup and root creation.</param>
-            /// <param name="detector">The source claiming the identity.</param>
-            /// <param name="key">The full anchor, kind and entity identity.</param>
-            /// <param name="variant">The requested appearance, or null to retain the existing value.</param>
-            /// <param name="name">The display name, or null to retain the existing value.</param>
-            /// <param name="anchor">The owning anchor and scene parent for a newly created root.</param>
-            /// <param name="blueprint">The captured root and view configuration, or null when none is registered.</param>
-            /// <returns>The tracking record for this identity, including removal requested by preparation hooks.</returns>
-            Record GetOrCreate(Population population, PresenceDetector detector, Key key, Variant? variant,
-                string name, Anchor anchor, ManifestationBlueprintSnapshot blueprint);
-
-            /// <summary>Binds the configured root's traits to the detected source.</summary>
-            /// <param name="presence">The presence whose root and weak source are ready for binding.</param>
-            void Initialize(Presence presence);
-        }
-
-        private sealed class PresenceInitializer<TGhost> : IPresenceInitializer where TGhost : Ghost
-        {
-            private readonly Action<Presence, TGhost> _initialize;
-
-            internal PresenceInitializer(Action<Presence, TGhost> initialize)
-            {
-                _initialize = initialize;
-            }
-
-            /// <summary>Resolves the root type selected by this initializer.</summary>
-            /// <param name="population">The population that owns identity lookup and root creation.</param>
-            /// <param name="detector">The source claiming the identity.</param>
-            /// <param name="key">The full anchor, kind and entity identity.</param>
-            /// <param name="variant">The requested appearance, or null to retain the existing value.</param>
-            /// <param name="name">The display name, or null to retain the existing value.</param>
-            /// <param name="anchor">The owning anchor and scene parent for a newly created root.</param>
-            /// <param name="blueprint">The captured root and view configuration, or null when none is registered.</param>
-            /// <returns>The tracking record for this identity, including removal requested by preparation hooks.</returns>
-            public Record GetOrCreate(Population population, PresenceDetector detector, Key key, Variant? variant,
-                string name, Anchor anchor, ManifestationBlueprintSnapshot blueprint)
-            {
-                return population.GetOrCreateRecord<TGhost>(detector, key.AnchorId, key.EntityId, key.Kind, variant,
-                    name, anchor, blueprint, true);
-            }
-
-            /// <summary>Applies the registered trait setup to this presence.</summary>
-            /// <param name="presence">The presence whose root is of the registered Ghost type.</param>
-            public void Initialize(Presence presence)
-            {
-                _initialize(presence, (TGhost)presence.Root);
-            }
-        }
-
         private readonly Realm _realm;
         private readonly IdentityMap _identities;
         private readonly Func<double> _elapsedSeconds;
         private readonly ViewManager _views;
         private readonly Subscriptions _subscriptions;
         private readonly SceneChangeQueue _sceneChanges;
-        private readonly Dictionary<string, IPresenceInitializer> _presenceInitializers =
-            new Dictionary<string, IPresenceInitializer>(StringComparer.Ordinal);
+        private readonly Dictionary<string, KindDefinition> _definitions =
+            new Dictionary<string, KindDefinition>(StringComparer.Ordinal);
+        private readonly Dictionary<string, (Type RootType, Action<Presence, Ghost> Callback)> _initializerPlans =
+            new Dictionary<string, (Type RootType, Action<Presence, Ghost> Callback)>(StringComparer.Ordinal);
         private int _entityCallbackDepth;
 
         internal bool IsInvokingEntityCallback => _entityCallbackDepth > 0;
@@ -82,6 +32,10 @@ namespace Emas
             _sceneChanges = sceneChanges;
         }
 
+        /// <summary>Replaces the default binding plan for roots created after this registration.</summary>
+        /// <typeparam name="TGhost">The Ghost component required by the callback.</typeparam>
+        /// <param name="kind">The valid Kind to configure.</param>
+        /// <param name="initialize">The callback captured by future roots.</param>
         internal void RegisterPresenceInitializer<TGhost>(Kind kind, Action<Presence, TGhost> initialize)
             where TGhost : Ghost
         {
@@ -95,16 +49,66 @@ namespace Emas
                 throw new ArgumentNullException(nameof(initialize));
             }
 
-            // Choose setup rules before creating roots so every root of this Kind follows the same rules.
-            foreach (Record record in _identities.Values)
+            KindDefinition definition = DefinitionForKind(kind).WithInitializer(initialize);
+            _initializerPlans[kind.Id] = (typeof(TGhost), (presence, root) => initialize(presence, (TGhost)root));
+            _definitions[kind.Id] = definition;
+        }
+
+        /// <summary>Validates updated root authoring against the currently registered binding plan.</summary>
+        /// <param name="blueprint">The asset whose root settings are being captured.</param>
+        /// <returns>A validated replacement used only by future root creation.</returns>
+        internal KindDefinition CaptureBlueprintDefinition(ManifestationBlueprint blueprint)
+        {
+            KindDefinition current;
+            if (_definitions.TryGetValue(blueprint.Kind.Id, out current))
             {
-                if (record.Key.Kind == kind)
+                return current.WithPrefab(blueprint, blueprint.GhostPrefab);
+            }
+            (Type RootType, Action<Presence, Ghost> Callback) plan;
+            bool configured = _initializerPlans.TryGetValue(blueprint.Kind.Id, out plan);
+            return new KindDefinition(blueprint.Kind, blueprint, blueprint.GhostPrefab,
+                configured ? plan.RootType : typeof(Ghost), configured ? plan.Callback : null, null);
+        }
+
+        /// <summary>Publishes a validated root definition without changing retained Record definitions.</summary>
+        /// <param name="definition">The complete future-root definition.</param>
+        /// <param name="staleKinds">Old asset mappings released by a Kind retarget, or null.</param>
+        /// <param name="replaceInitializerPlan">True when a combined registration replaces any separate default initializer.</param>
+        internal void RegisterDefinition(KindDefinition definition, IReadOnlyList<Kind> staleKinds, bool replaceInitializerPlan)
+        {
+            if (staleKinds != null)
+            {
+                foreach (Kind kind in staleKinds)
                 {
-                    throw new InvalidOperationException("Register a presence initializer before creating ghosts of its kind.");
+                    KindDefinition previous;
+                    if (_definitions.TryGetValue(kind.Id, out previous) && ReferenceEquals(previous.Asset, definition.Asset))
+                    {
+                        _definitions.Remove(kind.Id);
+                    }
                 }
             }
+            if (replaceInitializerPlan)
+            {
+                _initializerPlans.Remove(definition.Kind.Id);
+            }
+            _definitions[definition.Kind.Id] = definition;
+        }
 
-            _presenceInitializers[kind.Id] = new PresenceInitializer<TGhost>(initialize);
+        /// <summary>Checks an Anchor initializer's declarations against known Kinds before source startup.</summary>
+        /// <param name="requirements">Captures root requirements independently for each Kind.</param>
+        internal void ValidateInitializer(Func<Kind, IEnumerable<Type>> requirements)
+        {
+            foreach (KindDefinition definition in new List<KindDefinition>(_definitions.Values))
+            {
+                definition.WithOverride(null, requirements(definition.Kind));
+            }
+        }
+
+        /// <summary>Releases application callbacks and authoring references after realm disposal.</summary>
+        internal void ClearDefinitions()
+        {
+            _definitions.Clear();
+            _initializerPlans.Clear();
         }
 
         internal bool TryGetPresence(Key key, out Presence presence)
@@ -172,29 +176,18 @@ namespace Emas
             Variant? variant,
             string nameValue,
             Anchor anchor,
-            ManifestationBlueprintSnapshot blueprint) where TGhost : Ghost
+            AppearanceSnapshot appearances) where TGhost : Ghost
         {
             return (TGhost)GetOrCreateRecord<TGhost>(owner, anchorId, entityId, kind, variant, nameValue,
-                anchor, blueprint, false).Ghost;
+                anchor, appearances, false).Ghost;
         }
 
         internal Presence ApplyPresenceDetection(PresenceDetector detector, string anchorId, string entityId,
             Kind kind, string name, Variant? variant, List<Type> capabilitySnapshot, object source,
-            Anchor anchor, ManifestationBlueprintSnapshot blueprint, Action<Presence, Ghost> localInitializer)
+            Anchor anchor, AppearanceSnapshot appearances)
         {
-            // Use the Anchor's setup callback when present. Otherwise use the Realm's setup rules.
-            Key key = new Key(anchorId, kind, entityId);
             long detectedGeneration = detector.RegistrationGeneration;
-            IPresenceInitializer initializer = null;
-            Record record;
-            if (localInitializer == null && _presenceInitializers.TryGetValue(kind.Id, out initializer))
-            {
-                record = initializer.GetOrCreate(this, detector, key, variant, name, anchor, blueprint);
-            }
-            else
-            {
-                record = GetOrCreateRecord<Ghost>(detector, anchorId, entityId, kind, variant, name, anchor, blueprint, true);
-            }
+            Record record = GetOrCreateRecord<Ghost>(detector, anchorId, entityId, kind, variant, name, anchor, appearances, true);
 
             // Keep the same Presence and check whether a changed source needs new readers.
             Ghost root = record.Ghost;
@@ -220,7 +213,7 @@ namespace Emas
             // Changing just the name or appearance does not need new readers.
             if (root.LastError == null && (!record.PresenceInitialized || capabilitiesChanged || sourceChanged))
             {
-                InitializePresence(record, localInitializer, initializer);
+                InitializePresence(record);
             }
 
             return presence;
@@ -660,9 +653,23 @@ namespace Emas
             }
         }
 
+        private KindDefinition DefinitionForKind(Kind kind)
+        {
+            KindDefinition definition;
+            if (_definitions.TryGetValue(kind.Id, out definition))
+            {
+                return definition;
+            }
+
+            (Type RootType, Action<Presence, Ghost> Callback) plan;
+            bool configured = _initializerPlans.TryGetValue(kind.Id, out plan);
+            return new KindDefinition(kind, null, null, configured ? plan.RootType : typeof(Ghost),
+                configured ? plan.Callback : null, null);
+        }
+
         private Record GetOrCreateRecord<TGhost>(PresenceDetector owner, string anchorId, string entityId,
             Kind kind, Variant? variant, string nameValue, Anchor anchor,
-            ManifestationBlueprintSnapshot blueprint, bool createPresence) where TGhost : Ghost
+            AppearanceSnapshot appearances, bool createPresence) where TGhost : Ghost
         {
             _realm.ThrowIfDisposed();
             if (owner != null && !owner.IsActive)
@@ -688,7 +695,7 @@ namespace Emas
                         throw new InvalidOperationException("Cannot report an entity while its initializer or binding cleanup is running: " + key);
                     }
 
-                    ReuseRoot<TGhost>(record, owner, variant, nameValue, blueprint);
+                    ReuseRoot<TGhost>(record, owner, variant, nameValue, appearances);
                     if (createPresence)
                     {
                         EnsurePresence(record);
@@ -708,11 +715,16 @@ namespace Emas
                 }
             }
 
-            return CreateRoot<TGhost>(owner, key, variant, nameValue, anchor, blueprint, createPresence);
+            KindDefinition definition = DefinitionForKind(kind).ForRootType(typeof(TGhost));
+            if (anchor.InitializeGhost != null)
+            {
+                definition = definition.WithOverride(anchor.InitializeGhost, anchor.RequiredGhostContracts(kind));
+            }
+            return CreateRoot<TGhost>(owner, key, variant, nameValue, anchor, definition, appearances, createPresence);
         }
 
         private TGhost ReuseRoot<TGhost>(Record record, PresenceDetector owner, Variant? variant,
-            string nameValue, ManifestationBlueprintSnapshot blueprint) where TGhost : Ghost
+            string nameValue, AppearanceSnapshot appearances) where TGhost : Ghost
         {
             TGhost existingTyped = RequireGhost<TGhost>(record.Ghost);
             if (owner != null && record.Owner != null && record.Owner != owner)
@@ -721,9 +733,9 @@ namespace Emas
             }
 
             // Update changed view settings even when the root and owner stay the same.
-            if (!ReferenceEquals(record.ManifestationBlueprint, blueprint))
+            if (!ReferenceEquals(record.Appearances, appearances))
             {
-                record.ManifestationBlueprint = blueprint;
+                record.Appearances = appearances;
                 if (record.ViewRequested)
                 {
                     record.ViewVersion++;
@@ -772,9 +784,10 @@ namespace Emas
         }
 
         private Record CreateRoot<TGhost>(PresenceDetector owner, Key key, Variant? variant, string nameValue,
-            Anchor anchor, ManifestationBlueprintSnapshot blueprint, bool createPresence) where TGhost : Ghost
+            Anchor anchor, KindDefinition definition, AppearanceSnapshot appearances, bool createPresence) where TGhost : Ghost
         {
-            Ghost prefab = blueprint == null ? null : blueprint.GhostPrefab;
+            Ghost prefab = definition.GhostPrefab;
+            Type rootType = definition.ResolveRootType(typeof(TGhost));
             if (anchor == null || anchor.Transform == null)
             {
                 throw new InvalidOperationException("The anchor '" + key.AnchorId + "' does not exist.");
@@ -787,7 +800,7 @@ namespace Emas
             staging.transform.SetParent(anchorTransform, false);
             staging.SetActive(false);
 
-            TGhost typed;
+            Ghost typed;
             try
             {
                 // Create under an inactive parent so OnEnable cannot run before the root gets its Key.
@@ -795,15 +808,15 @@ namespace Emas
                 {
                     GameObject gameObject = new GameObject(key.EntityId);
                     gameObject.transform.SetParent(staging.transform, false);
-                    typed = gameObject.AddComponent<TGhost>();
+                    typed = (Ghost)gameObject.AddComponent(rootType);
                 }
                 else
                 {
                     Ghost clone = UnityEngine.Object.Instantiate(prefab, staging.transform, false);
-                    typed = clone.GetComponent<TGhost>();
+                    typed = clone.GetComponent(rootType) as Ghost;
                     if (typed == null)
                     {
-                        throw new InvalidOperationException("ManifestationBlueprint for kind " + key.Kind.Id + " prefab " + prefab.name + " does not contain required component " + typeof(TGhost).FullName + ".");
+                        throw new InvalidOperationException("Kind definition for kind " + key.Kind.Id + " prefab " + prefab.name + " does not contain required component " + rootType.FullName + ".");
                     }
                 }
 
@@ -822,7 +835,7 @@ namespace Emas
 
             UnityEngine.Object.Destroy(staging);
             // Add the ready root to tracking so failed startup can undo it or restore a prepared root.
-            Record newRecord = new Record(typed, owner, blueprint);
+            Record newRecord = new Record(typed, owner, definition, appearances);
             newRecord.LastPublishedAt = owner == null ? 0 : _elapsedSeconds();
             newRecord.PendingActivation = owner != null;
             newRecord.ViewDirty = true;
@@ -879,7 +892,7 @@ namespace Emas
             return typed;
         }
 
-        private void InitializePresence(Record record, Action<Presence, Ghost> localInitializer, IPresenceInitializer initializer)
+        private void InitializePresence(Record record)
         {
             PresenceDetector owner = record.Owner;
             long generation = record.RegistrationGeneration;
@@ -901,14 +914,7 @@ namespace Emas
 
                 record.Bindings = new BindingScope();
                 record.Presence.SetBindingScope(record.Bindings);
-                if (localInitializer != null)
-                {
-                    localInitializer(record.Presence, record.Ghost);
-                }
-                else if (initializer != null)
-                {
-                    initializer.Initialize(record.Presence);
-                }
+                record.Definition.Initialize(record.Presence, record.Ghost);
 
                 // Application code can remove a root or restart its detector during initialization.
                 if (IsCurrentOwnership(record, owner, generation, ownership))

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Emas.Sample
@@ -5,6 +7,12 @@ namespace Emas.Sample
     /// <summary>Maps the SDK source to the traits authored on this Anchor's Ghosts.</summary>
     public sealed class CarInitializer : GhostInitializer
     {
+        /// <inheritdoc />
+        protected override IEnumerable<Type> GetRequiredContracts(Kind kind)
+        {
+            return new[] { typeof(PositionTrait), typeof(ArticulationTrait) };
+        }
+
         /// <summary>Binds the authored position and articulation traits to the currently selected SDK's proxy shape.</summary>
         /// <param name="presence">The stable entity identity and SDK feed selected by its detector.</param>
         /// <param name="root">The retained car Ghost whose readers are replaced during source handover.</param>

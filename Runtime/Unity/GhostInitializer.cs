@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Emas
@@ -12,6 +13,8 @@ namespace Emas
     [DisallowMultipleComponent]
     public abstract class GhostInitializer : MonoBehaviour
     {
+        private readonly Dictionary<Kind, Type[]> _requirements = new Dictionary<Kind, Type[]>();
+
         /// <summary>Gets the Anchor using this initializer, or null while unbound.</summary>
         /// <remarks>
         /// Bound before detector startup and Initialize callbacks. Remains bound until that Anchor is disposed,
@@ -30,20 +33,30 @@ namespace Emas
             }
         }
 
+        /// <summary>Connects the authoring callback and starts a fresh set of declared Kind requirements.</summary>
+        /// <param name="anchor">The Anchor starting this initializer's authoring lifetime.</param>
         internal void Bind(Anchor anchor)
         {
+            _requirements.Clear();
             Anchor = anchor;
         }
 
+        /// <summary>Releases authoring state when the matching Anchor is removed.</summary>
+        /// <param name="anchor">The Anchor whose lifetime ended.</param>
         internal void Unbind(Anchor anchor)
         {
             // Cleanup for an old run must not clear a new binding created by a stop callback.
             if (ReferenceEquals(Anchor, anchor))
             {
                 Anchor = null;
+                _requirements.Clear();
             }
         }
 
+        /// <summary>Invokes a retained root's captured Anchor binding callback.</summary>
+        /// <param name="presence">The handle whose weak source is ready for reading.</param>
+        /// <param name="ghost">The retained Ghost to initialize.</param>
+        /// <exception cref="InvalidOperationException">The authoring component was destroyed.</exception>
         internal void Apply(Presence presence, Ghost ghost)
         {
             if (this == null)
@@ -52,6 +65,32 @@ namespace Emas
             }
 
             Initialize(presence, ghost);
+        }
+
+        /// <summary>Captures the requirements for one Kind until the Anchor is rebound.</summary>
+        /// <param name="kind">The Kind being validated or created.</param>
+        /// <returns>A copied declaration containing required interfaces or MonoBehaviour types.</returns>
+        internal IEnumerable<Type> CaptureRequiredContracts(Kind kind)
+        {
+            Type[] requirements;
+            if (!_requirements.TryGetValue(kind, out requirements))
+            {
+                requirements = new List<Type>(GetRequiredContracts(kind) ?? Array.Empty<Type>()).ToArray();
+                _requirements.Add(kind, requirements);
+            }
+            return requirements;
+        }
+
+        /// <summary>Declares the root contracts required by this initializer for one Kind.</summary>
+        /// <param name="kind">The Kind whose authored root is being checked.</param>
+        /// <returns>Required interfaces or MonoBehaviour types; the default declares no additional requirements.</returns>
+        /// <remarks>
+        /// Known Kinds are checked before detector startup; unregistered dynamic Kinds are checked before root creation.
+        /// Requirements use unique root providers, including inactive and disabled components, and exclude children.
+        /// </remarks>
+        protected virtual IEnumerable<Type> GetRequiredContracts(Kind kind)
+        {
+            return Array.Empty<Type>();
         }
 
         /// <summary>Binds the detected source to existing Ghost traits before their next refresh.</summary>

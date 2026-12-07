@@ -12,7 +12,7 @@ Examples assume `using Emas;`, `using System;` and `using UnityEngine;`. Variabl
 | Code-owned | Construct `Realm`, register bindings/blueprints, attach detectors, call `Update()` and `Dispose()`. |
 | Default world | `Realm.Default` updates automatically and is separate from scene-owned Realms. |
 | SDK membership | Derive `PresenceDetectorComponent` for scenes or `PresenceDetector` for code. |
-| Data binding | Derive `GhostInitializer` for an Anchor or register `Realm.RegisterPresenceInitializer<TGhost>`. |
+| Data binding | Derive `GhostInitializer` for an Anchor or use `Realm.RegisterKind<TGhost>` to register authored roots and bindings together. |
 | Optional factories | `IDetectorProvider.CreateDetector()` supplies a detached detector; `IRealmConfigurator.ConfigureRealm()` registers Realm-wide configuration before attachment. |
 
 Author the Ghost's components before detection. Initializers bind readers; they do not add traits automatically. A colocated, enabled `GhostInitializer` overrides Realm registration for its Anchor. Restart that Anchor after changing initializer configuration. See [Getting started](GettingStarted.md).
@@ -22,8 +22,9 @@ Author the Ghost's components before detection. Initializers bind readers; they 
 | Realm member | Contract |
 | --- | --- |
 | `Anchors` / `Ghosts` | Read-only membership snapshots. Ghosts includes prepared and unavailable roots; component data remains live. |
-| `RegisterPresenceInitializer<TGhost>(kind, initialize)` | Register the root type and bindings before any root of that Kind exists. |
-| `RegisterManifestationBlueprint(blueprint)` | Snapshot one Kind mapping for every Anchor in this Realm. Re-register after asset edits. |
+| `RegisterKind<TGhost>(blueprint, initialize, requiredContracts)` | Validate and register one Kind's root, bindings and appearance mappings together. Requirements are unique root MonoBehaviour/interface contracts. |
+| `RegisterPresenceInitializer<TGhost>(kind, initialize)` | Register the root type and bindings for future roots of one Kind. |
+| `RegisterManifestationBlueprint(blueprint)` | Capture root configuration for future roots and refresh appearance mappings for existing requested views. Re-register after asset edits. |
 | `GetOrCreateAnchor(id, sources)` | Reuse/create an Anchor and attach detectors. An overload accepts its scene-parent Transform. |
 | `Prepare<TGhost>(anchorId, kind, entityId, variant)` | Create an unowned, unavailable root before detection; no Presence exists yet. |
 | `TryGetPresence(key, out presence)` / `TryGetGhost(key, out ghost)` | Exact identity lookup, including unavailable entities. Check `IsAvailable` before consuming current source data. |
@@ -33,6 +34,11 @@ Author the Ghost's components before detection. Initializers bind readers; they 
 | `Dispose()` | Idempotent cleanup. Subsequent reads are empty; configuration and subscription mutations throw. |
 
 `Anchor` exposes `Id`, `Transform`, `Realm` and a `Detectors` snapshot. `AddDetector`, `RemoveDetector`, `RestartDetector` and `ReplaceDetector` manage attachments. A detector can belong to only one attachment. `Dispose()` removes the Anchor and its objects. Blueprint registration and presentation policy belong to the Realm.
+
+Each created root captures its prefab, Ghost type and effective initializer, including an Anchor override.
+Re-registration affects future roots; prepared and retained roots keep that captured definition through
+rediscovery, source replacement and detector handover. Their existing trait bindings can still be rebuilt.
+Destroy/remove a root before replacing its root composition.
 
 Successful restart/replacement preserves compatible roots, Presence handles and view requests reported during startup handover. Unreported identities are removed after startup dispatch and the next update complete. Failure/removal bypasses grace and removes the population; failed restarts remain attached for explicit retry. See [failure and cleanup](Architecture.md#failure-and-cleanup).
 
@@ -208,7 +214,26 @@ blueprint.Configure(Vehicle, ghostPrefab, new[]
     new ManifestationVariant("compact", compactViewPrefab),
     new ManifestationVariant("compact-low", compactLowViewPrefab)
 }, fallbackViewPrefab);
-realm.RegisterManifestationBlueprint(blueprint);
+realm.RegisterKind<VehicleGhost>(blueprint,
+    (presence, ghost) => presence.Bind(ghost.GetRequired<PositionTrait>(),
+        presence.Read<VehicleSource, Vector3>((source, key) =>
+            ReadResult<Vector3>.FromValue(source.Position))),
+    typeof(PositionTrait));
 ```
 
-Registration copies settings into that Realm. Re-register after edits to refresh requested views across its Anchors; other Realms retain their mappings. Existing roots retain their components, so root-prefab changes affect new roots. A view failure logs context and leaves tracking active; fix the cause and call `Manifest` or change the mapping/Variant to retry.
+`VehicleGhost`, `PositionTrait` and `VehicleSource` above are integration types. `RegisterKind` validates
+the expected Ghost type and one root provider for every declared contract before replacing the registration.
+Inactive/disabled providers count; children and views do not. Prefab-free roots use their declared
+`RequireComponent` dependencies without creating a temporary root. Validation checks authored composition;
+SDK capabilities and initializer behavior remain runtime concerns. The callback is optional for viewless or
+directly updated roots. Separate `RegisterManifestationBlueprint` and `RegisterPresenceInitializer` calls
+remain available when configuration is owned by different integration code.
+
+An Anchor's `GhostInitializer` can override `GetRequiredContracts(Kind)` to declare the components its
+`Initialize` method requires. Known Kinds are validated before detector startup. Dynamic unregistered Kinds
+are checked before creating their root. Restart the Anchor after changing these declarations.
+
+Root configuration and appearances are captured separately. Re-register after asset edits to refresh
+requested views across that Realm's Anchors without reconstructing roots or rebinding their data; other
+Realms retain their mappings. Missing views remain valid. A view failure logs context and leaves tracking
+active; fix the cause and call `Manifest` or change the mapping/Variant to retry.

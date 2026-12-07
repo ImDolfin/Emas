@@ -362,11 +362,23 @@ namespace Emas
             }
         }
 
+        /// <summary>Binds and validates the Anchor's source mapping before its detector starts.</summary>
+        /// <param name="initializer">The enabled authoring component selected for this Anchor.</param>
+        /// <exception cref="ArgumentException">A known Kind cannot satisfy the initializer's declared contracts.</exception>
         internal void SetGhostInitializer(GhostInitializer initializer)
         {
             _ghostInitializer = initializer;
             InitializeGhost = initializer.Apply;
             initializer.Bind(this);
+            Realm.ValidateInitializer(initializer.CaptureRequiredContracts);
+        }
+
+        /// <summary>Captures this Anchor's declared requirements for a new root of one Kind.</summary>
+        /// <param name="kind">The Kind about to create a root.</param>
+        /// <returns>The captured root requirements, or an empty array without an Anchor override.</returns>
+        internal IEnumerable<Type> RequiredGhostContracts(Kind kind)
+        {
+            return _ghostInitializer == null ? Array.Empty<Type>() : _ghostInitializer.CaptureRequiredContracts(kind);
         }
 
         internal bool ContainsSource(PresenceDetector source)

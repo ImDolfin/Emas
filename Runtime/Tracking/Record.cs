@@ -7,6 +7,8 @@ namespace Emas
     {
         internal readonly Key Key;
         internal readonly Ghost Ghost;
+        /// <summary>Freezes this root's construction contract and effective initializer for its whole tracked lifetime.</summary>
+        internal readonly KindDefinition Definition;
         // Keep the owned container available when only its Ghost component is destroyed.
         internal readonly UnityEngine.GameObject RootObject;
         internal IdentityMap IdentityMap;
@@ -14,7 +16,8 @@ namespace Emas
         /// <summary>Owns typed reader caches for the current initializer generation.</summary>
         internal BindingScope Bindings;
         internal PresenceDetector Owner;
-        internal ManifestationBlueprintSnapshot ManifestationBlueprint;
+        /// <summary>Keeps independently replaceable visual settings for this root's Kind.</summary>
+        internal AppearanceSnapshot Appearances;
         internal View View;
         internal UnityEngine.GameObject ViewPrefab;
         internal bool SpatialVisible = true;
@@ -58,13 +61,19 @@ namespace Emas
             }
         }
 
-        internal Record(Ghost ghost, PresenceDetector owner, ManifestationBlueprintSnapshot blueprint)
+        /// <summary>Captures one root lifetime independently of future Kind re-registration.</summary>
+        /// <param name="ghost">The registered entity root.</param>
+        /// <param name="owner">The publishing detector, or null for preparation.</param>
+        /// <param name="definition">The immutable construction and effective binding plan.</param>
+        /// <param name="appearances">The current optional appearance snapshot.</param>
+        internal Record(Ghost ghost, PresenceDetector owner, KindDefinition definition, AppearanceSnapshot appearances)
         {
             Key = ghost.Key;
             Ghost = ghost;
+            Definition = definition;
             RootObject = ghost.gameObject;
             Owner = owner;
-            ManifestationBlueprint = blueprint;
+            Appearances = appearances;
             RegistrationGeneration = owner == null ? 0 : owner.RegistrationGeneration;
         }
     }
