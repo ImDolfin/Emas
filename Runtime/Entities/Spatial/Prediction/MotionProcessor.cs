@@ -105,7 +105,8 @@ namespace Emas
             bool buffered = settings.InterpolationDelay > 0 || clock.HasManualPrediction;
             if (spatial.History.NewestPositionTime.HasValue && buffered)
             {
-                positionOffset = clock.OffsetFrom(spatial.History.NewestPositionTime.Value, positionTime, settings.InterpolationDelay);
+                positionOffset = clock.OffsetFrom(
+                    spatial.History.NewestPositionTime.Value, positionTime, settings.InterpolationDelay);
                 spatial.History.SamplePosition(positionOffset, out position);
             }
 
@@ -113,7 +114,8 @@ namespace Emas
             {
                 if (buffered)
                 {
-                    rotationOffset = clock.OffsetFrom(spatial.History.NewestRotationTime.Value, rotationTime, settings.InterpolationDelay);
+                    rotationOffset = clock.OffsetFrom(
+                        spatial.History.NewestRotationTime.Value, rotationTime, settings.InterpolationDelay);
                 }
 
                 spatial.History.SampleRotation(rotationOffset, out rotation);
@@ -124,7 +126,8 @@ namespace Emas
             observation = _spatial.HasInputPosition ? _spatial.Position : position;
             if (buffered && _spatial.HasInputPosition && _spatial.PositionTime.HasValue)
             {
-                _spatial.History.SamplePosition(clock.OffsetFrom(_spatial.PositionTime.Value, positionTime, settings.InterpolationDelay), out observation);
+                _spatial.History.SamplePosition(
+                    clock.OffsetFrom(_spatial.PositionTime.Value, positionTime, settings.InterpolationDelay), out observation);
             }
 
             double limit = settings.MaximumExtrapolation;
@@ -142,7 +145,8 @@ namespace Emas
             ExtrapolationContext rotationContext = EqualityComparer<Timestamp?>.Default
                 .Equals(positionCreation, rotationCreation)
                 ? positionContext : CreateContext(spatial, sourceAxes, rotationCreation);
-            PredictionRequest request = new PredictionRequest(positionContext, rotationContext, position, rotation, positionSeconds, rotationSeconds);
+            PredictionRequest request = new PredictionRequest(
+                positionContext, rotationContext, position, rotation, positionSeconds, rotationSeconds);
             Prediction prediction = new Prediction(position, rotation);
             if (limit > 0 && (spatial.HasPosition || spatial.HasRotation))
             {
@@ -174,7 +178,8 @@ namespace Emas
             _hasAlternateContext = false;
         }
 
-        private ExtrapolationContext CreateContext(PredictionInput spatial, CoordinateSystem sourceAxes, Timestamp? observationTime)
+        private ExtrapolationContext CreateContext(
+            PredictionInput spatial, CoordinateSystem sourceAxes, Timestamp? observationTime)
         {
             // The two pose channels often sample the same SDK time.
             // Reuse motion sampling across projections until an input, history or reference setting changes.
@@ -191,7 +196,8 @@ namespace Emas
                 return _context;
             }
 
-            if (sameInputs && _hasAlternateContext && EqualityComparer<Timestamp?>.Default.Equals(_alternateContext.ObservationTime, observationTime))
+            if (sameInputs && _hasAlternateContext
+                && EqualityComparer<Timestamp?>.Default.Equals(_alternateContext.ObservationTime, observationTime))
             {
                 return _alternateContext;
             }
@@ -210,7 +216,8 @@ namespace Emas
 
             // Use supplied velocity at the requested time when available. Otherwise, estimate from known poses.
             PoseHistory history = spatial.History;
-            bool suppliedVelocity = Input.HasVelocity && (!observationTime.HasValue || HasVelocityAt(history, observationTime.Value));
+            bool suppliedVelocity = Input.HasVelocity
+                && (!observationTime.HasValue || HasVelocityAt(history, observationTime.Value));
             bool estimatedVelocity = !suppliedVelocity && _hasEstimatedVelocity
                 && (!observationTime.HasValue || !spatial.PositionTime.HasValue
                     || spatial.PositionTime.Value.CompareTo(observationTime.Value) <= 0);
@@ -230,7 +237,9 @@ namespace Emas
                 if (Input.HasAcceleration && (!observationTime.HasValue || !history.OldestAccelerationTime.HasValue
                     || observationTime.Value.CompareTo(history.OldestAccelerationTime.Value) >= 0))
                 {
-                    acceleration = observationTime.HasValue ? AccelerationAt(history, observationTime.Value) : Motion.Acceleration;
+                    acceleration = observationTime.HasValue
+                        ? AccelerationAt(history, observationTime.Value)
+                        : Motion.Acceleration;
                 }
             }
             catch (ArgumentOutOfRangeException)

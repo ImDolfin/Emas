@@ -116,7 +116,9 @@ namespace Emas
             }
         }
 
-        /// <summary>Gets a copied, read-only snapshot of all live tracked Ghost roots in this realm, including unavailable ones.</summary>
+        /// <summary>
+        /// Gets a copied, read-only snapshot of all live tracked Ghost roots in this realm, including unavailable ones.
+        /// </summary>
         /// <remarks>
         /// Includes prepared, pending, grace-period and handover roots; check IsAvailable before reading current source
         /// data. New snapshots exclude removed or destroyed roots and are empty after disposal. Earlier snapshots keep
@@ -145,7 +147,9 @@ namespace Emas
             }
         }
 
-        /// <summary>Gets or sets the optional Cartesian or geographic reference used to project source poses into Unity world space.</summary>
+        /// <summary>
+        /// Gets or sets the optional Cartesian or geographic reference used to project source poses into Unity world space.
+        /// </summary>
         /// <remarks>
         /// Null uses identity Cartesian projection. Enabled Spatial components opt in; Anchor parenting is retained.
         /// Changes apply on the next update or an explicit Manifest outside query notification. Projection precedes
@@ -191,7 +195,8 @@ namespace Emas
             _hasPendingThrough = _dispatch.HasPendingThrough;
             _subscriptions = new Subscriptions(this);
             _views = new ViewManager(_identities, _sceneChanges);
-            _population = new Population(this, _identities, () => _timeSource.ElapsedTime, _views, _subscriptions, _sceneChanges);
+            _population = new Population(
+                this, _identities, () => _timeSource.ElapsedTime, _views, _subscriptions, _sceneChanges);
             RealmComposition.Connect(this, _timeSource);
             RealmRegistry.Register(this);
         }
@@ -201,7 +206,8 @@ namespace Emas
         /// <param name="blueprint">The blueprint to register.</param>
         /// <remarks>
         /// Assets remain application-owned. Each kind has one blueprint mapping shared by all anchors in this realm.
-        /// Each registration captures the asset's settings. Re-register after edits to refresh requested views on the next update;
+        /// Each registration captures the asset's settings. Re-register after edits to refresh requested views on the next
+        /// update;
         /// existing roots stay intact. Re-register after changing its kind to release the previous kind registration.
         /// </remarks>
         /// <exception cref="ArgumentException">The blueprint is null or its kind/view mappings are invalid.</exception>
@@ -220,7 +226,9 @@ namespace Emas
 
         /// <summary>Registers a validated root definition and independent appearances for future Ghosts of a Kind.</summary>
         /// <typeparam name="TGhost">The Ghost component required by the initializer and root prefab.</typeparam>
-        /// <param name="blueprint">The application-owned asset containing the Kind, optional root prefab and appearances.</param>
+        /// <param name="blueprint">
+        /// The application-owned asset containing the Kind, optional root prefab and appearances.
+        /// </param>
         /// <param name="initialize">The optional callback binding future roots to their detected sources.</param>
         /// <param name="requiredContracts">Root interfaces or MonoBehaviour types that must each have one provider.</param>
         /// <remarks>
@@ -229,7 +237,9 @@ namespace Emas
         /// including its effective Anchor override, across rediscovery and source handover. Re-registration changes future
         /// roots and refreshes requested views; it does not rebind retained roots. Asset objects remain application-owned.
         /// </remarks>
-        /// <exception cref="ArgumentException">The blueprint, root type, appearances or declared contracts are invalid.</exception>
+        /// <exception cref="ArgumentException">
+        /// The blueprint, root type, appearances or declared contracts are invalid.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The realm was disposed.</exception>
         public void RegisterKind<TGhost>(ManifestationBlueprint blueprint, Action<Presence, TGhost> initialize = null,
             params Type[] requiredContracts) where TGhost : Ghost
@@ -255,7 +265,9 @@ namespace Emas
         /// A newly created anchor is disposed.
         /// </remarks>
         /// <exception cref="ArgumentException">The anchor ID is empty.</exception>
-        /// <exception cref="InvalidOperationException">An existing anchor uses another frame, or source attachment fails.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// An existing anchor uses another frame, or source attachment fails.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The realm was disposed.</exception>
         public Anchor GetOrCreateAnchor(string id, params PresenceDetector[] sources)
         {
@@ -272,7 +284,9 @@ namespace Emas
         /// A newly created anchor is disposed.
         /// </remarks>
         /// <exception cref="ArgumentException">The anchor ID is empty.</exception>
-        /// <exception cref="InvalidOperationException">An existing anchor uses another frame, or source attachment fails.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// An existing anchor uses another frame, or source attachment fails.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The realm was disposed.</exception>
         public Anchor GetOrCreateAnchor(string id, Transform frame, params PresenceDetector[] sources)
         {
@@ -390,9 +404,14 @@ namespace Emas
         }
 
         /// <summary>Creates an immutable query description scoped to this Realm's available Ghosts.</summary>
-        /// <param name="partialName">The optional case-insensitive display-name substring; null leaves names unrestricted. Entity IDs are separate.</param>
+        /// <param name="partialName">
+        /// The optional case-insensitive display-name substring; null leaves names unrestricted. Entity IDs are separate.
+        /// </param>
         /// <returns>A reusable description evaluated when counted, selected, enumerated or subscribed to.</returns>
-        /// <remarks>Use on Unity's main thread. Does not advance tracking, create roots or request views. A disposed Realm yields empty query results; subscriptions reject disposal.</remarks>
+        /// <remarks>
+        /// Use on Unity's main thread. Does not advance tracking, create roots or request views. A disposed Realm yields empty
+        /// query results; subscriptions reject disposal.
+        /// </remarks>
         public Query Query(string partialName = null)
         {
             return new Query(this, partialName);
@@ -400,8 +419,13 @@ namespace Emas
 
         /// <summary>Uses an existing immutable query description in this realm.</summary>
         /// <param name="description">The query description.</param>
-        /// <returns>A new description bound to this Realm, retaining all filters and leaving the original query and its scope unchanged.</returns>
-        /// <remarks>Rebinds descriptions from Query.All or another Realm without changing their existing subscriptions. Query evaluation and notifications require Unity's main thread.</remarks>
+        /// <returns>
+        /// A new description bound to this Realm, retaining all filters and leaving the original query and its scope unchanged.
+        /// </returns>
+        /// <remarks>
+        /// Rebinds descriptions from Query.All or another Realm without changing their existing subscriptions. Query evaluation
+        /// and notifications require Unity's main thread.
+        /// </remarks>
         /// <exception cref="ArgumentNullException">Thrown when the description is null.</exception>
         public Query Query(Query description)
         {
@@ -425,7 +449,8 @@ namespace Emas
         /// </remarks>
         /// <exception cref="ArgumentException">The kind or entity ID is invalid.</exception>
         /// <exception cref="InvalidOperationException">
-        /// The anchor does not exist, another detector owns the identity, or the existing or authored root cannot provide TGhost.
+        /// The anchor does not exist, another detector owns the identity, or the existing or authored root cannot provide
+        /// TGhost.
         /// </exception>
         /// <exception cref="ObjectDisposedException">The realm was disposed.</exception>
         public TGhost Prepare<TGhost>(string anchorId, Kind kind, string entityId, Variant? variant = null) where TGhost : Ghost
@@ -476,7 +501,9 @@ namespace Emas
 
         /// <summary>Removes the view of a presence while retaining its detection and Ghost root.</summary>
         /// <param name="presence">The presence to demanifest.</param>
-        /// <remarks>Null, foreign and removed presences are ignored. Cancels the request until Manifest is called again.</remarks>
+        /// <remarks>
+        /// Null, foreign and removed presences are ignored. Cancels the request until Manifest is called again.
+        /// </remarks>
         /// <exception cref="ObjectDisposedException">The realm was disposed.</exception>
         public void Demanifest(Presence presence)
         {
@@ -528,14 +555,19 @@ namespace Emas
             }
         }
 
-        /// <summary>Applies a bounded source batch, refreshes traits and Ghost behavior, projects spatial poses, then finalizes availability, views and queries.</summary>
+        /// <summary>
+        /// Applies a bounded source batch, refreshes traits and Ghost behavior, projects spatial poses, then finalizes
+        /// availability, views and queries.
+        /// </summary>
         /// <remarks>
         /// Processes at most 256 queued actions present at update entry, then ticks attached detectors.
         /// Newly queued actions wait for a later update. Expiry runs after publications, and all trait reads finish
         /// before Ghost.OnUpdate hooks and spatial projection. Availability and views finalize before query notifications.
         /// A disposed realm does nothing.
         /// </remarks>
-        /// <exception cref="InvalidOperationException">Called inside another update, source or entity callback, or finalization phase.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// Called inside another update, source or entity callback, or finalization phase.
+        /// </exception>
         public void Update()
         {
             if (_disposed)
@@ -823,7 +855,8 @@ namespace Emas
             _sourceDepth++;
             try
             {
-                return _population.ApplyPresenceDetection(detector, anchorId, entityId, kind, name, variant, capabilitySnapshot, source,
+                return _population.ApplyPresenceDetection(
+                    detector, anchorId, entityId, kind, name, variant, capabilitySnapshot, source,
                     GetAnchor(anchorId), ResolveAppearances(kind));
             }
             catch (Exception exception)

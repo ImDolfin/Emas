@@ -7,7 +7,8 @@ namespace Emas
     /// <summary>Groups detectors and entity identities beneath a realm-owned scene transform.</summary>
     /// <remarks>
     /// Owned by its realm; all operations use the Unity thread. Ghosts are parented here, while enabled Spatial
-    /// components assign world poses through the realm's reference frame. Dispose stops detectors and removes owned and prepared ghosts.
+    /// components assign world poses through the realm's reference frame. Dispose stops detectors and removes owned and prepared
+    /// ghosts.
     /// </remarks>
     public sealed class Anchor : IDisposable
     {
@@ -104,7 +105,9 @@ namespace Emas
         /// <remarks>
         /// Read on the Unity thread. Earlier snapshots do not change; disposed anchors return an empty snapshot.
         /// </remarks>
-        /// <value>The registered detectors captured when the property is read, including inactive registrations retained for retry.</value>
+        /// <value>
+        /// The registered detectors captured when the property is read, including inactive registrations retained for retry.
+        /// </value>
         public IReadOnlyList<PresenceDetector> Detectors
         {
             get
@@ -135,10 +138,13 @@ namespace Emas
         /// <summary>Adds and starts a source.</summary>
         /// <param name="source">The source to add.</param>
         /// <remarks>
-        /// Already present on this anchor is a no-op. Startup failure rolls back new ghosts, detaches the source and rethrows the primary error.
+        /// Already present on this anchor is a no-op. Startup failure rolls back new ghosts, detaches the source and rethrows
+        /// the primary error.
         /// </remarks>
         /// <exception cref="ArgumentNullException">The source is null.</exception>
-        /// <exception cref="InvalidOperationException">The source belongs to another anchor, or startup rejects its configuration.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The source belongs to another anchor, or startup rejects its configuration.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The anchor or realm was disposed.</exception>
         public void AddDetector(PresenceDetector source)
         {
@@ -281,11 +287,14 @@ namespace Emas
         /// <param name="replacement">The replacement source.</param>
         /// <remarks>
         /// Transferred ghosts become unavailable until republished. Unreported ghosts are removed after the next update
-        /// and the queued initial publications have been processed. Failed startup removes ghosts and retains the replacement for retry.
+        /// and the queued initial publications have been processed. Failed startup removes ghosts and retains the replacement
+        /// for retry.
         /// </remarks>
         /// <exception cref="ArgumentNullException">Either source is null.</exception>
         /// <exception cref="ArgumentException">Both arguments refer to the same source.</exception>
-        /// <exception cref="InvalidOperationException">The current source is absent, replacement is attached, or replacement startup fails.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The current source is absent, replacement is attached, or replacement startup fails.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The anchor or realm was disposed.</exception>
         public void ReplaceDetector(PresenceDetector current, PresenceDetector replacement)
         {

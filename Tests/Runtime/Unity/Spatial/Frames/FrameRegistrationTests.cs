@@ -79,14 +79,18 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Runtime disposal invalidates registrations created by a source callback before their queued publication.</summary>
+        /// <summary>
+        /// Runtime disposal invalidates registrations created by a source callback before their queued publication.
+        /// </summary>
         [Test]
         public void DisposeDuringSampling_InvalidatesPendingFrameRegistration()
         {
             using (SpatialRuntime runtime = new SpatialRuntime(new TimeSource()))
             {
                 Source source = new Source();
-                FrameRegistration existing = runtime.RegisterFrame(new ReferenceFrame { Source = source }, SpatialInputBasis.Shared);
+                FrameRegistration existing = runtime.RegisterFrame(
+                    new ReferenceFrame { Source = source },
+                    SpatialInputBasis.Shared);
                 FrameRegistration pending = null;
                 source.Sampled = () =>
                 {
@@ -106,7 +110,9 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>A retained disposed runtime releases captured frame sources instead of keeping application providers alive.</summary>
+        /// <summary>
+        /// A retained disposed runtime releases captured frame sources instead of keeping application providers alive.
+        /// </summary>
         [Test]
         public void Dispose_ReleasesCapturedFrameSources()
         {
@@ -130,9 +136,15 @@ namespace Emas.Tests
             using (SpatialRuntime runtime = new SpatialRuntime(new TimeSource()))
             {
                 Source source = new Source();
-                FrameRegistration a = runtime.RegisterFrame(new ReferenceFrame { Source = source }, SpatialInputBasis.FrameLocal);
-                FrameRegistration b = runtime.RegisterFrame(new ReferenceFrame { Position = default(Double3) }, SpatialInputBasis.FrameLocal);
-                FrameRegistration c = runtime.RegisterFrame(new ReferenceFrame { Position = default(Double3) }, SpatialInputBasis.FrameLocal);
+                FrameRegistration a = runtime.RegisterFrame(
+                    new ReferenceFrame { Source = source },
+                    SpatialInputBasis.FrameLocal);
+                FrameRegistration b = runtime.RegisterFrame(
+                    new ReferenceFrame { Position = default(Double3) },
+                    SpatialInputBasis.FrameLocal);
+                FrameRegistration c = runtime.RegisterFrame(
+                    new ReferenceFrame { Position = default(Double3) },
+                    SpatialInputBasis.FrameLocal);
                 source.Observation = LocalObservation(b.Id);
                 bool resetCalled = false;
                 bool nestedUpdateRejected = false;
@@ -168,7 +180,9 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Removed source ports collect while active inputs and held frame/clock ports keep identity through root replacement.</summary>
+        /// <summary>
+        /// Removed source ports collect while active inputs and held frame/clock ports keep identity through root replacement.
+        /// </summary>
         [Test]
         public void TrackingSources_ReleaseRemovedPortsAndReuseLivePorts()
         {
@@ -196,7 +210,9 @@ namespace Emas.Tests
 
                 Assert.That(removed.IsAlive, Is.False);
                 Assert.That(active.IsAlive, Is.True);
-                Assert.That(SpatialSetup.Source(realm, new Key("ports", new Kind("source-port"), "active")), Is.SameAs(active.Target));
+                Assert.That(
+                    SpatialSetup.Source(realm, new Key("ports", new Kind("source-port"), "active")),
+                    Is.SameAs(active.Target));
                 realm.Update();
 
                 PublishPosition(detector, "held", 20);

@@ -48,7 +48,7 @@ foreach ($context in $contexts)
         {
             $relative = $file.FullName.Substring($RepositoryRoot.Length + 1).Replace('\', '/')
             $owner = @($owners | Where-Object { $relative.StartsWith($_.Root + '/', [StringComparison]::OrdinalIgnoreCase) } |
-                Sort-Object { $_.Root.Length } -Descending | Select-Object -First 1)
+                    Sort-Object { $_.Root.Length } -Descending | Select-Object -First 1)
             if ($owner.Count -ne 1)
             {
                 throw "Unowned assembly definition: $relative"
@@ -69,41 +69,75 @@ foreach ($context in $contexts)
                 throw "Assembly definition must remain at its declared owner root: $relative"
             }
             $meta = $file.FullName + '.meta'
-            $guid = if (Test-Path -LiteralPath $meta) { [regex]::Match((Get-Content -LiteralPath $meta -Raw), '(?m)^guid: ([a-f0-9]{32})\r?$').Groups[1].Value } else { '' }
+            $guid = if (Test-Path -LiteralPath $meta)
+            {
+                [regex]::Match((Get-Content -LiteralPath $meta -Raw), '(?m)^guid: ([a-f0-9]{32})\r?$').Groups[1].Value
+            }
+            else
+            {
+                ''
+            }
             if ($guid.Length -ne 32)
             {
                 throw "Assembly definition requires valid source metadata: $relative"
             }
             $properties = @($data.PSObject.Properties.Name)
-            $platforms = @(if ($properties -contains 'includePlatforms') { $data.includePlatforms })
-            $expectedPlatforms = @(if ($owner.Editor) { 'Editor' })
+            $platforms = @(if ($properties -contains 'includePlatforms')
+                {
+                    $data.includePlatforms
+                })
+            $expectedPlatforms = @(if ($owner.Editor)
+                {
+                    'Editor'
+                })
             if (@(Compare-Object $platforms $expectedPlatforms).Count -ne 0)
             {
                 throw "Assembly platform ownership mismatch: $relative"
             }
-            $excluded = @(if ($properties -contains 'excludePlatforms') { $data.excludePlatforms })
+            $excluded = @(if ($properties -contains 'excludePlatforms')
+                {
+                    $data.excludePlatforms
+                })
             if ($excluded.Count -ne 0)
             {
                 throw "Undeclared assembly platform exclusion: $relative"
             }
-            $optional = @(if ($properties -contains 'optionalUnityReferences') { $data.optionalUnityReferences })
+            $optional = @(if ($properties -contains 'optionalUnityReferences')
+                {
+                    $data.optionalUnityReferences
+                })
             if (($optional -contains 'TestAssemblies') -ne $owner.Test)
             {
                 throw "Assembly test ownership mismatch: $relative"
             }
-            $constraints = @(if ($properties -contains 'defineConstraints') { $data.defineConstraints })
-            $expectedConstraints = @(if ($owner.Test) { 'UNITY_INCLUDE_TESTS' })
+            $constraints = @(if ($properties -contains 'defineConstraints')
+                {
+                    $data.defineConstraints
+                })
+            $expectedConstraints = @(if ($owner.Test)
+                {
+                    'UNITY_INCLUDE_TESTS'
+                })
             if (@(Compare-Object $constraints $expectedConstraints).Count -ne 0)
             {
                 throw "Undeclared assembly compilation constraint: $relative"
             }
-            $precompiled = @(if ($properties -contains 'precompiledReferences') { $data.precompiledReferences })
-            $expectedPrecompiled = @(if ($owner.Test) { 'nunit.framework.dll' })
+            $precompiled = @(if ($properties -contains 'precompiledReferences')
+                {
+                    $data.precompiledReferences
+                })
+            $expectedPrecompiled = @(if ($owner.Test)
+                {
+                    'nunit.framework.dll'
+                })
             if (@(Compare-Object $precompiled $expectedPrecompiled).Count -ne 0)
             {
                 throw "Undeclared precompiled assembly reference: $relative"
             }
-            $references = @(if ($properties -contains 'references') { $data.references })
+            $references = @(if ($properties -contains 'references')
+                {
+                    $data.references
+                })
             $definitions += [pscustomobject]@{ Name = $name; Guid = $guid; Path = $relative; Owner = $owner; References = $references }
         }
         $redirects = @(Get-ChildItem -LiteralPath $directory -Recurse -File -Filter '*.asmref')
@@ -156,7 +190,14 @@ foreach ($context in $contexts)
                 }
                 continue
             }
-            $target = if ($reference.StartsWith('GUID:', [StringComparison]::Ordinal)) { $byGuid[$reference.Substring(5)] } else { $byName[$reference] }
+            $target = if ($reference.StartsWith('GUID:', [StringComparison]::Ordinal))
+            {
+                $byGuid[$reference.Substring(5)]
+            }
+            else
+            {
+                $byName[$reference]
+            }
             if ($null -eq $target)
             {
                 throw "Unresolved assembly reference: $($definition.Path) -> $reference"

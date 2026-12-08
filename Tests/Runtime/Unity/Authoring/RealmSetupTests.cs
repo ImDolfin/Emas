@@ -192,7 +192,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Moving a live anchor preserves detector and initializer context until disabled; re-enabling binds both to the new realm.
+        /// Moving a live anchor preserves detector and initializer context until disabled; re-enabling binds both to the new
+        /// realm.
         /// </summary>
         [Test]
         public void ReparentedAnchor_ReenableTransfersOwnership()

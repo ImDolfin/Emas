@@ -54,14 +54,21 @@ namespace Emas
         private Func<SpatialSource, Pose?> _observedPose;
 
         /// <summary>Gets the latest accepted position sample time, or null for arrival-timed input.</summary>
-        /// <value>The original SDK timestamp for the stored position; null before timed input or after a spatial clock reset.</value>
+        /// <value>
+        /// The original SDK timestamp for the stored position; null before timed input or after a spatial clock reset.
+        /// </value>
         public Timestamp? PositionTime => _data.PositionTime;
 
         /// <summary>Gets the latest accepted orientation sample time, or null for untimestamped input.</summary>
-        /// <value>The original SDK timestamp for the stored rotation; null before timed input or after a spatial clock reset.</value>
+        /// <value>
+        /// The original SDK timestamp for the stored rotation; null before timed input or after a spatial clock reset.
+        /// </value>
         public Timestamp? RotationTime => _data.RotationTime;
 
-        /// <summary>Gets the last Cartesian source position or absolute ECEF metres after geographic/ECEF input; valid after HasPosition is true.</summary>
+        /// <summary>
+        /// Gets the last Cartesian source position or absolute ECEF metres after geographic/ECEF input; valid after HasPosition
+        /// is true.
+        /// </summary>
         /// <value>The raw accepted position, unaffected by extrapolation, smoothing or the projected Unity transform.</value>
         public Double3 Position
         {
@@ -107,11 +114,14 @@ namespace Emas
         }
 
         /// <summary>Gets whether the last projection permits presentation, independently of source availability.</summary>
-        /// <value>True when spatial presentation is permitted; initially true until the first projection evaluates this root.</value>
+        /// <value>
+        /// True when spatial presentation is permitted; initially true until the first projection evaluates this root.
+        /// </value>
         /// <remarks>
         /// Outside range or before the first position/reference, renderers and colliders are suppressed while
         /// the ghost remains active and queryable. Originally enabled components are restored on return.
-        /// False also covers coordinates that cannot be projected to finite Unity floats and attachments awaiting a presentable parent.
+        /// False also covers coordinates that cannot be projected to finite Unity floats and attachments awaiting a presentable
+        /// parent.
         /// </remarks>
         public bool IsInRange
         {
@@ -125,8 +135,14 @@ namespace Emas
         /// <value>The same-realm parent identity, or null when absolute pose projection is selected.</value>
         public Key? AttachedTo => _attachedTo;
 
-        /// <summary>Gets the last supplied Cartesian velocity or ECEF metres per second, also available to Smoothing with extrapolation disabled.</summary>
-        /// <value>The accepted SDK velocity, meaningful while <see cref="HasVelocity"/> is true; estimated velocity is not exposed here.</value>
+        /// <summary>
+        /// Gets the last supplied Cartesian velocity or ECEF metres per second, also available to Smoothing with extrapolation
+        /// disabled.
+        /// </summary>
+        /// <value>
+        /// The accepted SDK velocity, meaningful while <see cref="HasVelocity"/> is true; estimated velocity is not exposed
+        /// here.
+        /// </value>
         public Double3 Velocity => _motion != null ? _motion.Velocity : default(Double3);
 
         /// <summary>Gets whether SDK velocity is available; otherwise timestamped positions may estimate it.</summary>
@@ -142,9 +158,12 @@ namespace Emas
         public bool HasAcceleration => _motion != null && _motion.HasAcceleration;
 
         /// <summary>Gets the accepted angular velocity in radians per second.</summary>
-        /// <value>Converted Unity-body quaternion rates or right-handed ECEF XYZ rates; meaningful while HasAngularVelocity is true.</value>
+        /// <value>
+        /// Converted Unity-body quaternion rates or right-handed ECEF XYZ rates; meaningful while HasAngularVelocity is true.
+        /// </value>
         /// <remarks>Body input uses X right, Y up and Z forward with Quaternion.AngleAxis signs; default aircraft input becomes
-        /// (-pitch rate, yaw rate, -roll rate). Geographic ENU input is converted to ECEF. These are angular vectors, not Euler-angle derivatives.</remarks>
+        /// (-pitch rate, yaw rate, -roll rate). Geographic ENU input is converted to ECEF. These are angular vectors, not
+        /// Euler-angle derivatives.</remarks>
         public Double3 AngularVelocity => _motion != null ? _motion.AngularVelocity : default(Double3);
 
         /// <summary>Gets whether optional SDK angular velocity is available for orientation extrapolation.</summary>
@@ -152,9 +171,12 @@ namespace Emas
         public bool HasAngularVelocity => _motion != null && _motion.HasAngularVelocity;
 
         /// <summary>Gets or explicitly declares the coordinate basis of future observations.</summary>
-        /// <value>Input space, axes and an optional frame-local registration. Explicit assignment reinterprets retained data.</value>
+        /// <value>
+        /// Input space, axes and an optional frame-local registration. Explicit assignment reinterprets retained data.
+        /// </value>
         /// <remarks>Origin and axis-mapping edits retain history. A shared/local or incompatible position-space change
-        /// excludes earlier observations from processing until compatible input arrives; raw getters retain those SDK values.</remarks>
+        /// excludes earlier observations from processing until compatible input arrives; raw getters retain those SDK
+        /// values.</remarks>
         public SpatialInputContext InputContext
         {
             get => new SpatialInputContext(_inputContext.Basis,
@@ -232,13 +254,17 @@ namespace Emas
 
         /// <summary>Gets whether accepted attitude belongs to the current position representation.</summary>
         internal bool HasInputRotation => HasRotation && _rotationContext == _contextRevision
-            && (_rotationSpace == RotationSpace.Source ? _sourceAttitudeSpace == InputSpace : InputSpace == ReferenceSpace.Geographic);
+            && (_rotationSpace == RotationSpace.Source
+                ? _sourceAttitudeSpace == InputSpace
+                : InputSpace == ReferenceSpace.Geographic);
 
         /// <summary>Gets whether supplied velocity belongs to the current source basis.</summary>
         internal bool HasInputVelocity => HasVelocity && _velocityContext == _contextRevision && _velocitySpace == InputSpace;
 
         /// <summary>Gets whether supplied acceleration belongs to the current source basis.</summary>
-        internal bool HasInputAcceleration => HasAcceleration && _accelerationContext == _contextRevision && _accelerationSpace == InputSpace;
+        internal bool HasInputAcceleration
+            => HasAcceleration && _accelerationContext == _contextRevision
+            && _accelerationSpace == InputSpace;
 
         /// <summary>Gets whether supplied angular motion belongs to the current source basis.</summary>
         internal bool HasInputAngularVelocity => HasAngularVelocity && _angularVelocityContext == _contextRevision
@@ -295,11 +321,19 @@ namespace Emas
 
         private ReferenceSpace InputSpace => HasInputPosition ? _positionSpace
             : HasRotation && _rotationContext == _contextRevision
-                ? (_rotationSpace == RotationSpace.Source ? _sourceAttitudeSpace : ReferenceSpace.Geographic) : _inputContext.Space;
+                ? (_rotationSpace == RotationSpace.Source ? _sourceAttitudeSpace : ReferenceSpace.Geographic)
+                : _inputContext.Space;
 
-        /// <summary>Projects the latest accepted absolute observation into Unity world space without prediction or smoothing.</summary>
-        /// <param name="pose">The observed Unity pose on success; identity rotation when no attitude has been received. Undefined on failure.</param>
-        /// <returns>True when this Spatial belongs to a tracked Ghost and its observation can be projected through the current reference and range limit.</returns>
+        /// <summary>
+        /// Projects the latest accepted absolute observation into Unity world space without prediction or smoothing.
+        /// </summary>
+        /// <param name="pose">
+        /// The observed Unity pose on success; identity rotation when no attitude has been received. Undefined on failure.
+        /// </param>
+        /// <returns>
+        /// True when this Spatial belongs to a tracked Ghost and its observation can be projected through the current reference
+        /// and range limit.
+        /// </returns>
         /// <remarks>
         /// Call on Unity's main thread after the Realm update to compare with the presented transform. Uses the cached,
         /// potentially predicted or smoothed reference, including for the followed Ghost itself. Position and rotation
@@ -322,7 +356,9 @@ namespace Emas
             return true;
         }
 
-        /// <summary>Resets smoothing, estimated extrapolation and live-tuning transitions after an intentional discontinuity.</summary>
+        /// <summary>
+        /// Resets smoothing, estimated extrapolation and live-tuning transitions after an intentional discontinuity.
+        /// </summary>
         /// <remarks>Retains raw pose, supplied motion and component settings. Clears pose playback history and seeds
         /// it with the current observation. Supply the new pose before calling this.</remarks>
         public void ResetPresentation()
@@ -351,10 +387,16 @@ namespace Emas
             Attach(parent, localPosition, Quaternion.identity);
         }
 
-        /// <summary>Uses a same-realm parent's projected pose and a Unity-local offset instead of the cached absolute pose.</summary>
+        /// <summary>
+        /// Uses a same-realm parent's projected pose and a Unity-local offset instead of the cached absolute pose.
+        /// </summary>
         /// <param name="parent">The complete parent identity; the entity may be discovered later.</param>
-        /// <param name="localPosition">Finite offset in Unity units: X right, Y up and Z forward. Parent scale is ignored.</param>
-        /// <param name="localRotation">Finite nonzero relative quaternion in Unity local axes; normalized before storage.</param>
+        /// <param name="localPosition">
+        /// Finite offset in Unity units: X right, Y up and Z forward. Parent scale is ignored.
+        /// </param>
+        /// <param name="localRotation">
+        /// Finite nonzero relative quaternion in Unity local axes; normalized before storage.
+        /// </param>
         /// <remarks>
         /// Applies on the next realm projection while Spatial is enabled. Attach again to change the parent or offsets.
         /// Processing resets only when entering attachment; repeated attached updates only store the local binding.
@@ -362,7 +404,9 @@ namespace Emas
         /// Parent arrival or recovery resolves the attachment automatically. Absolute setters continue caching data for Detach.
         /// </remarks>
         /// <exception cref="ArgumentException">The parent identity is incomplete or identifies this Ghost.</exception>
-        /// <exception cref="ArgumentOutOfRangeException">An offset or quaternion component is nonfinite, or the relative quaternion has zero length.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// An offset or quaternion component is nonfinite, or the relative quaternion has zero length.
+        /// </exception>
         public void Attach(Key parent, Vector3 localPosition, Quaternion localRotation)
         {
             if (string.IsNullOrEmpty(parent.AnchorId) || !parent.Kind.IsValid || string.IsNullOrEmpty(parent.EntityId))
@@ -394,10 +438,13 @@ namespace Emas
             }
         }
 
-        /// <summary>Clears the attachment so the next realm projection uses the latest cached absolute position and rotation.</summary>
+        /// <summary>
+        /// Clears the attachment so the next realm projection uses the latest cached absolute position and rotation.
+        /// </summary>
         /// <remarks>
         /// Safe while waiting for a parent or already detached. Does not synthesize an absolute pose from the attachment;
-        /// publish a current SDK pose before detaching for a continuous handoff. Missing absolute position suppresses presentation.
+        /// publish a current SDK pose before detaching for a continuous handoff. Missing absolute position suppresses
+        /// presentation.
         /// </remarks>
         public void Detach()
         {
@@ -419,7 +466,9 @@ namespace Emas
         }
 
         /// <summary>Supplies absolute ECEF XYZ metres for a Geographic reference, independently of attitude.</summary>
-        /// <param name="position">Finite Earth-centered, Earth-fixed coordinates in metres, not latitude/longitude/height.</param>
+        /// <param name="position">
+        /// Finite Earth-centered, Earth-fixed coordinates in metres, not latitude/longitude/height.
+        /// </param>
         /// <param name="sampleTime">Optional SDK observation time; duplicate or older timed positions are ignored.</param>
         /// <remarks>Stores input for the next projection. No conversion through ReferenceFrame.Coordinates is applied.</remarks>
         /// <exception cref="System.ArgumentOutOfRangeException">An input coordinate is not finite.</exception>
@@ -431,8 +480,12 @@ namespace Emas
         /// <summary>Supplies a WGS84 position, storing ECEF metres for use with a Geographic reference.</summary>
         /// <param name="position">The WGS84 position with ellipsoidal height in metres.</param>
         /// <param name="sampleTime">Optional SDK observation time; duplicate or older timed positions are ignored.</param>
-        /// <remarks>Requires Geographic projection. Retains attitude; local geographic attitude follows the new tangent plane.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The geographic input is invalid or conversion produces nonfinite ECEF coordinates.</exception>
+        /// <remarks>
+        /// Requires Geographic projection. Retains attitude; local geographic attitude follows the new tangent plane.
+        /// </remarks>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The geographic input is invalid or conversion produces nonfinite ECEF coordinates.
+        /// </exception>
         public void SetGeographicPosition(GeoPosition position, Timestamp? sampleTime = null)
         {
             StorePosition(_geographic.Position(position), sampleTime, ReferenceSpace.Geographic);
@@ -444,7 +497,9 @@ namespace Emas
         /// </summary>
         /// <param name="rotation">The finite nonzero source quaternion; normalized before storage.</param>
         /// <param name="sampleTime">Optional SDK observation time; duplicate or older timed orientations are ignored.</param>
-        /// <remarks>Sets RotationSpace to Source. Position remains unchanged; use SetGeographicRotation for named angles.</remarks>
+        /// <remarks>
+        /// Sets RotationSpace to Source. Position remains unchanged; use SetGeographicRotation for named angles.
+        /// </remarks>
         /// <exception cref="System.ArgumentOutOfRangeException">The quaternion is not finite or has zero length.</exception>
         public void SetSourceRotation(Quaternion rotation, Timestamp? sampleTime = null)
         {
@@ -481,7 +536,8 @@ namespace Emas
         /// Angles wrap modulo 360 before float conversion. Position can arrive later; moving it preserves this local attitude.
         /// </remarks>
         /// <exception cref="System.ArgumentOutOfRangeException">An angle is not finite.</exception>
-        public void SetGeographicRotation(double yawDegrees, double pitchDegrees, double rollDegrees, Timestamp? sampleTime = null)
+        public void SetGeographicRotation(
+            double yawDegrees, double pitchDegrees, double rollDegrees, Timestamp? sampleTime = null)
         {
             EnsureComposition();
             // Store yaw, pitch and roll using local geographic axes, regardless of the source axis settings.
@@ -504,12 +560,17 @@ namespace Emas
 
         /// <summary>Supplies a body-to-ECEF quaternion for a Geographic reference, independently of position.</summary>
         /// <param name="rotation">Active rotation mapping source body XYZ vectors into ECEF XYZ.</param>
-        /// <param name="bodyAxes">Signed body axes mapped to Unity right/up/forward. Null uses X forward, Y right, Z down (NED mapping).</param>
+        /// <param name="bodyAxes">
+        /// Signed body axes mapped to Unity right/up/forward. Null uses X forward, Y right, Z down (NED mapping).
+        /// </param>
         /// <param name="sampleTime">Optional SDK observation time; duplicate or older timed orientations are ignored.</param>
-        /// <remarks>Sets RotationSpace to EarthCentered. Body axes must be right-handed; position updates retain this global attitude.</remarks>
+        /// <remarks>
+        /// Sets RotationSpace to EarthCentered. Body axes must be right-handed; position updates retain this global attitude.
+        /// </remarks>
         /// <exception cref="System.ArgumentException">The body axes are invalid or not right-handed.</exception>
         /// <exception cref="System.ArgumentOutOfRangeException">The quaternion is not finite or has zero length.</exception>
-        public void SetEarthCenteredRotation(Quaternion rotation, CoordinateSystem? bodyAxes = null, Timestamp? sampleTime = null)
+        public void SetEarthCenteredRotation(
+            Quaternion rotation, CoordinateSystem? bodyAxes = null, Timestamp? sampleTime = null)
         {
             EnsureComposition();
             // Changing body axes clears old corrections even when the rotation still uses ECEF.
@@ -532,7 +593,9 @@ namespace Emas
             StoreRotationHistory(sampleTime);
         }
 
-        /// <summary>Supplies velocity in shared Cartesian source units per second; older or duplicate timed observations are ignored.</summary>
+        /// <summary>
+        /// Supplies velocity in shared Cartesian source units per second; older or duplicate timed observations are ignored.
+        /// </summary>
         /// <param name="velocity">Finite velocity in the same source axes and distance units as the Cartesian position.</param>
         /// <param name="sampleTime">The original SDK observation time, or null for untimed input.</param>
         /// <exception cref="ArgumentOutOfRangeException">A velocity coordinate is not finite.</exception>
@@ -542,7 +605,9 @@ namespace Emas
             StoreVelocity(velocity, sampleTime, InputSpace);
         }
 
-        /// <summary>Supplies ECEF XYZ velocity in metres per second; older or duplicate timed observations are ignored.</summary>
+        /// <summary>
+        /// Supplies ECEF XYZ velocity in metres per second; older or duplicate timed observations are ignored.
+        /// </summary>
         /// <param name="velocity">Finite Earth-centered, Earth-fixed XYZ velocity in metres per second.</param>
         /// <param name="sampleTime">The original SDK observation time, or null for untimed input.</param>
         /// <exception cref="ArgumentOutOfRangeException">A velocity coordinate is not finite.</exception>
@@ -552,13 +617,22 @@ namespace Emas
             StoreVelocity(velocity, sampleTime, ReferenceSpace.Geographic);
         }
 
-        /// <summary>Converts ENU metres per second (X east, Y north, Z up) at the SDK tangent origin into ECEF velocity.</summary>
+        /// <summary>
+        /// Converts ENU metres per second (X east, Y north, Z up) at the SDK tangent origin into ECEF velocity.
+        /// </summary>
         /// <param name="velocity">The finite local east/north/up velocity in metres per second.</param>
-        /// <param name="origin">The SDK tangent origin defining the velocity axes; its height does not affect the conversion.</param>
-        /// <param name="sampleTime">The original SDK observation time; older or duplicate timed velocity samples are ignored.</param>
+        /// <param name="origin">
+        /// The SDK tangent origin defining the velocity axes; its height does not affect the conversion.
+        /// </param>
+        /// <param name="sampleTime">
+        /// The original SDK observation time; older or duplicate timed velocity samples are ignored.
+        /// </param>
         /// <remarks>ENU axes are geographic tangent directions, independent of aircraft pitch or roll. Convert body-frame
-        /// velocity into those directions using the raw SDK attitude at the motion observation's time before calling this.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The origin or velocity is invalid, or conversion produces a nonfinite coordinate.</exception>
+        /// velocity into those directions using the raw SDK attitude at the motion observation's time before calling
+        /// this.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The origin or velocity is invalid, or conversion produces a nonfinite coordinate.
+        /// </exception>
         public void SetGeographicVelocity(Double3 velocity, GeoPosition origin, Timestamp? sampleTime = null)
         {
             SetEarthCenteredVelocity(_geographic.Velocity(origin, velocity), sampleTime);
@@ -573,7 +647,9 @@ namespace Emas
 
         /// <summary>Supplies linear acceleration in Cartesian source units per second squared.</summary>
         /// <param name="acceleration">Finite linear acceleration in the position's source axes, with gravity removed.</param>
-        /// <param name="sampleTime">The original SDK observation time; older or duplicate timed acceleration samples are ignored.</param>
+        /// <param name="sampleTime">
+        /// The original SDK observation time; older or duplicate timed acceleration samples are ignored.
+        /// </param>
         /// <exception cref="ArgumentOutOfRangeException">An acceleration coordinate is not finite.</exception>
         public void SetCartesianAcceleration(Double3 acceleration, Timestamp? sampleTime = null)
         {
@@ -582,8 +658,12 @@ namespace Emas
         }
 
         /// <summary>Supplies ECEF linear acceleration in metres per second squared, with gravity removed.</summary>
-        /// <param name="acceleration">Finite Earth-centered, Earth-fixed XYZ linear acceleration in metres per second squared.</param>
-        /// <param name="sampleTime">The original SDK observation time; older or duplicate timed acceleration samples are ignored.</param>
+        /// <param name="acceleration">
+        /// Finite Earth-centered, Earth-fixed XYZ linear acceleration in metres per second squared.
+        /// </param>
+        /// <param name="sampleTime">
+        /// The original SDK observation time; older or duplicate timed acceleration samples are ignored.
+        /// </param>
         /// <exception cref="ArgumentOutOfRangeException">An acceleration coordinate is not finite.</exception>
         public void SetEarthCenteredAcceleration(Double3 acceleration, Timestamp? sampleTime = null)
         {
@@ -591,13 +671,22 @@ namespace Emas
             StoreAcceleration(acceleration, sampleTime, ReferenceSpace.Geographic);
         }
 
-        /// <summary>Converts ENU linear acceleration (X east, Y north, Z up) at the SDK origin; gravity must already be removed.</summary>
+        /// <summary>
+        /// Converts ENU linear acceleration (X east, Y north, Z up) at the SDK origin; gravity must already be removed.
+        /// </summary>
         /// <param name="acceleration">Finite east/north/up linear acceleration in metres per second squared.</param>
-        /// <param name="origin">The SDK tangent origin defining the acceleration axes; its height does not affect the conversion.</param>
-        /// <param name="sampleTime">The original SDK observation time; older or duplicate timed acceleration samples are ignored.</param>
+        /// <param name="origin">
+        /// The SDK tangent origin defining the acceleration axes; its height does not affect the conversion.
+        /// </param>
+        /// <param name="sampleTime">
+        /// The original SDK observation time; older or duplicate timed acceleration samples are ignored.
+        /// </param>
         /// <remarks>ENU axes are geographic tangent directions, independent of aircraft pitch or roll. Convert body-frame
-        /// linear acceleration using the raw SDK attitude at the motion observation's time; remove gravity before supplying it.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The origin or acceleration is invalid, or conversion produces a nonfinite coordinate.</exception>
+        /// linear acceleration using the raw SDK attitude at the motion observation's time; remove gravity before supplying
+        /// it.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The origin or acceleration is invalid, or conversion produces a nonfinite coordinate.
+        /// </exception>
         public void SetGeographicAcceleration(Double3 acceleration, GeoPosition origin, Timestamp? sampleTime = null)
         {
             SetEarthCenteredAcceleration(_geographic.Acceleration(origin, acceleration), sampleTime);
@@ -610,10 +699,19 @@ namespace Emas
             Motion.ClearAcceleration();
         }
 
-        /// <summary>Supplies optional body angular velocity in radians per second for bounded orientation extrapolation.</summary>
-        /// <param name="angularVelocity">Finite true body angular rates in the specified SDK axes; these are not yaw/pitch/roll Euler-angle derivatives.</param>
-        /// <param name="bodyAxes">Signed SDK body axes mapped to model right/up/forward. Null uses X forward, Y right, Z down: roll, pitch and yaw rates.</param>
-        /// <param name="sampleTime">Original SDK observation time, or null for untimed input; older or duplicate timed angular samples are ignored.</param>
+        /// <summary>
+        /// Supplies optional body angular velocity in radians per second for bounded orientation extrapolation.
+        /// </summary>
+        /// <param name="angularVelocity">
+        /// Finite true body angular rates in the specified SDK axes; these are not yaw/pitch/roll Euler-angle derivatives.
+        /// </param>
+        /// <param name="bodyAxes">
+        /// Signed SDK body axes mapped to model right/up/forward. Null uses X forward, Y right, Z down: roll, pitch and yaw
+        /// rates.
+        /// </param>
+        /// <param name="sampleTime">
+        /// Original SDK observation time, or null for untimed input; older or duplicate timed angular samples are ignored.
+        /// </param>
         /// <remarks>
         /// Samples body rates at the attitude timestamp, independently of reader order. Supplied zero overrides
         /// estimation; ClearAngularVelocity restores it. World ENU rates use SetGeographicAngularVelocity.
@@ -621,8 +719,11 @@ namespace Emas
         /// including when no Extrapolation component is present.
         /// </remarks>
         /// <exception cref="ArgumentException">The body-axis mapping is invalid.</exception>
-        /// <exception cref="ArgumentOutOfRangeException">An angular velocity coordinate or its converted value is not finite.</exception>
-        public void SetBodyAngularVelocity(Double3 angularVelocity, CoordinateSystem? bodyAxes = null, Timestamp? sampleTime = null)
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// An angular velocity coordinate or its converted value is not finite.
+        /// </exception>
+        public void SetBodyAngularVelocity(
+            Double3 angularVelocity, CoordinateSystem? bodyAxes = null, Timestamp? sampleTime = null)
         {
             EnsureComposition();
             // Check the SDK rate and convert its body axes once, so all predictions use model axes.
@@ -638,12 +739,18 @@ namespace Emas
         }
 
         /// <summary>Supplies world angular velocity in right-handed ECEF XYZ axes, in radians per second.</summary>
-        /// <param name="angularVelocity">Finite Earth-centered, Earth-fixed angular vector; positive rotation follows the right-hand rule.</param>
-        /// <param name="sampleTime">Original SDK observation time, or null for untimed input; older or duplicate timed angular samples are ignored.</param>
+        /// <param name="angularVelocity">
+        /// Finite Earth-centered, Earth-fixed angular vector; positive rotation follows the right-hand rule.
+        /// </param>
+        /// <param name="sampleTime">
+        /// Original SDK observation time, or null for untimed input; older or duplicate timed angular samples are ignored.
+        /// </param>
         /// <remarks>Use a Geographic reference with geographic/ECEF positions. World rates act before the raw attitude;
-        /// they are not body rates or Euler-angle derivatives. Shares ordering, availability and clearing with SetBodyAngularVelocity.
+        /// they are not body rates or Euler-angle derivatives. Shares ordering, availability and clearing with
+        /// SetBodyAngularVelocity.
         /// Accepted frame changes discard angular history so world and body samples are never interpolated together.
-        /// Samples at the attitude's observation time and uses the existing extrapolation horizon without changing linear motion.</remarks>
+        /// Samples at the attitude's observation time and uses the existing extrapolation horizon without changing linear
+        /// motion.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">An angular velocity coordinate is not finite.</exception>
         public void SetEarthCenteredAngularVelocity(Double3 angularVelocity, Timestamp? sampleTime = null)
         {
@@ -653,21 +760,34 @@ namespace Emas
         }
 
         /// <summary>Supplies world ENU angular velocity in radians per second at an explicit SDK tangent origin.</summary>
-        /// <param name="angularVelocity">Finite angular vector with X east, Y north and Z up; positive rotation follows the right-hand rule.</param>
+        /// <param name="angularVelocity">
+        /// Finite angular vector with X east, Y north and Z up; positive rotation follows the right-hand rule.
+        /// </param>
         /// <param name="origin">The SDK tangent origin defining the ENU axes; height does not affect the conversion.</param>
-        /// <param name="sampleTime">Original SDK observation time, or null for untimed input; older or duplicate timed angular samples are ignored.</param>
-        /// <remarks>Converts to ECEF without using aircraft attitude, independently of trait-reader order. Use a Geographic reference
+        /// <param name="sampleTime">
+        /// Original SDK observation time, or null for untimed input; older or duplicate timed angular samples are ignored.
+        /// </param>
+        /// <remarks>Converts to ECEF without using aircraft attitude, independently of trait-reader order. Use a Geographic
+        /// reference
         /// with geographic/ECEF positions. These are world angular rates, not aircraft body rates or Euler-angle derivatives.
-        /// Shares ordering and clearing with the other angular setters. AngularVelocity exposes the converted ECEF vector.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The origin or angular vector is invalid, or conversion produces a nonfinite coordinate.</exception>
-        /// <example><code>spatial.SetGeographicAngularVelocity(enuAngularVelocity, sdkTangentOrigin, sampleTime);</code></example>
+        /// Shares ordering and clearing with the other angular setters. AngularVelocity exposes the converted ECEF
+        /// vector.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The origin or angular vector is invalid, or conversion produces a nonfinite coordinate.
+        /// </exception>
+        /// <example><code>spatial.SetGeographicAngularVelocity(enuAngularVelocity, sdkTangentOrigin,
+        /// sampleTime);</code></example>
         public void SetGeographicAngularVelocity(Double3 angularVelocity, GeoPosition origin, Timestamp? sampleTime = null)
         {
             SetEarthCenteredAngularVelocity(_geographic.AngularVelocity(origin, angularVelocity), sampleTime);
         }
 
-        /// <summary>Clears supplied angular velocity, restoring extrapolation from consecutive timed rotations when available.</summary>
-        /// <remarks>Also clears angular timestamp ordering and playback history; linear velocity, acceleration and pose remain unchanged.</remarks>
+        /// <summary>
+        /// Clears supplied angular velocity, restoring extrapolation from consecutive timed rotations when available.
+        /// </summary>
+        /// <remarks>
+        /// Also clears angular timestamp ordering and playback history; linear velocity, acceleration and pose remain unchanged.
+        /// </remarks>
         public void ClearAngularVelocity()
         {
             Motion.ClearAngularVelocity();
@@ -677,7 +797,8 @@ namespace Emas
         /// <param name="context">The route's default coordinate basis.</param>
         /// <param name="timeSource">The shared monotonic and UTC provider.</param>
         /// <param name="observedPose">A passive conversion callback using completed contexts.</param>
-        internal void BindComposition(SpatialInputContext context, ITimeSource timeSource, Func<SpatialSource, Pose?> observedPose)
+        internal void BindComposition(
+            SpatialInputContext context, ITimeSource timeSource, Func<SpatialSource, Pose?> observedPose)
         {
             BindTimeSource(timeSource);
             if (!_explicitContext)
@@ -787,7 +908,9 @@ namespace Emas
         }
 
         // Apply prediction and smoothing after all SDK readers run and before saving the shared reference.
-        internal void PreparePresentation(in SpatialEvaluation clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes,
+        internal void PreparePresentation(
+            in SpatialEvaluation clock, double timestamp, float interpolationDelay,
+            CoordinateSystem sourceAxes,
             bool directPose = false)
         {
             // Attach/Detach reset once at the state transition. Attached roots only
@@ -865,7 +988,8 @@ namespace Emas
             bool velocityChanged = roleChanged || (spaceChanged && HasVelocity && _velocitySpace != context.Space);
             bool accelerationChanged = roleChanged || (spaceChanged && HasAcceleration && _accelerationSpace != context.Space);
             bool angularChanged = roleChanged || (spaceChanged && HasAngularVelocity && _angularVelocitySpace != context.Space);
-            bool reset = _contextInitialized && (positionChanged || rotationChanged || velocityChanged || accelerationChanged || angularChanged);
+            bool reset = _contextInitialized
+                && (positionChanged || rotationChanged || velocityChanged || accelerationChanged || angularChanged);
             _inputContext = context;
             if (reset)
             {
@@ -1027,7 +1151,8 @@ namespace Emas
 
         private void StoreAcceleration(Double3 acceleration, Timestamp? sampleTime, ReferenceSpace space)
         {
-            if (Motion.StoreAcceleration(acceleration, sampleTime, _accelerationContext != _contextRevision || _accelerationSpace != space))
+            if (Motion.StoreAcceleration(acceleration, sampleTime,
+                _accelerationContext != _contextRevision || _accelerationSpace != space))
             {
                 _accelerationContext = _contextRevision;
                 _accelerationSpace = space;

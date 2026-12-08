@@ -129,7 +129,10 @@ namespace Emas.Tests
             LifecycleGhost.Preparing = null;
         }
 
-        /// <summary>Hooks bracket fresh data and activation, skip metadata/rebinding noise, and repeat only availability after grace recovery.</summary>
+        /// <summary>
+        /// Hooks bracket fresh data and activation, skip metadata/rebinding noise, and repeat only availability after grace
+        /// recovery.
+        /// </summary>
         [Test]
         public void Hooks_BracketDataActivationRecoveryAndFinalRemoval()
         {
@@ -204,17 +207,35 @@ namespace Emas.Tests
                 detector.Arrive("one", replacementSource);
                 _realm.Update();
                 Assert.That(arrivals, Is.EqualTo(2));
-                CollectionAssert.AreEqual(new[] { "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Available", "Enabled" }, ghost.Events);
+                CollectionAssert.AreEqual(
+                    new[] { "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Available", "Enabled" },
+                    ghost.Events);
                 GC.KeepAlive(replacementSource);
             }
 
             _realm.RemoveAnchor("sdk");
-            CollectionAssert.AreEqual(new[] { "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Available", "Enabled", "Unavailable", "Disabled", "Removed" }, ghost.Events);
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    "Prepared",
+                    "Available",
+                    "Enabled",
+                    "Unavailable",
+                    "Disabled",
+                    "Available",
+                    "Enabled",
+                    "Unavailable",
+                    "Disabled",
+                    "Removed"
+                },
+                ghost.Events);
             Assert.That(presence.IsRemoved, Is.True);
             Assert.That(presence.Root, Is.Null);
         }
 
-        /// <summary>An unowned preparation error propagates and rolls back only its root; prepared-only removal skips unavailable.</summary>
+        /// <summary>
+        /// An unowned preparation error propagates and rolls back only its root; prepared-only removal skips unavailable.
+        /// </summary>
         [Test]
         public void PreparedFailure_RollsBackAndPermitsFreshPreparation()
         {
@@ -243,7 +264,10 @@ namespace Emas.Tests
             CollectionAssert.AreEqual(new[] { "Prepared", "Removed" }, prepared.Events);
         }
 
-        /// <summary>Lifecycle failures retain the primary entity error, do not repeat failed hooks, and cannot stop sibling roots or terminal cleanup.</summary>
+        /// <summary>
+        /// Lifecycle failures retain the primary entity error, do not repeat failed hooks, and cannot stop sibling roots or
+        /// terminal cleanup.
+        /// </summary>
         [Test]
         public void HookFailures_IsolateTheEntityAndFinishCleanup()
         {
@@ -286,7 +310,9 @@ namespace Emas.Tests
             CollectionAssert.AreEqual(new[] { "Prepared", "Available", "Unavailable", "Removed" }, bad.Events);
         }
 
-        /// <summary>Failures before initial availability enter Unavailable cleanup and keep healthy source publications running.</summary>
+        /// <summary>
+        /// Failures before initial availability enter Unavailable cleanup and keep healthy source publications running.
+        /// </summary>
         [Test]
         public void PreAvailabilityFailures_RunUnavailableCleanupWithoutAvailable()
         {
@@ -315,7 +341,9 @@ namespace Emas.Tests
             CollectionAssert.AreEqual(new[] { "Prepared", "Unavailable" }, failed.Events);
             Assert.That(initializations, Is.Zero);
             Presence initializationFailure = null;
-            ExpectedErrors.Verify(() => initializationFailure = detector.Arrive("init-bad"), "operation 'Initialize Ghost'.*initializer failed");
+            ExpectedErrors.Verify(
+                () => initializationFailure = detector.Arrive("init-bad"),
+                "operation 'Initialize Ghost'.*initializer failed");
             LifecycleGhost uninitialized = (LifecycleGhost)initializationFailure.Root;
             Assert.That(uninitialized.Stage, Is.EqualTo(GhostStage.Unavailable));
             CollectionAssert.AreEqual(new[] { "Prepared", "Unavailable" }, uninitialized.Events);
@@ -326,7 +354,10 @@ namespace Emas.Tests
             Assert.That(detector.IsActive, Is.True);
         }
 
-        /// <summary>Removal requested during a Ghost hook or Unity activation completes hooks in order and never activates a removed lifetime again.</summary>
+        /// <summary>
+        /// Removal requested during a Ghost hook or Unity activation completes hooks in order and never activates a removed
+        /// lifetime again.
+        /// </summary>
         [Test]
         public void ReentrantRemoval_OrdersUnavailableDisableAndRemoved()
         {
@@ -348,11 +379,15 @@ namespace Emas.Tests
             duringActivation.Enabling = () => _realm.RemoveAnchor("sdk");
             duringActivation.Removing = () => Assert.That(duringActivation.gameObject.activeSelf, Is.False);
             _realm.Update();
-            CollectionAssert.AreEqual(new[] { "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Removed" }, duringActivation.Events);
+            CollectionAssert.AreEqual(
+                new[] { "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Removed" },
+                duringActivation.Events);
             Assert.That(_realm.Ghosts.Count, Is.Zero);
         }
 
-        /// <summary>Reentrant prepared removal returns a removed Presence without initializing or claiming a replacement lifetime.</summary>
+        /// <summary>
+        /// Reentrant prepared removal returns a removed Presence without initializing or claiming a replacement lifetime.
+        /// </summary>
         [Test]
         public void PreparedRemoval_ReturnsRemovedHandleWithoutRunningTheInitializer()
         {
@@ -375,7 +410,10 @@ namespace Emas.Tests
             Assert.That(_realm.TryGetGhost(removed.Key, out IGhost absent), Is.False);
         }
 
-        /// <summary>Reentrant removal during processor cleanup waits until all cleanup returns before delivering terminal lifecycle hooks.</summary>
+        /// <summary>
+        /// Reentrant removal during processor cleanup waits until all cleanup returns before delivering terminal lifecycle
+        /// hooks.
+        /// </summary>
         [Test]
         public void RemovalDuringBindingCleanup_DefersHooksUntilCleanupCompletes()
         {
@@ -403,7 +441,10 @@ namespace Emas.Tests
             Assert.That(ghost.gameObject.activeSelf, Is.False);
         }
 
-        /// <summary>External destruction ends the managed stage while a later detection creates a fresh root; destroyed components receive no removal hook.</summary>
+        /// <summary>
+        /// External destruction ends the managed stage while a later detection creates a fresh root; destroyed components
+        /// receive no removal hook.
+        /// </summary>
         [Test]
         public void ExternalDestruction_EndsTheStageWithoutCallingADestroyedComponent()
         {

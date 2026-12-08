@@ -5,7 +5,9 @@ using UnityEngine;
 namespace Emas
 {
     /// <summary>A WGS84 latitude, longitude and ellipsoidal height, stored in double precision.</summary>
-    /// <remarks>Height is measured above the WGS84 ellipsoid, not mean sea level. The default value is 0 degrees, 0 degrees, 0 metres.</remarks>
+    /// <remarks>
+    /// Height is measured above the WGS84 ellipsoid, not mean sea level. The default value is 0 degrees, 0 degrees, 0 metres.
+    /// </remarks>
     [Serializable]
     public struct GeoPosition
     {
@@ -50,7 +52,9 @@ namespace Emas
         /// <param name="latitudeDegrees">Latitude in [-90, 90], positive north.</param>
         /// <param name="longitudeDegrees">Longitude in [-180, 180], positive east.</param>
         /// <param name="heightMeters">Finite height above the WGS84 ellipsoid; negative heights are permitted.</param>
-        /// <exception cref="ArgumentOutOfRangeException">Latitude is outside [-90, 90], longitude outside [-180, 180], or a value is not finite.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Latitude is outside [-90, 90], longitude outside [-180, 180], or a value is not finite.
+        /// </exception>
         public GeoPosition(double latitudeDegrees, double longitudeDegrees, double heightMeters)
         {
             Validate(latitudeDegrees, longitudeDegrees, heightMeters);
@@ -60,8 +64,12 @@ namespace Emas
         }
 
         /// <summary>Converts to Earth-centered, Earth-fixed XYZ metres without a local origin.</summary>
-        /// <returns>ECEF metres: X through the equator at longitude zero, Y through 90 degrees east, Z through the north pole.</returns>
-        /// <exception cref="ArgumentOutOfRangeException">Serialized coordinates are invalid or the result overflows double range.</exception>
+        /// <returns>
+        /// ECEF metres: X through the equator at longitude zero, Y through 90 degrees east, Z through the north pole.
+        /// </returns>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Serialized coordinates are invalid or the result overflows double range.
+        /// </exception>
         public Double3 ToEarthCentered()
         {
             Validate(_latitudeDegrees, _longitudeDegrees, _heightMeters);
@@ -76,11 +84,17 @@ namespace Emas
                 (radius * (1.0 - EccentricitySquared) + _heightMeters) * sin);
         }
 
-        /// <summary>Rotates an east/north/up vector into ECEF XYZ at this WGS84 tangent origin without adding a position offset.</summary>
-        /// <param name="eastNorthUp">X east, Y north, Z up; units are preserved, including velocity and linear acceleration.</param>
+        /// <summary>
+        /// Rotates an east/north/up vector into ECEF XYZ at this WGS84 tangent origin without adding a position offset.
+        /// </summary>
+        /// <param name="eastNorthUp">
+        /// X east, Y north, Z up; units are preserved, including velocity and linear acceleration.
+        /// </param>
         /// <returns>The same vector expressed in ECEF XYZ axes, without the origin's position added.</returns>
         /// <remarks>Uses geodetic latitude and longitude. Height does not affect vector rotation.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The origin or vector is invalid, or the rotated vector overflows.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The origin or vector is invalid, or the rotated vector overflows.
+        /// </exception>
         public Double3 ToEarthCenteredVector(Double3 eastNorthUp)
         {
             SpatialMath.ValidatePosition(eastNorthUp, nameof(eastNorthUp));
@@ -93,7 +107,9 @@ namespace Emas
         /// <param name="position">Finite ECEF XYZ metres, excluding Earth's center.</param>
         /// <returns>Latitude, longitude and ellipsoidal height of the supplied point.</returns>
         /// <remarks>At an exact pole with X = Y = 0, longitude is defined as zero.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The position is not finite, is Earth's center, or exceeds representable geographic values.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The position is not finite, is Earth's center, or exceeds representable geographic values.
+        /// </exception>
         public static GeoPosition FromEarthCentered(Double3 position)
         {
             SpatialMath.ValidatePosition(position, nameof(position));
@@ -145,12 +161,14 @@ namespace Emas
             if (!SpatialMath.IsFinite(latitudeDegrees)
                 || latitudeDegrees < -MaximumLatitudeDegrees || latitudeDegrees > MaximumLatitudeDegrees)
             {
-                throw new ArgumentOutOfRangeException(nameof(latitudeDegrees), "WGS84 latitude must be finite and between -90 and 90 degrees.");
+                throw new ArgumentOutOfRangeException(
+                    nameof(latitudeDegrees), "WGS84 latitude must be finite and between -90 and 90 degrees.");
             }
             if (!SpatialMath.IsFinite(longitudeDegrees)
                 || longitudeDegrees < -MaximumLongitudeDegrees || longitudeDegrees > MaximumLongitudeDegrees)
             {
-                throw new ArgumentOutOfRangeException(nameof(longitudeDegrees), "WGS84 longitude must be finite and between -180 and 180 degrees.");
+                throw new ArgumentOutOfRangeException(
+                    nameof(longitudeDegrees), "WGS84 longitude must be finite and between -180 and 180 degrees.");
             }
             if (!SpatialMath.IsFinite(heightMeters))
             {

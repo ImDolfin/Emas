@@ -8,14 +8,14 @@ Examples assume `using Emas;` and `using UnityEngine;`. `realm`, `ghost` and SDK
 
 ## Choose the input contract
 
-| Setter | Input | Reference space |
-| --- | --- | --- |
-| `SetCartesianPosition(Double3)` | Shared XYZ, or local offsets for a framed Anchor, in application units/axes. | Cartesian input; may compose into an outer geographic frame. |
-| `SetGeographicPosition(GeoPosition)` | WGS84 latitude/longitude degrees and ellipsoidal height metres. | Geographic. |
-| `SetEarthCenteredPosition(Double3)` | ECEF XYZ metres. | Geographic. |
-| `SetSourceRotation(Quaternion)` | Quaternion in configured source axes; local tangent attitude for Geographic. | Either. |
-| `SetGeographicRotation(yaw, pitch, roll)` | Degrees: heading clockwise from true north, nose-up pitch, then right-wing-down roll. | Geographic. |
-| `SetEarthCenteredRotation(rotation, bodyAxes)` | Active body-to-ECEF quaternion; default body axes are X forward, Y right, Z down. | Geographic. |
+| Setter                                         | Input                                                                                 | Reference space                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `SetCartesianPosition(Double3)`                | Shared XYZ, or local offsets for a framed Anchor, in application units/axes.          | Cartesian input; may compose into an outer geographic frame. |
+| `SetGeographicPosition(GeoPosition)`           | WGS84 latitude/longitude degrees and ellipsoidal height metres.                       | Geographic.                                                  |
+| `SetEarthCenteredPosition(Double3)`            | ECEF XYZ metres.                                                                      | Geographic.                                                  |
+| `SetSourceRotation(Quaternion)`                | Quaternion in configured source axes; local tangent attitude for Geographic.          | Either.                                                      |
+| `SetGeographicRotation(yaw, pitch, roll)`      | Degrees: heading clockwise from true north, nose-up pitch, then right-wing-down roll. | Geographic.                                                  |
+| `SetEarthCenteredRotation(rotation, bodyAxes)` | Active body-to-ECEF quaternion; default body axes are X forward, Y right, Z down.     | Geographic.                                                  |
 
 Position and attitude arrive independently. Setters retain accepted input for the next Realm projection. `Position` is Cartesian XYZ or ECEF metres, never latitude/longitude. `RotationSpace` identifies the stored quaternion basis. Check `HasPosition` / `HasRotation` before reading channels. Convert mean-sea-level altitude to ellipsoidal height in the application.
 
@@ -34,11 +34,11 @@ Named geographic angles and ECEF attitudes retain their physical meaning indepen
 
 Author components on the same Ghost root:
 
-| Components | Result |
-| --- | --- |
-| `Spatial` | Direct placement, attachments and range suppression. |
-| `Spatial` + `Smoothing` | Independently filter position and rotation correction error. |
-| `Spatial` + `Extrapolation` | Predict motion during bounded gaps after observations. |
+| Components                        | Result                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| `Spatial`                         | Direct placement, attachments and range suppression.                      |
+| `Spatial` + `Smoothing`           | Independently filter position and rotation correction error.              |
+| `Spatial` + `Extrapolation`       | Predict motion during bounded gaps after observations.                    |
 | Spatial + filters + Extrapolation | Filter observations, then predict the resulting state to the shared time. |
 
 Smoothing, PacketCorrection and Extrapolation are behavior Traits with no reader binding. The Realm evaluates them after data traits and Ghost hooks. Attached parts inherit their parent's processed pose and bypass their own filters. Disabling Spatial releases transform control and restores presentation components it suppressed; the last world pose remains for application control.
@@ -83,12 +83,12 @@ A change is captured on the next projection pass. It does not replace the Ghosts
 
 ### Compose independent Anchor frames
 
-| Realm frame | Anchor frame | Population input | Result |
-| --- | --- | --- | --- |
-| None | None | Shared Cartesian coordinates | Direct Unity placement. |
-| Present | None | Shared Cartesian or ECEF coordinates | Apply the Realm projection to each entity. |
-| None | Present | Anchor-local Cartesian offsets | Place the local group at its independent origin. |
-| Present | Present | Anchor-local Cartesian offsets | Resolve the local group, then project its origin and population through the Realm frame. |
+| Realm frame | Anchor frame | Population input                     | Result                                                                                   |
+| ----------- | ------------ | ------------------------------------ | ---------------------------------------------------------------------------------------- |
+| None        | None         | Shared Cartesian coordinates         | Direct Unity placement.                                                                  |
+| Present     | None         | Shared Cartesian or ECEF coordinates | Apply the Realm projection to each entity.                                               |
+| None        | Present      | Anchor-local Cartesian offsets       | Place the local group at its independent origin.                                         |
+| Present     | Present      | Anchor-local Cartesian offsets       | Resolve the local group, then project its origin and population through the Realm frame. |
 
 Different Anchors can use different origins. An Anchor without a frame continues sharing the Realm's coordinates while another Anchor uses local offsets. Matching inner and outer origins/orientations cancel their corresponding transforms, preserving the local population offsets. There is no frame override rule.
 
@@ -116,11 +116,11 @@ The Ghost Inspector shows **Observed bank** for named geographic attitudes. The 
 
 `ReferenceFrame.Coordinates` maps signed source axes to Unity right/up/forward:
 
-| Preset | Source XYZ | Unity right / up / forward |
-| --- | --- | --- |
-| `Unity` | Right, up, forward. | +X / +Y / +Z |
-| `EastNorthUp` | East, north, up. | +X / +Z / +Y |
-| `NorthEastDown` | North, east, down. | +Y / -Z / +X |
+| Preset          | Source XYZ          | Unity right / up / forward |
+| --------------- | ------------------- | -------------------------- |
+| `Unity`         | Right, up, forward. | +X / +Y / +Z               |
+| `EastNorthUp`   | East, north, up.    | +X / +Z / +Y               |
+| `NorthEastDown` | North, east, down.  | +Y / -Z / +X               |
 
 Custom mappings use each source axis exactly once. Quaternion conversion changes both world and local bases, including handedness. Decode SDK Euler order and quaternion conventions in the application. Prefab geometry and Unity placement always use Unity axes.
 
@@ -228,16 +228,16 @@ extrapolation.Strategy = new CoordinatedTurnExtrapolation();
 extrapolation.Strategy = new NoExtrapolation();
 ```
 
-| Model | Gap behavior |
-| --- | --- |
-| Constant acceleration (default) | Uses supplied linear acceleration or fits missing linear/angular acceleration from timestamped history. |
-| Constant velocity | Continue linear/angular rates, ignoring linear acceleration. |
-| Singer | Integrate velocity with exponentially decaying acceleration; constant angular velocity. |
-| Coordinated turn | Rotating-body second-order motion. |
-| Constant Turn and Acceleration (CTA) | Coordinated turns with missing body acceleration estimated from velocity or position history. |
-| Constant Turn, Climb and Acceleration (CTCA) | Horizontal turning and tangential acceleration with constant vertical climb rate. |
-| Spline | Cubic Bézier continuation fitted to timestamped poses or SDK velocities; quaternion-log rotation. |
-| No extrapolation | Hold observations after recorded playback; retain interpolation and SDK motion assistance. |
+| Model                                        | Gap behavior                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Constant acceleration (default)              | Uses supplied linear acceleration or fits missing linear/angular acceleration from timestamped history. |
+| Constant velocity                            | Continue linear/angular rates, ignoring linear acceleration.                                            |
+| Singer                                       | Integrate velocity with exponentially decaying acceleration; constant angular velocity.                 |
+| Coordinated turn                             | Rotating-body second-order motion.                                                                      |
+| Constant Turn and Acceleration (CTA)         | Coordinated turns with missing body acceleration estimated from velocity or position history.           |
+| Constant Turn, Climb and Acceleration (CTCA) | Horizontal turning and tangential acceleration with constant vertical climb rate.                       |
+| Spline                                       | Cubic Bézier continuation fitted to timestamped poses or SDK velocities; quaternion-log rotation.       |
+| No extrapolation                             | Hold observations after recorded playback; retain interpolation and SDK motion assistance.              |
 
 `MaximumExtrapolation` caps prediction beyond the latest accepted SDK observation; it defaults to 0.15 seconds. Larger horizons bridge longer gaps but risk overshooting stops and turns. A disabled Extrapolation trait bypasses prediction; observation filters remain independent.
 
@@ -356,11 +356,11 @@ The origin is the entity location for local ENU or the SDK's fixed origin for sh
 
 Angular vectors always use **radians/second**:
 
-| SDK vector | Setter |
-| --- | --- |
-| World ENU | `SetGeographicAngularVelocity(rate, origin, time)` |
-| World ECEF XYZ | `SetEarthCenteredAngularVelocity(rate, time)` |
-| Aircraft body axes | `SetBodyAngularVelocity(rate, bodyAxes, time)` |
+| SDK vector         | Setter                                             |
+| ------------------ | -------------------------------------------------- |
+| World ENU          | `SetGeographicAngularVelocity(rate, origin, time)` |
+| World ECEF XYZ     | `SetEarthCenteredAngularVelocity(rate, time)`      |
+| Aircraft body axes | `SetBodyAngularVelocity(rate, bodyAxes, time)`     |
 
 ```csharp
 // Default body axes: X forward, Y right, Z down.
@@ -469,14 +469,14 @@ if (SpatialSetup.For(realm).TryGetFrameContext(frame, out context))
 
 The context contains no Realm or Anchor handle. `Local` converts one stage; it does not apply parent frames. Shared Cartesian runtime contexts accept canonical Unity-axis source coordinates; normalize raw input using its `SpatialInputContext.Coordinates` first. Geographic contexts accept ECEF metres. Frame-local contexts accept declared local offsets. For a complete composed observation-to-scene pose, use `spatial.TryGetObservedUnityPose(out Pose pose)`.
 
-| LocalProjection helper | Use |
-| --- | --- |
-| `TryToUnityPosition(position, out result)` | Convert one stage; false without an origin, beyond range or unrepresentable as floats. |
-| `ToSimulationPosition(unityPosition)` | Inverse local stage; shared Geographic returns ECEF. |
-| `ToGeographicPosition(unityPosition)` | Inverse shared WGS84 stage. |
-| `ToUnityRotation` / `ToSimulationRotation` | Attitude conversion; geographic overloads accept an entity location. |
-| `ToUnityEarthCenteredRotation` / `ToEarthCenteredRotation` | ECEF attitude conversion with explicit body axes. |
-| `DistanceTo` / `IsWithinDistance` | Distance in the captured input basis. |
+| LocalProjection helper                                     | Use                                                                                    |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `TryToUnityPosition(position, out result)`                 | Convert one stage; false without an origin, beyond range or unrepresentable as floats. |
+| `ToSimulationPosition(unityPosition)`                      | Inverse local stage; shared Geographic returns ECEF.                                   |
+| `ToGeographicPosition(unityPosition)`                      | Inverse shared WGS84 stage.                                                            |
+| `ToUnityRotation` / `ToSimulationRotation`                 | Attitude conversion; geographic overloads accept an entity location.                   |
+| `ToUnityEarthCenteredRotation` / `ToEarthCenteredRotation` | ECEF attitude conversion with explicit body axes.                                      |
+| `DistanceTo` / `IsWithinDistance`                          | Distance in the captured input basis.                                                  |
 
 For standalone conversion, construct a validated `LocalProjection` from explicit origin, axes and alignment, or register a frame with `SpatialRuntime.RegisterFrame` and read `FrameRegistration.Context` after `Update()`. Dispose registrations and standalone runtimes when finished.
 

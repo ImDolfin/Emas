@@ -66,7 +66,8 @@ namespace Emas
                 _history.ClearVelocity();
             }
 
-            bool accelerationChanged = _hasAcceleration != state.Acceleration.HasValue || _acceleration != state.Acceleration.GetValueOrDefault()
+            bool accelerationChanged = _hasAcceleration != state.Acceleration.HasValue
+                || _acceleration != state.Acceleration.GetValueOrDefault()
                 || !EqualityComparer<Timestamp?>.Default.Equals(_accelerationTime, state.AccelerationTime);
             if (accelerationChanged)
             {
@@ -85,8 +86,10 @@ namespace Emas
                 _history.ClearAcceleration();
             }
 
-            bool angularVelocityChanged = _hasAngularVelocity != state.AngularVelocity.HasValue || _angularVelocity != state.AngularVelocity.GetValueOrDefault()
-                || !EqualityComparer<Timestamp?>.Default.Equals(_angularVelocityTime, state.AngularVelocityTime) || _angularVelocityIsWorld != state.AngularVelocityIsWorld;
+            bool angularVelocityChanged = _hasAngularVelocity != state.AngularVelocity.HasValue
+                || _angularVelocity != state.AngularVelocity.GetValueOrDefault()
+                || !EqualityComparer<Timestamp?>.Default.Equals(_angularVelocityTime, state.AngularVelocityTime)
+                || _angularVelocityIsWorld != state.AngularVelocityIsWorld;
             if (angularVelocityChanged)
             {
                 if (_angularVelocityIsWorld != state.AngularVelocityIsWorld)
@@ -161,14 +164,16 @@ namespace Emas
         {
             // Store timestamped motion for playback. Clear that history when input has no timestamp.
             SpatialMath.ValidatePosition(velocity, nameof(velocity));
-            if (_hasVelocity && !sampleTime.HasValue && !_velocityTime.HasValue && _velocity == velocity && !representationChanged)
+            if (_hasVelocity
+                && !sampleTime.HasValue && !_velocityTime.HasValue && _velocity == velocity && !representationChanged)
             {
                 return true;
             }
 
             if (PoseData.Accepts(_velocityTime, sampleTime))
             {
-                if (!_hasVelocity || _velocity != velocity || sampleTime.HasValue || _velocityTime.HasValue || representationChanged)
+                if (!_hasVelocity
+                    || _velocity != velocity || sampleTime.HasValue || _velocityTime.HasValue || representationChanged)
                 {
                     _motionVersion++;
                 }
@@ -203,14 +208,16 @@ namespace Emas
         {
             // Store acceleration separately so later acceleration cannot change predictions from older poses.
             SpatialMath.ValidatePosition(acceleration, nameof(acceleration));
-            if (_hasAcceleration && !sampleTime.HasValue && !_accelerationTime.HasValue && _acceleration == acceleration && !representationChanged)
+            if (_hasAcceleration && !sampleTime.HasValue
+                && !_accelerationTime.HasValue && _acceleration == acceleration && !representationChanged)
             {
                 return true;
             }
 
             if (PoseData.Accepts(_accelerationTime, sampleTime))
             {
-                if (!_hasAcceleration || _acceleration != acceleration || sampleTime.HasValue || _accelerationTime.HasValue || representationChanged)
+                if (!_hasAcceleration || _acceleration != acceleration
+                    || sampleTime.HasValue || _accelerationTime.HasValue || representationChanged)
                 {
                     _motionVersion++;
                 }
@@ -242,7 +249,8 @@ namespace Emas
         /// <param name="sampleTime">The SDK timestamp, or null for untimed input.</param>
         /// <param name="representationChanged">Whether equal untimed data starts a new source basis.</param>
         /// <returns>False for older or duplicate timed input.</returns>
-        internal bool StoreAngularVelocity(Double3 angularVelocity, bool world, Timestamp? sampleTime, bool representationChanged = false)
+        internal bool StoreAngularVelocity(
+            Double3 angularVelocity, bool world, Timestamp? sampleTime, bool representationChanged = false)
         {
             // Check angular-rate times separately so an old rate cannot replace a newer one.
             if (!PoseData.Accepts(_angularVelocityTime, sampleTime))

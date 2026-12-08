@@ -69,7 +69,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Startup and cleanup see their bound Anchor and Realm; failure clears attachment context after rollback and before retry.
+        /// Startup and cleanup see their bound Anchor and Realm; failure clears attachment context after rollback and before
+        /// retry.
         /// </summary>
         [Test]
         public void StartupFailure_RetainsPrimaryErrorAndClearsBeforeRetry()
@@ -99,7 +100,11 @@ namespace Emas.Tests
                 Assert.That(source.Realm, Is.SameAs(_realm));
                 throw new Exception("cleanup failure");
             };
-            ExpectedErrors.Verify(() => Assert.That(Assert.Throws<InvalidOperationException>(() => anchor.AddDetector(source)), Is.SameAs(primary)), "cleanup failure");
+            ExpectedErrors.Verify(
+                () => Assert.That(
+                    Assert.Throws<InvalidOperationException>(() => anchor.AddDetector(source)),
+                    Is.SameAs(primary)),
+                "cleanup failure");
             Assert.That(source.LastError, Is.SameAs(primary));
             Assert.That(source.IsAttached || source.IsActive, Is.False);
             Assert.That(source.Anchor, Is.Null);

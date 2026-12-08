@@ -123,8 +123,13 @@ namespace Emas
 
         /// <summary>Continues a cubic position curve fitted to retained timestamped observations.</summary>
         /// <param name="context">Position history and time-aligned SDK derivatives in source axes or ECEF metres.</param>
-        /// <param name="seconds">Finite, nonnegative seconds beyond the observation, already bounded by the prediction cap.</param>
-        /// <returns>Source-space displacement. Sparse history uses lower-order curves or supplied motion; no velocity information holds position.</returns>
+        /// <param name="seconds">
+        /// Finite, nonnegative seconds beyond the observation, already bounded by the prediction cap.
+        /// </param>
+        /// <returns>
+        /// Source-space displacement. Sparse history uses lower-order curves or supplied motion; no velocity information holds
+        /// position.
+        /// </returns>
         /// <exception cref="ArgumentOutOfRangeException">Duration or resulting displacement is invalid.</exception>
         Double3 IPredictionModel.Displacement(ExtrapolationContext context, double seconds)
         {
@@ -172,9 +177,16 @@ namespace Emas
         }
 
         /// <summary>Continues a cubic quaternion-log curve without interpolating Euler angles.</summary>
-        /// <param name="context">Retained orientations, their axis mapping and time-aligned body or world angular velocity.</param>
-        /// <param name="seconds">Finite, nonnegative seconds beyond the orientation, already bounded by the prediction cap.</param>
-        /// <returns>A quaternion offset for the existing body/world composition pipeline; identity without motion or with supplied zero rate.</returns>
+        /// <param name="context">
+        /// Retained orientations, their axis mapping and time-aligned body or world angular velocity.
+        /// </param>
+        /// <param name="seconds">
+        /// Finite, nonnegative seconds beyond the orientation, already bounded by the prediction cap.
+        /// </param>
+        /// <returns>
+        /// A quaternion offset for the existing body/world composition pipeline; identity without motion or with supplied zero
+        /// rate.
+        /// </returns>
         /// <exception cref="ArgumentOutOfRangeException">Duration or resulting angular displacement is invalid.</exception>
         Quaternion IPredictionModel.Rotation(ExtrapolationContext context, double seconds)
         {
@@ -411,7 +423,8 @@ namespace Emas
             return true;
         }
 
-        private static bool ReadRate(in ExtrapolationContext context, bool angular, int lookback, out Timestamp time, out Double3 value)
+        private static bool ReadRate(
+            in ExtrapolationContext context, bool angular, int lookback, out Timestamp time, out Double3 value)
         {
             return angular ? context.TryGetAngularVelocitySample(lookback, out time, out value)
                 : context.TryGetVelocitySample(lookback, out time, out value);

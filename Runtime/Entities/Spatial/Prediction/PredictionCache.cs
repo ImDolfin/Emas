@@ -54,7 +54,9 @@ namespace Emas
 
         private Entry _entries;
 
-        internal bool TryGet<T>(long context, long history, object model, int options, float parameter, out T value) where T : struct
+        internal bool TryGet<T>(
+            long context, long history, object model, int options, float parameter, out T value)
+            where T : struct
         {
             Key key = new Key(context, history, model, options, parameter);
             for (Entry current = _entries; current != null; current = current.Next)

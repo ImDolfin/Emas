@@ -7,7 +7,8 @@ namespace Emas
     /// <remarks>
     /// Assumes velocity turns with the body without changing sideslip. Acceleration must be gravity-free inertial
     /// acceleration; Gravity must use the same distance unit. Supplied rates, including zero, override bank-derived
-    /// rates. Missing attitude falls back to world second-order motion. Instances may be shared when immutable; filters run before prediction. Timed position history estimates endpoint velocity in the
+    /// rates. Missing attitude falls back to world second-order motion. Instances may be shared when immutable; filters run
+    /// before prediction. Timed position history estimates endpoint velocity in the
     /// selected rotating-body model; supplied SDK velocity, including zero, takes precedence.
     /// </remarks>
     [Serializable]
@@ -93,8 +94,13 @@ namespace Emas
             return PredictionEvaluator.Evaluate(request, this);
         }
 
-        /// <summary>Integrates rotating body velocity and its constant first derivative to obtain a second-order displacement.</summary>
-        /// <param name="context">Time-aligned pose and inertial motion. Missing velocity uses timed position history, or holds position if unavailable.</param>
+        /// <summary>
+        /// Integrates rotating body velocity and its constant first derivative to obtain a second-order displacement.
+        /// </summary>
+        /// <param name="context">
+        /// Time-aligned pose and inertial motion. Missing velocity uses timed position history, or holds position if
+        /// unavailable.
+        /// </param>
         /// <param name="seconds">Finite, nonnegative seconds already bounded by the extrapolation horizon.</param>
         /// <returns>Displacement in Cartesian source axes or ECEF metres, without modifying the observed pose.</returns>
         /// <exception cref="ArgumentOutOfRangeException">Duration or the resulting displacement is invalid.</exception>
@@ -141,18 +147,23 @@ namespace Emas
 
             if (!motion.HasAttitude)
             {
-                return estimateAcceleration ? ((IPredictionModel)_linearFallback).Displacement(context, seconds) : motion.Velocity * seconds
+                return estimateAcceleration
+                    ? ((IPredictionModel)_linearFallback).Displacement(context, seconds)
+                    : motion.Velocity * seconds
                     + motion.Acceleration * (0.5d * seconds * seconds);
             }
 
             // Evaluate the prepared trajectory at this exact duration. Filtering and
             // packet previews share preparation without sharing their evaluated poses.
-            Double3 displacement = SpatialMath.Rotate(motion.Attitude, Integrate(motion.Velocity, motion.Acceleration, motion.Rate, seconds));
+            Double3 displacement = SpatialMath.Rotate(
+                motion.Attitude, Integrate(motion.Velocity, motion.Acceleration, motion.Rate, seconds));
             return context.Space == ReferenceSpace.Geographic
                 ? motion.Basis.ToEarthCentered(displacement) : context.SourceCoordinates.ToSource(displacement);
         }
 
-        /// <summary>Integrates a constant angular vector with a quaternion exponential, retaining body or world composition.</summary>
+        /// <summary>
+        /// Integrates a constant angular vector with a quaternion exponential, retaining body or world composition.
+        /// </summary>
         /// <param name="context">Time-aligned rates and attitude. Missing rates may use the coordinated-turn fallback.</param>
         /// <param name="seconds">Finite, nonnegative seconds already bounded by the extrapolation horizon.</param>
         /// <returns>The quaternion offset expected by Extrapolation's body/world composition pipeline.</returns>
@@ -161,7 +172,8 @@ namespace Emas
             bool useBank, float gravity, bool estimateAcceleration)
         {
             ConstantVelocityExtrapolation.ValidateSeconds(seconds);
-            return SpatialMath.AngularDisplacement(PredictAngularVelocity(context, useBank, gravity, estimateAcceleration), seconds);
+            return SpatialMath.AngularDisplacement(
+                PredictAngularVelocity(context, useBank, gravity, estimateAcceleration), seconds);
         }
 
         internal static Double3 PredictAngularVelocity(ExtrapolationContext context,
@@ -206,7 +218,9 @@ namespace Emas
 
         internal static Double3 ToLocal(in ExtrapolationContext context, in GeographicBasis basis, Double3 vector)
         {
-            return context.Space == ReferenceSpace.Geographic ? basis.ToLocal(vector) : context.SourceCoordinates.ToUnity(vector);
+            return context.Space == ReferenceSpace.Geographic
+                ? basis.ToLocal(vector)
+                : context.SourceCoordinates.ToUnity(vector);
         }
 
         internal static void Factors(double angle, out double f1, out double f2, out double f3, out double f4)
@@ -296,7 +310,8 @@ namespace Emas
             return motion;
         }
 
-        private static Motion PrepareMotion(in ExtrapolationContext context, bool useBank, float gravity, bool estimateAcceleration)
+        private static Motion PrepareMotion(
+            in ExtrapolationContext context, bool useBank, float gravity, bool estimateAcceleration)
         {
             Motion motion = default(Motion);
             // Raw history also covers a batch received before the first presentation pass.
@@ -350,7 +365,8 @@ namespace Emas
             bool useBank, float gravity, ref Double3 rate, ref Double3 velocity, out Double3 acceleration)
         {
             acceleration = default(Double3);
-            if (context.Acceleration.HasValue || !TurnAcceleration.TryEstimate(context, basis, attitude, rate, ref velocity, out acceleration))
+            if (context.Acceleration.HasValue
+                || !TurnAcceleration.TryEstimate(context, basis, attitude, rate, ref velocity, out acceleration))
             {
                 return false;
             }
@@ -359,9 +375,11 @@ namespace Emas
             {
                 // Bank inference needs the endpoint speed. Refine the coupled fit once,
                 // and use that same rate for both position and orientation prediction.
-                Double3 refinedRate = BodyRate(context, basis, attitude, SpatialMath.Rotate(attitude, velocity), useBank, gravity);
+                Double3 refinedRate = BodyRate(
+                    context, basis, attitude, SpatialMath.Rotate(attitude, velocity), useBank, gravity);
                 Double3 refinedVelocity = velocity;
-                if (TurnAcceleration.TryEstimate(context, basis, attitude, refinedRate, ref refinedVelocity, out Double3 refinedAcceleration))
+                if (TurnAcceleration.TryEstimate(context, basis, attitude, refinedRate,
+                    ref refinedVelocity, out Double3 refinedAcceleration))
                 {
                     rate = refinedRate;
                     velocity = refinedVelocity;
@@ -422,7 +440,8 @@ namespace Emas
         {
             // Calculate turns from the local body rotation, even when the SDK supplies an ECEF rotation.
             attitude = Quaternion.identity;
-            if (!context.ObservationRotation.HasValue || (context.Space == ReferenceSpace.Geographic && !context.ObservationPosition.HasValue))
+            if (!context.ObservationRotation.HasValue
+                || (context.Space == ReferenceSpace.Geographic && !context.ObservationPosition.HasValue))
             {
                 return false;
             }
@@ -439,7 +458,9 @@ namespace Emas
             }
             else
             {
-                attitude = context.RotationSpace == RotationSpace.Source ? context.SourceCoordinates.ToUnityRotation(rotation) : rotation;
+                attitude = context.RotationSpace == RotationSpace.Source
+                    ? context.SourceCoordinates.ToUnityRotation(rotation)
+                    : rotation;
             }
 
             return true;

@@ -101,7 +101,7 @@ foreach ($fixture in $fixtures)
     }
     @{
         valueContracts = $values
-        modules = @(
+        modules        = @(
             @{ name = 'core'; roots = @('Runtime/Core'); allows = @('spatial'); exports = @('Demo.CoreData', 'Demo.Consumer') },
             @{ name = 'spatial'; roots = @('Runtime/Spatial'); allows = $spatialDependencies; exports = @('Demo.Port'); internalMembers = $internalMembers }
         )

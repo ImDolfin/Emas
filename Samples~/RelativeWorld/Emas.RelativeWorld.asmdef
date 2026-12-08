@@ -1,9 +1,7 @@
 {
   "name": "Emas.RelativeWorld",
   "rootNamespace": "Emas.RelativeWorld",
-  "references": [
-    "Emas.Runtime"
-  ],
+  "references": ["Emas.Runtime"],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": false,

@@ -4,7 +4,9 @@ using UnityEngine;
 namespace Emas
 {
     /// <summary>Converts values in Coordinates through one immutable local origin.</summary>
-    /// <remarks>Runtime Shared Cartesian contexts use canonical Unity axes. Their Source retains the original input axes.</remarks>
+    /// <remarks>
+    /// Runtime Shared Cartesian contexts use canonical Unity axes. Their Source retains the original input axes.
+    /// </remarks>
     public readonly struct LocalProjection
     {
         /// <summary>Stores the captured scene and reference rotation alignment.</summary>
@@ -49,7 +51,9 @@ namespace Emas
         /// <param name="inputBasis">Whether inputs are shared positions or already-local offsets.</param>
         /// <exception cref="ArgumentException">The axis mapping is invalid.</exception>
         /// <exception cref="ArgumentOutOfRangeException">A numeric value or enum is invalid.</exception>
-        public LocalProjection(bool hasPosition, Double3 position, Vector3 unityPosition, Quaternion alignment, CoordinateSystem coordinates, double? maxDistance,
+        public LocalProjection(
+            bool hasPosition, Double3 position, Vector3 unityPosition, Quaternion alignment,
+            CoordinateSystem coordinates, double? maxDistance,
             ReferenceSpace space = ReferenceSpace.Cartesian, SpatialInputBasis inputBasis = SpatialInputBasis.Shared)
             : this(hasPosition, position, unityPosition, alignment, coordinates, maxDistance, space, null, inputBasis)
         {
@@ -86,7 +90,8 @@ namespace Emas
             if (!SpatialMath.IsFinite(unityPosition) || (maxDistance.HasValue
                 && (!SpatialMath.IsFinite(maxDistance.Value) || maxDistance.Value <= 0)))
             {
-                throw new ArgumentOutOfRangeException(nameof(unityPosition), "Placement and optional positive distance must be finite.");
+                throw new ArgumentOutOfRangeException(
+                    nameof(unityPosition), "Placement and optional positive distance must be finite.");
             }
             _hasPosition = hasPosition;
             _space = space;
@@ -200,7 +205,8 @@ namespace Emas
         public bool ContainsUnityPosition(Double3 position)
         {
             return _hasPosition && SpatialMath.IsFinite(position) && (!_maxDistance.HasValue
-                || Double3.Distance(position, new Double3(_unityPosition.x, _unityPosition.y, _unityPosition.z)) <= _maxDistance.Value);
+                || Double3.Distance(position, new Double3(_unityPosition.x, _unityPosition.y, _unityPosition.z))
+                    <= _maxDistance.Value);
         }
 
         /// <summary>Converts a Unity position back to the captured source basis.</summary>

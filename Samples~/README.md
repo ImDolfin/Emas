@@ -2,12 +2,12 @@
 
 Import through Package Manager before opening a scene.
 
-| Sample | Open | Demonstrates |
-| --- | --- | --- |
-| **Quick start** (`Minimal/`) | `QuickStart.unity` | One arrival detector with a mapped position trait, authored Ghost and view prefabs, blueprint with a named variant |
-| **Emas sample** (`Example/`) | `Scenes/Example.unity` | Isolated Realm Setup, three cars, typed views, filtered car queries with membership subscriptions and source replacement |
-| **Relative world** (`RelativeWorld/`) | `RelativeWorld.unity` | Authored `Spatial` roots and blueprint variant rows, `Double3` positions, parked-car query membership and bird-distance lookup around a driving reference |
-| **Aircraft formation** (`AircraftFormation/`) | `AircraftFormation.unity` | A Mach 1 cockpit reference, two equal-speed wingmen, combined angular maneuvers, independent capture/delivery timing, noise and live angular instruments |
+| Sample                                        | Open                      | Demonstrates                                                                                                                                              |
+| --------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Quick start** (`Minimal/`)                  | `QuickStart.unity`        | One arrival detector with a mapped position trait, authored Ghost and view prefabs, blueprint with a named variant                                        |
+| **Emas sample** (`Example/`)                  | `Scenes/Example.unity`    | Isolated Realm Setup, three cars, typed views, filtered car queries with membership subscriptions and source replacement                                  |
+| **Relative world** (`RelativeWorld/`)         | `RelativeWorld.unity`     | Authored `Spatial` roots and blueprint variant rows, `Double3` positions, parked-car query membership and bird-distance lookup around a driving reference |
+| **Aircraft formation** (`AircraftFormation/`) | `AircraftFormation.unity` | A Mach 1 cockpit reference, two equal-speed wingmen, combined angular maneuvers, independent capture/delivery timing, noise and live angular instruments  |
 
 Start with [Quick start](Minimal/README.md) for the detector → initializer → trait flow. Then read
 [Emas sample](Example/README.md) for SDK replacement and queries. The [Relative world](RelativeWorld/README.md)

@@ -257,7 +257,10 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>Filter and strategy exceptions isolate a followed entity, freeze its reference and retain the primary error even if cleanup fails.</summary>
+        /// <summary>
+        /// Filter and strategy exceptions isolate a followed entity, freeze its reference and retain the primary error even if
+        /// cleanup fails.
+        /// </summary>
         /// <param name="failInStrategy">True to fail a prediction strategy; false to fail filter processing and cleanup.</param>
         [TestCase(false)]
         [TestCase(true)]
@@ -303,7 +306,10 @@ namespace Emas.Tests
             }
             else
             {
-                ExpectedErrors.Verify(_realm.Update, "Prepare spatial source.*filter calculation failed", "Clear trait bindings.*Cannot report an entity while its initializer or binding cleanup is running");
+                ExpectedErrors.Verify(
+                    _realm.Update,
+                    "Prepare spatial source.*filter calculation failed",
+                    "Clear trait bindings.*Cannot report an entity while its initializer or binding cleanup is running");
             }
             Assert.That(_source.IsActive, Is.True);
             Assert.That(reference.IsAvailable, Is.False);
@@ -327,7 +333,10 @@ namespace Emas.Tests
             Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
         }
 
-        /// <summary>Automatic reset-hook failures preserve the primary error and isolate the entity across range, clock and source-basis changes.</summary>
+        /// <summary>
+        /// Automatic reset-hook failures preserve the primary error and isolate the entity across range, clock and source-basis
+        /// changes.
+        /// </summary>
         /// <param name="boundary">The automatic reset entry point.</param>
         [TestCase(ResetBoundary.Range)]
         [TestCase(ResetBoundary.Clock)]
@@ -357,7 +366,10 @@ namespace Emas.Tests
             filter.Fail = true;
             if (boundary == ResetBoundary.Clock)
             {
-                ExpectedErrors.Verify(SpatialSetup.For(_realm).ResetTime, "Reset spatial processing.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
+                ExpectedErrors.Verify(
+                    SpatialSetup.For(_realm).ResetTime,
+                    "Reset spatial processing.*filter cleanup failed",
+                    "Clear trait bindings.*filter cleanup failed");
                 Assert.That(peer.PositionTime, Is.Null, "The failed reset must not skip later entities.");
             }
             else if (basisReset)
@@ -371,12 +383,18 @@ namespace Emas.Tests
                         peer.SetCartesianPosition(new Double3(2, 0, 0), new Timestamp(11, 0));
                     };
                 }
-                ExpectedErrors.Verify(_realm.Update, "Configure spatial input.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
+                ExpectedErrors.Verify(
+                    _realm.Update,
+                    "Configure spatial input.*filter cleanup failed",
+                    "Clear trait bindings.*filter cleanup failed");
             }
             else
             {
                 spatial.SetCartesianPosition(new Double3(20, 0, 0), new Timestamp(11, 0));
-                ExpectedErrors.Verify(_realm.Update, "Apply spatial output.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
+                ExpectedErrors.Verify(
+                    _realm.Update,
+                    "Apply spatial output.*filter cleanup failed",
+                    "Clear trait bindings.*filter cleanup failed");
             }
             Assert.That(_source.IsActive, Is.True);
             Assert.That(_source.LastError, Is.Null);
@@ -392,12 +410,18 @@ namespace Emas.Tests
                 anchor.ReferenceFrame = new ReferenceFrame { Position = default(Double3) };
             }
             _realm.Update();
-            Assert.That(resetCalls, Is.EqualTo(completedResets), "Failed roots must not retry application resets on later scope changes.");
+            Assert.That(
+                resetCalls,
+                Is.EqualTo(completedResets),
+                "Failed roots must not retry application resets on later scope changes.");
             Assert.That(bad.IsAvailable, Is.False);
             Assert.That(bad.LastError, Is.Not.Null);
         }
 
-        /// <summary>Pose-only packet correction preserves steady movement and blends an isolated correction at the automatic target, while supplied zero motion remains authoritative and reset starts a new trajectory.</summary>
+        /// <summary>
+        /// Pose-only packet correction preserves steady movement and blends an isolated correction at the automatic target,
+        /// while supplied zero motion remains authoritative and reset starts a new trajectory.
+        /// </summary>
         [Test]
         public void PacketCorrection_PreservesEstimatedMotionAndBlendsMeasurementJumps()
         {
@@ -436,7 +460,9 @@ namespace Emas.Tests
             Assert.That(Quaternion.Angle(model.Request.Rotation, inferred.Rotation), Is.LessThan(0.03f));
             Assert.That(model.Request.PositionContext.PositionTime, Is.EqualTo(inferred.PositionTime));
             Assert.That(model.Request.RotationContext.RotationTime, Is.EqualTo(inferred.RotationTime));
-            Assert.That(model.Result.Position.X, Is.EqualTo(inferred.Position.X + 10d * model.Request.PositionSeconds).Within(0.005d));
+            Assert.That(
+                model.Result.Position.X,
+                Is.EqualTo(inferred.Position.X + 10d * model.Request.PositionSeconds).Within(0.005d));
             Assert.That(inferred.HasVelocity || inferred.HasAngularVelocity, Is.False);
             Assert.That(inferred.Position.X - stoppedModel.Request.Position.X, Is.GreaterThan(0.3d));
             Assert.That(Quaternion.Angle(stoppedModel.Request.Rotation, stopped.Rotation), Is.GreaterThan(1f));
@@ -457,7 +483,10 @@ namespace Emas.Tests
             Assert.That(Quaternion.Angle(model.Request.Rotation, Quaternion.identity), Is.LessThan(0.01f));
         }
 
-        /// <summary>Untimed observations preserve estimated movement through packet correction without manual prediction lead or invented SDK motion.</summary>
+        /// <summary>
+        /// Untimed observations preserve estimated movement through packet correction without manual prediction lead or invented
+        /// SDK motion.
+        /// </summary>
         /// <returns>An iterator delivering untimed observations at real packet intervals.</returns>
         [UnityTest]
         public IEnumerator PacketCorrection_PreservesUntimedMovementAtAutomaticTarget()
@@ -491,7 +520,10 @@ namespace Emas.Tests
             Assert.That(spatial.HasVelocity || spatial.HasAngularVelocity, Is.False);
         }
 
-        /// <summary>Ordered custom filters feed pose and fitting history to one prediction without changing SDK values; attachments and distance bypass them.</summary>
+        /// <summary>
+        /// Ordered custom filters feed pose and fitting history to one prediction without changing SDK values; attachments and
+        /// distance bypass them.
+        /// </summary>
         [Test]
         public void Filters_ChainBeforePredictionWithSeparateHistoryAndLifecycle()
         {
@@ -566,7 +598,9 @@ namespace Emas.Tests
             Assert.That(_source.LastError, Is.Null);
         }
 
-        /// <summary>Live processing observes filters and prediction components added, disabled or replaced after earlier projections.</summary>
+        /// <summary>
+        /// Live processing observes filters and prediction components added, disabled or replaced after earlier projections.
+        /// </summary>
         [Test]
         public void ProcessingComponents_ObserveLateAdditionDisablingAndReplacement()
         {
@@ -613,7 +647,10 @@ namespace Emas.Tests
             Assert.That(spatial.Position.X, Is.EqualTo(1));
         }
 
-        /// <summary>Filters can supply missing pose channels, withdraw them and resume after disable/reset without changing raw SDK availability.</summary>
+        /// <summary>
+        /// Filters can supply missing pose channels, withdraw them and resume after disable/reset without changing raw SDK
+        /// availability.
+        /// </summary>
         [Test]
         public void Filters_SupplyMissingChannelsAndRetainIndependentAvailability()
         {
@@ -644,7 +681,9 @@ namespace Emas.Tests
             heading.DropRotation = true;
             position.DropPosition = true;
             _realm.Update();
-            Assert.That(Quaternion.Angle(positionOnly.transform.rotation, Quaternion.AngleAxis(90, Vector3.up)), Is.LessThan(0.01f));
+            Assert.That(
+                Quaternion.Angle(positionOnly.transform.rotation, Quaternion.AngleAxis(90, Vector3.up)),
+                Is.LessThan(0.01f));
             Assert.That(positionOnly.IsInRange, Is.True);
             Assert.That(rotationOnly.IsInRange, Is.False);
 
@@ -679,7 +718,10 @@ namespace Emas.Tests
             Assert.That(positionOnly.HasRotation || rotationOnly.HasPosition, Is.False);
         }
 
-        /// <summary>An estimated pose can supply a followed reference; estimated-only positions use their own range while raw positions retain observation-based limits.</summary>
+        /// <summary>
+        /// An estimated pose can supply a followed reference; estimated-only positions use their own range while raw positions
+        /// retain observation-based limits.
+        /// </summary>
         [Test]
         public void Filters_SupplyFollowedReferenceAndPreserveObservationRange()
         {
@@ -728,7 +770,10 @@ namespace Emas.Tests
             Assert.That(Vector3.Distance(peer.transform.position, new Vector3(0, 0, 10)), Is.LessThan(0.0001f));
         }
 
-        /// <summary>Moving filter-only channels start arrival timing at their estimate, retain held age and independently refresh changed or recovered output.</summary>
+        /// <summary>
+        /// Moving filter-only channels start arrival timing at their estimate, retain held age and independently refresh changed
+        /// or recovered output.
+        /// </summary>
         /// <returns>An iterator that advances the filter's unscaled receipt clock.</returns>
         [UnityTest]
         public IEnumerator Filters_MissingChannelsUseEstimateReceiptTimes()
@@ -783,7 +828,10 @@ namespace Emas.Tests
             Assert.That(spatial.PositionTime.HasValue || spatial.RotationTime.HasValue, Is.False);
         }
 
-        /// <summary>Pose-only smoothing declares its effective age, so filtered-history prediction recovers sustained translation and bank without manual extra lead.</summary>
+        /// <summary>
+        /// Pose-only smoothing declares its effective age, so filtered-history prediction recovers sustained translation and
+        /// bank without manual extra lead.
+        /// </summary>
         /// <returns>An iterator that supplies observations across real filter updates.</returns>
         [UnityTest]
         public IEnumerator Smoothing_PredictsFromTheFilteredStateTime()
@@ -813,7 +861,9 @@ namespace Emas.Tests
                 Assert.That(model.Request.Position.X, Is.InRange(0d, 1d));
                 Assert.That(model.Result.Position.X,
                     Is.EqualTo(1 + 10 * (model.Request.PositionSeconds - positionDelay)).Within(0.001d));
-                Quaternion expected = Quaternion.AngleAxis((float)(9 + 90 * (model.Request.RotationSeconds - rotationDelay)), Vector3.forward);
+                Quaternion expected = Quaternion.AngleAxis(
+                    (float)(9 + 90 * (model.Request.RotationSeconds - rotationDelay)),
+                    Vector3.forward);
                 Assert.That(Quaternion.Angle(model.Result.Rotation, expected), Is.LessThan(0.05f));
                 Assert.That(spatial.Position.X, Is.EqualTo(1));
                 Assert.That(spatial.PositionTime, Is.EqualTo(creation));
@@ -821,7 +871,10 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Changing the supplied angular frame preserves independent creation times and never labels an older body rate as ECEF world motion.</summary>
+        /// <summary>
+        /// Changing the supplied angular frame preserves independent creation times and never labels an older body rate as ECEF
+        /// world motion.
+        /// </summary>
         /// <param name="sourceRotation">Whether to use source quaternions with NED axes instead of geographic attitudes.</param>
         [TestCase(false)]
         [TestCase(true)]
@@ -889,7 +942,10 @@ namespace Emas.Tests
                 "Filter motion and prediction must use the same quaternion world axes, including mirrored source axes.");
         }
 
-        /// <summary>An invalid custom estimate falls back to valid observations and can recover without corrupting SDK input or skipping prediction.</summary>
+        /// <summary>
+        /// An invalid custom estimate falls back to valid observations and can recover without corrupting SDK input or skipping
+        /// prediction.
+        /// </summary>
         [Test]
         public void Filters_InvalidOutputRetainsValidStateAndCanRecover()
         {

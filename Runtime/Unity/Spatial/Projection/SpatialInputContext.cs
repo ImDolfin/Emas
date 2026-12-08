@@ -12,23 +12,38 @@ namespace Emas
 
         /// <summary>Gets whether the pose is shared-source or already frame-local.</summary>
         /// <value>The interpretation of the supplied position and orientation.</value>
-        public SpatialInputBasis Basis { get; }
+        public SpatialInputBasis Basis
+        {
+            get;
+        }
 
         /// <summary>Gets the position representation.</summary>
         /// <value>Cartesian source units or absolute Earth-centered metres.</value>
-        public ReferenceSpace Space { get; }
+        public ReferenceSpace Space
+        {
+            get;
+        }
 
         /// <summary>Gets the declared source axes.</summary>
         /// <value>The mapping into local Unity right/up/forward axes.</value>
-        public CoordinateSystem Coordinates { get; }
+        public CoordinateSystem Coordinates
+        {
+            get;
+        }
 
         /// <summary>Gets the local-frame registration identity.</summary>
         /// <value>A positive registration identity for frame-local input, otherwise zero.</value>
-        public long FrameId { get; }
+        public long FrameId
+        {
+            get;
+        }
 
         /// <summary>Gets the input-basis revision.</summary>
         /// <value>A caller-supplied revision identifying coordinate reinterpretation.</value>
-        public long Version { get; }
+        public long Version
+        {
+            get;
+        }
 
         /// <summary>Creates a coordinate description for an observation.</summary>
         /// <param name="basis">Shared or already-local input.</param>

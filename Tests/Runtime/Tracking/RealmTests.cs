@@ -95,7 +95,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Query filters narrow a shared population by name, kind, anchor and root capability without altering the original query.
+        /// Query filters narrow a shared population by name, kind, anchor and root capability without altering the original
+        /// query.
         /// </summary>
         [Test]
         public void Query_CombinesNameKindAndPartFilters()
@@ -296,7 +297,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Registering a blueprint after publication refreshes a request, and replacing it updates the view without replacing the root.
+        /// Registering a blueprint after publication refreshes a request, and replacing it updates the view without replacing
+        /// the root.
         /// </summary>
         [Test]
         public void RegisterManifestationBlueprint_RefreshesLateAndReplacementViews()

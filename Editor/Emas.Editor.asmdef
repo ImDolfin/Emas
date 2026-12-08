@@ -1,12 +1,8 @@
 {
   "name": "Emas.Editor",
   "rootNamespace": "Emas.Editor",
-  "references": [
-    "Emas.Runtime"
-  ],
-  "includePlatforms": [
-    "Editor"
-  ],
+  "references": ["Emas.Runtime"],
+  "includePlatforms": ["Editor"],
   "excludePlatforms": [],
   "allowUnsafeCode": false,
   "overrideReferences": false,

@@ -178,7 +178,9 @@ namespace Emas.Tests
         /// <summary>
         /// Disposing the subscription or realm cancels pending departures without synthetic callbacks.
         /// </summary>
-        /// <param name="disposeRealm"><see langword="true"/> to dispose the Realm; otherwise, dispose only the subscription.</param>
+        /// <param name="disposeRealm">
+        /// <see langword="true"/> to dispose the Realm; otherwise, dispose only the subscription.
+        /// </param>
         [TestCase(false)]
         [TestCase(true)]
         public void Observe_DisposalCancelsPendingNotifications(bool disposeRealm)

@@ -21,7 +21,10 @@ namespace Emas
         private float _maneuverTimeConstant = 1f;
 
         /// <summary>Gets or sets the time for acceleration to decay to 1/e of its observed value.</summary>
-        /// <value>A finite, positive duration in seconds, defaulting to 1. Larger values approach constant acceleration; smaller values approach constant velocity.</value>
+        /// <value>
+        /// A finite, positive duration in seconds, defaulting to 1. Larger values approach constant acceleration; smaller values
+        /// approach constant velocity.
+        /// </value>
         /// <remarks>This is a decay time constant, not a smoothing half-life or extrapolation horizon.
         /// Assign a new strategy instance to blend a runtime change through the existing live-tuning transition.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">The duration is nonpositive or nonfinite.</exception>
@@ -44,10 +47,18 @@ namespace Emas
         }
 
         /// <summary>Integrates the observed velocity and exponentially decaying acceleration over a bounded gap.</summary>
-        /// <param name="context">Time-aligned source-space velocity and optional gravity-free inertial acceleration. Missing velocity holds position.</param>
-        /// <param name="seconds">Finite, nonnegative seconds beyond the position observation, already limited by the extrapolation horizon.</param>
-        /// <returns>Source-space displacement. Missing acceleration produces constant velocity; zero duration produces zero displacement.</returns>
-        /// <exception cref="ArgumentOutOfRangeException">Duration, serialized time constant or resulting displacement is invalid.</exception>
+        /// <param name="context">
+        /// Time-aligned source-space velocity and optional gravity-free inertial acceleration. Missing velocity holds position.
+        /// </param>
+        /// <param name="seconds">
+        /// Finite, nonnegative seconds beyond the position observation, already limited by the extrapolation horizon.
+        /// </param>
+        /// <returns>
+        /// Source-space displacement. Missing acceleration produces constant velocity; zero duration produces zero displacement.
+        /// </returns>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Duration, serialized time constant or resulting displacement is invalid.
+        /// </exception>
         Double3 IPredictionModel.Displacement(ExtrapolationContext context, double seconds)
         {
             ConstantVelocityExtrapolation.ValidateSeconds(seconds);
@@ -85,10 +96,18 @@ namespace Emas
             return displacement + context.Acceleration.Value * accelerationWeight;
         }
 
-        /// <summary>Extends the available angular vector with a quaternion exponential independently of linear acceleration decay.</summary>
-        /// <param name="context">Time-aligned body or world angular velocity in radians per second, or no rate for a held orientation.</param>
-        /// <param name="seconds">Finite, nonnegative seconds beyond the orientation observation, already limited by the extrapolation horizon.</param>
-        /// <returns>A quaternion offset using the existing body/world composition conventions; identity when no rate is available.</returns>
+        /// <summary>
+        /// Extends the available angular vector with a quaternion exponential independently of linear acceleration decay.
+        /// </summary>
+        /// <param name="context">
+        /// Time-aligned body or world angular velocity in radians per second, or no rate for a held orientation.
+        /// </param>
+        /// <param name="seconds">
+        /// Finite, nonnegative seconds beyond the orientation observation, already limited by the extrapolation horizon.
+        /// </param>
+        /// <returns>
+        /// A quaternion offset using the existing body/world composition conventions; identity when no rate is available.
+        /// </returns>
         /// <exception cref="ArgumentOutOfRangeException">Duration or resulting angular displacement is invalid.</exception>
         Quaternion IPredictionModel.Rotation(ExtrapolationContext context, double seconds)
         {

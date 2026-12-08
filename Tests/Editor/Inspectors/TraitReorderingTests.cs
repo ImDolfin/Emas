@@ -23,7 +23,8 @@ namespace Emas.Editor.Tests
                     return;
                 }
 
-                if (DragSource != null && (Event.current.type == EventType.DragUpdated || Event.current.type == EventType.DragPerform))
+                if (DragSource != null
+                    && (Event.current.type == EventType.DragUpdated || Event.current.type == EventType.DragPerform))
                 {
                     // Inject public drag payloads at dispatch, without starting a desktop
                     // drag session whose real mouse position can interrupt a batch test.
@@ -38,7 +39,10 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Dragging a trait changes native filter order without recreating components, supports one-step Undo/Redo, rejects other roots and persists in prefabs.</summary>
+        /// <summary>
+        /// Dragging a trait changes native filter order without recreating components, supports one-step Undo/Redo, rejects
+        /// other roots and persists in prefabs.
+        /// </summary>
         /// <returns>An iterator that waits for GUI layout and deferred component authoring operations.</returns>
         [UnityTest]
         public IEnumerator GhostInspector_DragReordersComponentsWithUndoAndPrefabPersistence()
@@ -75,7 +79,10 @@ namespace Emas.Editor.Tests
                     yield return null;
                 }
 
-                Assert.That(window.TraitsRect.height, Is.GreaterThan(30), "The actual Ghost Inspector must lay out its trait cards.");
+                Assert.That(
+                    window.TraitsRect.height,
+                    Is.GreaterThan(30),
+                    "The actual Ghost Inspector must lay out its trait cards.");
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { smoothing, packet, extrapolation }));
                 Component[] fixedComponents = Array.FindAll(root.GetComponents<Component>(), value => !(value is Trait));
                 Drop(window, smoothing, false);
@@ -88,7 +95,9 @@ namespace Emas.Editor.Tests
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { packet, extrapolation, smoothing }));
                 Assert.That(root.GetComponents<Filter>(), Is.EqualTo(new Filter[] { packet, smoothing }),
                     "The visible card order must change the runtime filter order, not only an Inspector list.");
-                Assert.That(Array.FindAll(root.GetComponents<Component>(), value => !(value is Trait)), Is.EqualTo(fixedComponents));
+                Assert.That(
+                    Array.FindAll(root.GetComponents<Component>(), value => !(value is Trait)),
+                    Is.EqualTo(fixedComponents));
                 Assert.That(root.GetComponent<BoxCollider>(), Is.SameAs(collider));
                 Assert.That(collider.hideFlags, Is.EqualTo(HideFlags.HideInInspector | HideFlags.DontUnloadUnusedAsset));
                 Assert.That(smoothing.enabled, Is.False);
@@ -118,7 +127,9 @@ namespace Emas.Editor.Tests
                 contents = PrefabUtility.LoadPrefabContents(prefabPath);
                 Assert.That(contents.GetComponents<Trait>(), Is.EqualTo(new Trait[]
                 {
-                    contents.GetComponent<PacketCorrection>(), contents.GetComponent<Extrapolation>(), contents.GetComponent<Smoothing>()
+                    contents.GetComponent<PacketCorrection>(),
+                    contents.GetComponent<Extrapolation>(),
+                    contents.GetComponent<Smoothing>()
                 }));
                 Assert.That(contents.GetComponent<Smoothing>().enabled, Is.False);
                 Assert.That(contents.GetComponent<Smoothing>().PositionHalfLife, Is.EqualTo(0.17f));
@@ -145,7 +156,9 @@ namespace Emas.Editor.Tests
 
         private static void Drop(InspectorWindow window, Trait source, bool first)
         {
-            Vector2 point = new Vector2(window.TraitsRect.center.x, first ? window.TraitsRect.yMin + 2f : window.TraitsRect.yMax - 2f);
+            Vector2 point = new Vector2(
+                window.TraitsRect.center.x,
+                first ? window.TraitsRect.yMin + 2f : window.TraitsRect.yMax - 2f);
             window.DragSource = source;
             window.SendEvent(new Event { type = EventType.MouseDown, mousePosition = point, button = 0 });
             window.SendEvent(new Event { type = EventType.MouseDrag, mousePosition = point, button = 0 });

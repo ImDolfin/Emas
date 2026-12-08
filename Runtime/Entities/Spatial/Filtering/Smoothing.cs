@@ -37,7 +37,9 @@ namespace Emas
         private Double3 _estimatedWorldRate;
         private bool _hasEstimatedWorldRate;
 
-        /// <summary>Gets or sets seconds to halve position error; zero applies the incoming presentation position directly.</summary>
+        /// <summary>
+        /// Gets or sets seconds to halve position error; zero applies the incoming presentation position directly.
+        /// </summary>
         /// <value>A finite, nonnegative half-life in seconds; the default is 0.08 seconds.</value>
         /// <remarks>
         /// Timed SDK motion compensates movement while measurement error remains filtered; without it, moving inputs
@@ -57,7 +59,8 @@ namespace Emas
 
         /// <summary>Gets or sets seconds to halve angular error; zero applies orientation immediately (the default).</summary>
         /// <value>A finite, nonnegative rotation half-life in seconds.</value>
-        /// <remarks>Controls reference orientation and scene repositioning when this Ghost is followed with FollowRotation enabled.
+        /// <remarks>Controls reference orientation and scene repositioning when this Ghost is followed with FollowRotation
+        /// enabled.
         /// Supplied angular motion advances the observation estimate. Without supplied motion, the effective
         /// filtered timestamp records its age so prediction can compensate using filtered pose history.
         /// Live edits retain history and blend the setting-induced rotation over 0.25 seconds of real time,
@@ -104,7 +107,8 @@ namespace Emas
             FilterState output = input;
             if (input.Position.HasValue)
             {
-                bool changed = !EqualityComparer<Double3?>.Default.Equals(input.Position, _input.Position) || !EqualityComparer<Timestamp?>.Default.Equals(input.PositionTime, _input.PositionTime);
+                bool changed = !EqualityComparer<Double3?>.Default.Equals(input.Position, _input.Position)
+                    || !EqualityComparer<Timestamp?>.Default.Equals(input.PositionTime, _input.PositionTime);
                 bool motionAvailable = Eligible(input.Velocity, input.VelocityTime, input.PositionTime);
                 double step = Interval(input.PositionTime, _previous.PositionTime, changed, context.Time - _positionChangedAt);
                 Double3 velocity = input.Velocity.GetValueOrDefault();
@@ -131,14 +135,16 @@ namespace Emas
 
             if (input.Rotation.HasValue)
             {
-                bool changed = !EqualityComparer<Quaternion?>.Default.Equals(input.Rotation, _input.Rotation) || !EqualityComparer<Timestamp?>.Default.Equals(input.RotationTime, _input.RotationTime);
+                bool changed = !EqualityComparer<Quaternion?>.Default.Equals(input.Rotation, _input.Rotation)
+                    || !EqualityComparer<Timestamp?>.Default.Equals(input.RotationTime, _input.RotationTime);
                 bool motionAvailable = Eligible(input.AngularVelocity, input.AngularVelocityTime, input.RotationTime);
                 if (motionAvailable || _rotationHalfLife <= 0)
                 {
                     _hasEstimatedWorldRate = false;
                 }
 
-                bool estimatedMotion = _rotationHalfLife > 0 && !motionAvailable && input.RotationTime.HasValue && _input.RotationTime.HasValue
+                bool estimatedMotion = _rotationHalfLife > 0
+                    && !motionAvailable && input.RotationTime.HasValue && _input.RotationTime.HasValue
                     && _input.Rotation.HasValue && input.RotationTime.Value.CompareTo(_input.RotationTime.Value) > 0;
                 if (estimatedMotion)
                 {
@@ -157,7 +163,10 @@ namespace Emas
                 FilterState angular = input;
                 angular.Rotation = _previous.Rotation ?? input.Rotation;
                 Quaternion motion = (motionAvailable || useEstimate) && _previous.Rotation.HasValue
-                    ? SpatialMath.AngularDisplacement(useEstimate ? _estimatedWorldRate : context.WorldAngularVelocity(angular), step) : Quaternion.identity;
+                    ? SpatialMath.AngularDisplacement(
+                        useEstimate ? _estimatedWorldRate : context.WorldAngularVelocity(angular),
+                        step)
+                    : Quaternion.identity;
                 output.Rotation = _smoother.Rotation(input.Rotation.Value, _rotationHalfLife, motion);
                 output.RotationTime = motionAvailable || useEstimate ? input.RotationTime : EstimateTime(_previous.RotationTime,
                     input.RotationTime, Weight(context.DeltaTime, _rotationHalfLife), _previous.Rotation.HasValue);
@@ -195,7 +204,8 @@ namespace Emas
 
         private static bool Eligible(Double3? motion, Timestamp? motionTime, Timestamp? poseTime)
         {
-            return motion.HasValue && (!motionTime.HasValue || !poseTime.HasValue || motionTime.Value.CompareTo(poseTime.Value) <= 0);
+            return motion.HasValue
+                && (!motionTime.HasValue || !poseTime.HasValue || motionTime.Value.CompareTo(poseTime.Value) <= 0);
         }
 
         private static double Interval(Timestamp? current, Timestamp? previous, bool changed, double elapsed)

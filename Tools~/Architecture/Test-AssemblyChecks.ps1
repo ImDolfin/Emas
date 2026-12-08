@@ -16,24 +16,30 @@ $sampleGuid = 'f7f94215774546c5b22591d9df9c478d'
 $cases = @(
     @{ Name = 'ResolvedGuidAndImportedCopies'; Expected = ''; Change = {} },
     @{ Name = 'ForbiddenGuidEdge'; Expected = 'Forbidden assembly edge Runtime -> Editor'; Change = {
-        $runtime.references = @('GUID:' + $editorGuid)
-    } },
+            $runtime.references = @('GUID:' + $editorGuid)
+        }
+    },
     @{ Name = 'UnresolvedGuid'; Expected = 'Unresolved assembly reference'; Change = {
-        $editor.references = @('GUID:ffffffffffffffffffffffffffffffff')
-    } },
+            $editor.references = @('GUID:ffffffffffffffffffffffffffffffff')
+        }
+    },
     @{ Name = 'AmbiguousGuid'; Expected = 'Ambiguous assembly name or GUID'; Change = {
-        $editorGuidValue = $runtimeGuid
-    } },
+            $editorGuidValue = $runtimeGuid
+        }
+    },
     @{ Name = 'UndeclaredRedirect'; Expected = 'Undeclared assembly ownership redirect'; Change = {
-        $redirect = Join-Path $fixtureRoot 'Runtime\Nested.asmref'
-        '{"reference":"Emas.Editor"}' | Set-Content -LiteralPath $redirect -Encoding UTF8
-    } },
+            $redirect = Join-Path $fixtureRoot 'Runtime\Nested.asmref'
+            '{"reference":"Emas.Editor"}' | Set-Content -LiteralPath $redirect -Encoding UTF8
+        }
+    },
     @{ Name = 'SpoofedFilename'; Expected = 'Assembly name must match its source filename'; Change = {
-        $editor.name = 'Other.Editor'
-    } },
+            $editor.name = 'Other.Editor'
+        }
+    },
     @{ Name = 'RuntimeTestTooling'; Expected = 'Forbidden Unity test assembly reference'; Change = {
-        $runtime.references = @('UnityEngine.TestRunner')
-    } }
+            $runtime.references = @('UnityEngine.TestRunner')
+        }
+    }
 )
 
 $passed = 0

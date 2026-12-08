@@ -14,12 +14,12 @@ The scene contains an instance of `Tracking.prefab` plus an authored camera, lig
 
 The assets form a small, complete presentation setup:
 
-| Asset | Purpose |
-| --- | --- |
+| Asset                   | Purpose                                                                  |
+| ----------------------- | ------------------------------------------------------------------------ |
 | `MarkerBlueprint.asset` | Maps `minimal.marker` to its Ghost root and the inline `marker` variant. |
-| `MarkerRoot.prefab` | Contains a plain `Ghost` and its reusable `MarkerPositionTrait`. |
-| `MarkerView.prefab` | Contains the cube mesh and its `Marker.mat` material. |
-| `Tracking.prefab` | Reusable, fully configured realm, anchor, detector and initializer. |
+| `MarkerRoot.prefab`     | Contains a plain `Ghost` and its reusable `MarkerPositionTrait`.         |
+| `MarkerView.prefab`     | Contains the cube mesh and its `Marker.mat` material.                    |
+| `Tracking.prefab`       | Reusable, fully configured realm, anchor, detector and initializer.      |
 
 Change the material or mesh in `MarkerView.prefab` to customize the cube. Edit the blueprint's Ghost Prefab or named variant rows in the Inspector to change the setup. These assets are saved with the sample; Play Mode only creates the tracked instances.
 

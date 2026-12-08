@@ -6,7 +6,10 @@ namespace Emas.Tests
     /// <summary>Verifies SDK seconds/nanoseconds retain precision for packet ordering and elapsed motion time.</summary>
     public sealed class TimestampTests
     {
-        /// <summary>Large epochs preserve nanosecond intervals, second rollover and chronological ordering; malformed fractions fail before ingestion.</summary>
+        /// <summary>
+        /// Large epochs preserve nanosecond intervals, second rollover and chronological ordering; malformed fractions fail
+        /// before ingestion.
+        /// </summary>
         [Test]
         public void SampleIntervals_PreserveNanosecondsAcrossEpochsAndSecondRollover()
         {

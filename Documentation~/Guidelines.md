@@ -31,14 +31,14 @@ A view failure leaves tracking active. Fix its prefab/binding and call `Manifest
 
 Use the Unity CPU Profiler with Deep Profile off. Emas provides these samples in Editor and development builds:
 
-| Sample | Work included |
-| --- | --- |
-| `Emas.Update` | One Realm update, including detector callbacks and expiry checks |
-| `Emas.Traits` | Trait discovery and bound application readers |
-| `Emas.Ghosts` | Application `Ghost.OnUpdate` hooks |
+| Sample            | Work included                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------- |
+| `Emas.Update`     | One Realm update, including detector callbacks and expiry checks                                   |
+| `Emas.Traits`     | Trait discovery and bound application readers                                                      |
+| `Emas.Ghosts`     | Application `Ghost.OnUpdate` hooks                                                                 |
 | `Emas.Projection` | Shared clock/reference capture, playback, extrapolation, smoothing, attachments and root placement |
-| `Emas.Views` | Root activation, pending view changes and final range suppression |
-| `Emas.Queries` | Query subscriptions and their application callbacks |
+| `Emas.Views`      | Root activation, pending view changes and final range suppression                                  |
+| `Emas.Queries`    | Query subscriptions and their application callbacks                                                |
 
 Measure a development player as well as the Editor. Compare the same entity count, source rate, strategy, view prefabs and subscriptions. Inspect rendering and physics separately from `Emas.Update`. Per-frame pose changes, query filters and hierarchy size all affect cost.
 

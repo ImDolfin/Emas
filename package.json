@@ -5,14 +5,7 @@
   "description": "Entity tracking, reusable traits, optional views and double-precision spatial presentation for Unity.",
   "unity": "2022.3",
   "unityRelease": "0f1",
-  "keywords": [
-    "entity",
-    "views",
-    "tracking",
-    "spatial",
-    "sdk",
-    "extrapolation"
-  ],
+  "keywords": ["entity", "views", "tracking", "spatial", "sdk", "extrapolation"],
   "author": {
     "name": "Emas"
   },

@@ -223,7 +223,8 @@ namespace Emas
             private static Double3 IntegralSegment(Double3 before, Double3 after, double beforeOffset,
                 double afterOffset, double start, double end)
             {
-                // Velocity changes linearly between samples. A trapezoid gives the exact movement over any part of that interval.
+                // Velocity changes linearly between samples. A trapezoid gives the exact movement over any part of that
+                // interval.
                 double duration = afterOffset - beforeOffset;
                 Double3 startValue = Interpolate(before, after, (start - beforeOffset) / duration);
                 Double3 endValue = Interpolate(before, after, (end - beforeOffset) / duration);
@@ -278,7 +279,10 @@ namespace Emas
 
         internal Timestamp? OldestPositionTime => _positions.OldestTime;
 
-        internal long Version { get; private set; }
+        internal long Version
+        {
+            get; private set;
+        }
 
         internal Timestamp? NewestRotationTime => _rotationCount == 0
             ? (Timestamp?)null : RotationAt(_rotationCount - 1).Time;
@@ -415,7 +419,8 @@ namespace Emas
             index -= lookback;
             time = default(Timestamp);
             value = Quaternion.identity;
-            if (index < 0 || (_rotationEstimateStart.HasValue && RotationAt(index).Time.CompareTo(_rotationEstimateStart.Value) < 0))
+            if (index < 0
+                || (_rotationEstimateStart.HasValue && RotationAt(index).Time.CompareTo(_rotationEstimateStart.Value) < 0))
             {
                 return false;
             }

@@ -44,8 +44,14 @@ namespace Emas.Tests.Samples
             private Double3 _firstRawReference;
             private Double3 _lastRawReference;
 
-            internal float MaximumRelativeDistance { get; private set; }
-            internal int SuppressedFrames { get; private set; }
+            internal float MaximumRelativeDistance
+            {
+                get; private set;
+            }
+            internal int SuppressedFrames
+            {
+                get; private set;
+            }
             internal double VelocityError => System.Math.Sqrt(_velocityErrorSquared / _duration);
             internal double DistanceError => System.Math.Sqrt(_distanceErrorSquared / _duration);
             internal double RawDistanceError => System.Math.Sqrt(_rawDistanceErrorSquared / _duration);
@@ -185,7 +191,9 @@ namespace Emas.Tests.Samples
                     ConflictingDetector competitor = new ConflictingDetector();
                     anchor.AddDetector(competitor);
                     LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex(
-                        "Emas: anchor 'control-failure', source 'GeoSource' \\(ComponentDetector\\), operation 'Detect', kind 'relative\\.car', entity 'parked-1'\\. InvalidOperationException: The ghost is owned by another source"));
+                        "Emas: anchor 'control-failure', source 'GeoSource' \\(ComponentDetector\\), operation 'Detect', "
+                        + "kind 'relative\\.car', entity 'parked-1'\\. InvalidOperationException: The ghost is owned by "
+                        + "another source"));
                     Assert.Throws<System.InvalidOperationException>(() => source.Advance(1.0));
                     Assert.That(source.Detector.IsAttached, Is.True);
                     Assert.That(source.Detector.IsActive, Is.False);
@@ -223,7 +231,8 @@ namespace Emas.Tests.Samples
         }
 
         /// <summary>
-        /// Stationary roadside cars pass on alternating sides; scoped query consumers report parking arrivals/departures and measured bird distance across a setup restart, while driving speed preserves distance and matching velocity.
+        /// Stationary roadside cars pass on alternating sides; scoped query consumers report parking arrivals/departures and
+        /// measured bird distance across a setup restart, while driving speed preserves distance and matching velocity.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
@@ -240,7 +249,8 @@ namespace Emas.Tests.Samples
             Spatial parkedSpatial = parked.GetComponent<Spatial>();
             Double3 parkedPosition = parkedSpatial.Position;
             Double3 initialOrigin = originSpatial.Position;
-            // Save the stationary target and view to check that later screen motion does not come from source motion or recreation.
+            // Save the stationary target and view to check that later screen motion does not come from source motion or
+            // recreation.
             View parkedView = parked.GetComponentInChildren<View>();
             Assert.That(parkedView, Is.Not.Null);
             Assert.That(parked.transform.position.x, Is.EqualTo(-6f).Within(0.001f));
@@ -291,11 +301,13 @@ namespace Emas.Tests.Samples
             Assert.Throws<System.ArgumentOutOfRangeException>(() => source.SpeedKilometersPerHour = float.NaN);
             source.SpeedKilometersPerHour = 360;
             realm.Update();
-            Assert.That(originSpatial.Position, Is.EqualTo(beforeSpeedChange), "Changing speed must not reinterpret past travel.");
+            Assert.That(
+                originSpatial.Position, Is.EqualTo(beforeSpeedChange), "Changing speed must not reinterpret past travel.");
             source.Advance(0.25);
             realm.Update();
             Assert.That(Double3.Distance(beforeSpeedChange, originSpatial.Position), Is.EqualTo(25).Within(0.001));
-            Assert.That(Double3.Distance(origin.GetRequired<Spatial>().Velocity, default(Double3)), Is.EqualTo(100).Within(0.001));
+            Assert.That(
+                Double3.Distance(origin.GetRequired<Spatial>().Velocity, default(Double3)), Is.EqualTo(100).Within(0.001));
             Double3 stoppedPosition = originSpatial.Position;
             source.SpeedKilometersPerHour = 0;
             source.Advance(0.25);
@@ -323,7 +335,9 @@ namespace Emas.Tests.Samples
             Assert.That(queries.BirdDistanceMeters, Is.EqualTo(System.Math.Sqrt(4 * 4 + 3.2 * 3.2)).Within(0.01));
         }
 
-        /// <summary>Road markings follow actual reference travel, and large time jumps keep a bounded, level population.</summary>
+        /// <summary>
+        /// Road markings follow actual reference travel, and large time jumps keep a bounded, level population.
+        /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
         public IEnumerator RelativeWorld_RoadTracksTravelWithoutAccumulatingPassedCars()
@@ -351,7 +365,10 @@ namespace Emas.Tests.Samples
             }
         }
 
-        /// <summary>The bird and its feet follow the moving reference, with trait-driven detach preserving the release pose and reattach retaining identities.</summary>
+        /// <summary>
+        /// The bird and its feet follow the moving reference, with trait-driven detach preserving the release pose and reattach
+        /// retaining identities.
+        /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
         public IEnumerator RelativeWorld_BirdAndFeetMoveTogetherAndDetachToWorldPoses()
@@ -420,7 +437,10 @@ namespace Emas.Tests.Samples
             AssertFeetAttached(bird, leftFoot, rightFoot);
         }
 
-        /// <summary>Authored extrapolation and smoothing handle metre-scale noise at 360 km/h, preserve source identity through packet gaps and recover from control changes.</summary>
+        /// <summary>
+        /// Authored extrapolation and smoothing handle metre-scale noise at 360 km/h, preserve source identity through packet
+        /// gaps and recover from control changes.
+        /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
         public IEnumerator RelativeWorld_PredictsAndSmoothsDelayedNoisyPackets()
@@ -473,7 +493,8 @@ namespace Emas.Tests.Samples
                 Timestamp sample = spatial.PositionTime.Value;
                 sawDelayedObservation |= elapsed - sample.ElapsedSince(new Timestamp(0, 0)) > 0.025;
                 Assert.That(origin.GetRequired<Spatial>().HasVelocity, Is.True);
-                Assert.That(Double3.Distance(origin.GetRequired<Spatial>().Velocity, default(Double3)), Is.EqualTo(100).Within(0.001));
+                Assert.That(
+                    Double3.Distance(origin.GetRequired<Spatial>().Velocity, default(Double3)), Is.EqualTo(100).Within(0.001));
                 Assert.That(origin.GetRequired<Smoothing>().enabled, Is.True);
                 Assert.That(origin.GetRequired<Smoothing>().RotationHalfLife, Is.GreaterThan(0));
                 Assert.That(bird.GetRequired<Spatial>().HasVelocity, Is.True);
@@ -481,7 +502,8 @@ namespace Emas.Tests.Samples
                 Assert.That(origin.GetRequired<Spatial>().AngularVelocity, Is.EqualTo(default(Double3)));
                 Assert.That(bird.GetRequired<Spatial>().HasAngularVelocity, Is.True);
                 Assert.That(Double3.Distance(bird.GetRequired<Spatial>().AngularVelocity, default(Double3)),
-                    Is.EqualTo(System.Math.PI / 4).Within(0.000001), "The fake SDK supplies the bird's analytical body turn rate.");
+                    Is.EqualTo(System.Math.PI / 4).Within(0.000001),
+                    "The fake SDK supplies the bird's analytical body turn rate.");
                 AssertOriginPose(origin);
                 AssertFeetAttached(bird, Foot(realm, "bird-left-foot"), Foot(realm, "bird-right-foot"));
                 Assert.That(FrameProjection(realm).TryToUnityPosition(bird.GetRequired<Spatial>().Position,
@@ -494,7 +516,10 @@ namespace Emas.Tests.Samples
                     if (!sample.Equals(previousSample.Value) && parked != null && parked.Key.EntityId == previousParkedId)
                     {
                         double displacement = Double3.Distance(previousParked, parkedSpatial.Position);
-                        Assert.That(displacement, Is.LessThanOrEqualTo(4.01), "Two bounded 2 m errors cannot move a stationary car by more than 4 m.");
+                        Assert.That(
+                            displacement,
+                            Is.LessThanOrEqualTo(4.01),
+                            "Two bounded 2 m errors cannot move a stationary car by more than 4 m.");
                         sawMeasurementJitter |= displacement > 1.0;
                     }
                 }
@@ -566,12 +591,18 @@ namespace Emas.Tests.Samples
             Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(72f));
             Assert.That(Double3.Distance(restartedSpatial.Velocity, default(Double3)), Is.EqualTo(20d).Within(0.001));
             Assert.Throws<System.ArgumentOutOfRangeException>(() => source.Advance(-1d));
-            double extrapolationRange = source.SpeedKilometersPerHour / 3.6 * restarted.GetRequired<Extrapolation>().MaximumExtrapolation;
-            Assert.That(Double3.Distance(FrameContext(realm).Source.Position, restartedSpatial.Position), Is.LessThan(extrapolationRange * 0.25),
+            double extrapolationRange = source.SpeedKilometersPerHour / 3.6
+                * restarted.GetRequired<Extrapolation>().MaximumExtrapolation;
+            Assert.That(
+                Double3.Distance(FrameContext(realm).Source.Position, restartedSpatial.Position),
+                Is.LessThan(extrapolationRange * 0.25),
                 "Restarting just the source resets its clock; the origin must not immediately extrapolate by the full horizon.");
         }
 
-        /// <summary>The authored shared buffer reduces packet stepping and observation noise at 100 m/s while keeping the bird aligned through abrupt stops and restarts.</summary>
+        /// <summary>
+        /// The authored shared buffer reduces packet stepping and observation noise at 100 m/s while keeping the bird aligned
+        /// through abrupt stops and restarts.
+        /// </summary>
         /// <returns>An iterator that measures the actual sample at its requested presentation rate.</returns>
         [UnityTest]
         public IEnumerator RelativeWorld_BufferedPresentationFiltersNoiseAndPacketTiming()
@@ -609,7 +640,10 @@ namespace Emas.Tests.Samples
             }
         }
 
-        /// <summary>Noisy 560-knot motion retains extrapolation and smoothing quality over time; disabling bird extrapolation preserves moving observations and only settles corrections once a packet is held.</summary>
+        /// <summary>
+        /// Noisy 560-knot motion retains extrapolation and smoothing quality over time; disabling bird extrapolation preserves
+        /// moving observations and only settles corrections once a packet is held.
+        /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
         public IEnumerator RelativeWorld_FastMotionDoesNotDegradeOverTimeOrExtrapolateHeldBirdPackets()
@@ -660,7 +694,10 @@ namespace Emas.Tests.Samples
             }
         }
 
-        /// <summary>Automatic SDK timestamps follow real elapsed time across a stalled frame, so changing the extrapolation cap does not introduce a large reference offset.</summary>
+        /// <summary>
+        /// Automatic SDK timestamps follow real elapsed time across a stalled frame, so changing the extrapolation cap does not
+        /// introduce a large reference offset.
+        /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
         public IEnumerator RelativeWorld_AutomaticClockTracksRealtimeAcrossAStalledFrame()
@@ -695,7 +732,8 @@ namespace Emas.Tests.Samples
                 double elapsed = Time.realtimeSinceStartupAsDouble - beforeStall;
                 double sourceElapsed = spatial.PositionTime.Value.ElapsedSince(beforeSample);
                 Assert.That(sourceElapsed, Is.EqualTo(elapsed).Within(0.04),
-                    "A clamped Unity frame duration must not leave fresh source packets permanently behind the extrapolation clock.");
+                    "A clamped Unity frame duration must not leave fresh source packets permanently behind the extrapolation "
+                    + "clock.");
 
                 extrapolation.MaximumExtrapolation = 0.5f;
                 // Increase the prediction limit and check that fresh samples do not gain extra lead.
@@ -713,7 +751,8 @@ namespace Emas.Tests.Samples
                 double scaledPauseElapsed = Time.realtimeSinceStartupAsDouble - scaledPauseStarted;
                 Assert.That(spatial.PositionTime.Value.ElapsedSince(beforeScaledPause), Is.GreaterThan(0));
                 Assert.That(spatial.PositionTime.Value.ElapsedSince(beforeScaledPause),
-                    Is.EqualTo(scaledPauseElapsed).Within(0.04), "The independent SDK clock continues when scaled scene time is paused.");
+                    Is.EqualTo(scaledPauseElapsed).Within(0.04),
+                    "The independent SDK clock continues when scaled scene time is paused.");
 
                 source.AutomaticAdvance = false;
                 realm.Update();
@@ -740,7 +779,10 @@ namespace Emas.Tests.Samples
             }
         }
 
-        /// <summary>Separate optional motion traits convert ENU linear motion and aircraft body angular rates independently of pose-reader order and clear unavailable channels.</summary>
+        /// <summary>
+        /// Separate optional motion traits convert ENU linear motion and aircraft body angular rates independently of
+        /// pose-reader order and clear unavailable channels.
+        /// </summary>
         [Test]
         public void GeoMotionReaders_ApplyOptionalLinearAndAngularMotionThroughRealmTraitUpdates()
         {
@@ -772,7 +814,10 @@ namespace Emas.Tests.Samples
                     GeoPosition position = new GeoPosition(52, 13, 40);
                     spatial.SetGeographicPosition(position);
                     ghost.gameObject.AddComponent<Smoothing>().PositionHalfLife = 0.1f;
-                    Assert.That(ghost.GetComponent<Extrapolation>(), Is.Null, "Input traits require only Spatial, not a prediction component.");
+                    Assert.That(
+                        ghost.GetComponent<Extrapolation>(),
+                        Is.Null,
+                        "Input traits require only Spatial, not a prediction component.");
                     realm.ReferenceFrame = new ReferenceFrame
                     {
                         Space = ReferenceSpace.Geographic,
@@ -793,7 +838,10 @@ namespace Emas.Tests.Samples
                     Assert.That(Double3.Distance(spatial.Acceleration, new Double3(-4, 6, 5)), Is.LessThan(1e-12));
                     Assert.That(spatial.HasAngularVelocity, Is.True);
                     Assert.That(spatial.AngularVelocity, Is.EqualTo(new Double3(-2, 3, -1)));
-                    Assert.That(spatial.Position, Is.EqualTo(position.ToEarthCentered()), "Motion traits do not overwrite pose or use its location implicitly.");
+                    Assert.That(
+                        spatial.Position,
+                        Is.EqualTo(position.ToEarthCentered()),
+                        "Motion traits do not overwrite pose or use its location implicitly.");
                     // Supply both rate formats to check that world rates win and conversion uses the packet's origin.
                     reading = new Emas.RelativeWorld.GeoPoseReading("optional", "World angular motion", CarKind,
                         default, 0, 90, 40, 0, 0, 0, bodyAngularVelocity: new Double3(100, 0, 0),
@@ -932,7 +980,8 @@ namespace Emas.Tests.Samples
                 minimumArrivalAge = System.Math.Min(minimumArrivalAge, arrivalAge);
                 double sharedAge = System.Math.Max(0, arrivalAge - minimumArrivalAge);
                 // Measure delay against the fastest arrival seen so far, as required by the public clock API.
-                Double3 target = originSpatial.Position + originExtrapolation.GetComponent<Spatial>().Velocity * System.Math.Min(sharedAge, 0.05);
+                Double3 target = originSpatial.Position
+                    + originExtrapolation.GetComponent<Spatial>().Velocity * System.Math.Min(sharedAge, 0.05);
                 Vector3 current = bird.transform.position - origin.transform.position;
                 SampleMotionMetrics window = elapsed >= 2 && elapsed < 6 ? early : elapsed >= 16 ? late : null;
                 // Add each frame to the full-run totals and to the matching comparison period.
@@ -942,7 +991,8 @@ namespace Emas.Tests.Samples
                     {
                         metrics.Record(previous, current, step, Double3.Distance(spatial.Position, originSpatial.Position));
                         metrics.RecordTiming(sample, sourceElapsed, step, sharedAge > 0.05,
-                            spatial.IsInRange && originSpatial.IsInRange, originSpatial.Position, FrameContext(realm).Source.Position, target);
+                            spatial.IsInRange
+                                && originSpatial.IsInRange, originSpatial.Position, FrameContext(realm).Source.Position, target);
                     }
                 }
                 previous = current;
@@ -961,11 +1011,14 @@ namespace Emas.Tests.Samples
 
         private static void AssertFastMotionWindows(SampleMotionMetrics early, SampleMotionMetrics late)
         {
-            Assert.That(late.SourceProgress, Is.InRange(0.95, 1.05), "Fresh SDK timestamps must retain the realtime clock rate.");
+            Assert.That(
+                late.SourceProgress, Is.InRange(0.95, 1.05), "Fresh SDK timestamps must retain the realtime clock rate.");
             Assert.That(late.ReferenceProgress, Is.InRange(0.95, 1.05), "The reference must continue travelling with the SDK.");
-            Assert.That(late.ReferenceError, Is.LessThan(5), "Strong filtering must not accumulate lag behind the capped SDK target.");
+            Assert.That(
+                late.ReferenceError, Is.LessThan(5), "Strong filtering must not accumulate lag behind the capped SDK target.");
             Assert.That(late.ReferenceError, Is.LessThan(early.ReferenceError * 2 + 1));
-            Assert.That(late.DistanceError, Is.LessThan(1.5), "The noisy bird must remain on its relative orbit after long travel.");
+            Assert.That(
+                late.DistanceError, Is.LessThan(1.5), "The noisy bird must remain on its relative orbit after long travel.");
             Assert.That(late.DistanceError, Is.LessThan(early.DistanceError * 2 + 0.25));
             Assert.That(late.VelocityError, Is.LessThan(early.VelocityError * 2 + 2),
                 "Frame-to-frame jitter must not grow with time spent tracking the moving source.");
@@ -987,14 +1040,19 @@ namespace Emas.Tests.Samples
             do
             {
                 yield return null;
-                Assert.That(source.AutomaticAdvance, Is.True, "This phase must retain the running SDK and presentation history.");
+                Assert.That(
+                    source.AutomaticAdvance, Is.True, "This phase must retain the running SDK and presentation history.");
                 Assert.That(spatial.IsInRange, Is.True);
                 Assert.That(origin.GetRequired<Spatial>().IsInRange, Is.True);
                 Assert.That(bird.GetComponentInChildren<View>(), Is.SameAs(view));
                 Assert.That(extrapolation.enabled, Is.False);
-                Assert.That(extrapolation.GetComponent<Spatial>().HasVelocity, Is.True, "Observation smoothing retains the supplied SDK velocity.");
+                Assert.That(
+                    extrapolation.GetComponent<Spatial>().HasVelocity,
+                    Is.True,
+                    "Observation smoothing retains the supplied SDK velocity.");
                 Assert.That(origin.GetRequired<Extrapolation>().enabled, Is.True);
-                maximumDistance = Mathf.Max(maximumDistance, Vector3.Distance(bird.transform.position, origin.transform.position));
+                maximumDistance = Mathf.Max(
+                    maximumDistance, Vector3.Distance(bird.transform.position, origin.transform.position));
                 Assert.That(maximumDistance, Is.LessThan(25),
                     "Turning extrapolation off must not reintroduce speed-dependent smoothing lag or range suppression.");
                 Timestamp sample = spatial.PositionTime.Value;
@@ -1087,7 +1145,8 @@ namespace Emas.Tests.Samples
                 Ghost ghost = (Ghost)entity;
                 ghost.GetRequired<Extrapolation>().enabled = false;
                 ghost.GetRequired<Smoothing>().enabled = false;
-                ghost.GetRequired<Spatial>().ResetPresentation(); // Exact mapping setup deliberately bypasses live-tuning transitions.
+                // Exact mapping setup deliberately bypasses live-tuning transitions.
+                ghost.GetRequired<Spatial>().ResetPresentation();
             }
             realm.Update();
         }
@@ -1126,7 +1185,8 @@ namespace Emas.Tests.Samples
             {
                 Ghost foot = feet[index];
                 Assert.That(foot.GetComponent<Spatial>().AttachedTo, Is.EqualTo(bird.Key));
-                Vector3 offset = Quaternion.Inverse(bird.transform.rotation) * (foot.transform.position - bird.transform.position);
+                Vector3 offset = Quaternion.Inverse(
+                    bird.transform.rotation) * (foot.transform.position - bird.transform.position);
                 Assert.That(Vector3.Distance(offset, new Vector3(index == 0 ? -0.085f : 0.085f, -0.09f, 0.02f)),
                     Is.LessThan(0.0001f));
                 Assert.That(Quaternion.Angle(foot.transform.rotation, bird.transform.rotation), Is.LessThan(0.01f));
@@ -1142,7 +1202,8 @@ namespace Emas.Tests.Samples
 
         private static ProjectionContext FrameContext(Realm realm)
         {
-            Assert.That(SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context), Is.True);
+            Assert.That(
+                SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context), Is.True);
             return context;
         }
 
@@ -1160,7 +1221,9 @@ namespace Emas.Tests.Samples
             Assert.That(frame.HasPosition, Is.True);
             Assert.That(frame.TryToUnityPosition(spatial.Position, out Vector3 expectedPosition), Is.True);
             Assert.That(Vector3.Distance(target.transform.position, expectedPosition), Is.LessThan(0.001f));
-            Assert.That(Quaternion.Angle(target.transform.rotation, frame.ToUnityRotation(spatial.Rotation, GeoPosition.FromEarthCentered(spatial.Position))),
+            Assert.That(
+                Quaternion.Angle(target.transform.rotation,
+                    frame.ToUnityRotation(spatial.Rotation, GeoPosition.FromEarthCentered(spatial.Position))),
                 Is.LessThan(0.01f));
         }
     }

@@ -6,7 +6,8 @@ namespace Emas
     /// <summary>Base class for detecting entities from an external data source.</summary>
     /// <remarks>
     /// Use all detector operations on Unity's main thread. The application handles SDK threading before calling Emas.
-    /// Attach through an Anchor. Detect arrivals and disappearances; Ghost traits read their own mapped inputs. SDK clients remain application-owned.
+    /// Attach through an Anchor. Detect arrivals and disappearances; Ghost traits read their own mapped inputs. SDK clients
+    /// remain application-owned.
     /// </remarks>
     public abstract class PresenceDetector
     {
@@ -44,7 +45,9 @@ namespace Emas
         }
 
         /// <summary>Gets the attached Anchor's Realm, or null while detached.</summary>
-        /// <remarks>Available before OnStart and through OnStop, including while an attached registration is stopped after failure.</remarks>
+        /// <remarks>
+        /// Available before OnStart and through OnStop, including while an attached registration is stopped after failure.
+        /// </remarks>
         /// <value>The owning realm for the current attachment, or null when detached.</value>
         public Realm Realm
         {
@@ -58,7 +61,8 @@ namespace Emas
         /// <value>A positive timeout, or null to disable inactivity expiry, which is the default.</value>
         /// <remarks>
         /// Configure while detached. Uses unscaled real time and marks expired presences missing during the next realm update,
-        /// after queued publications and detector updates. Detect, GetOrCreate and MarkPublished reset the individual presence's deadline.
+        /// after queued publications and detector updates. Detect, GetOrCreate and MarkPublished reset the individual presence's
+        /// deadline.
         /// DisappearanceGracePeriod then determines whether removal is immediate or delayed.
         /// Trait reads do not count as presence activity. Enable only for feeds that confirm continued presence;
         /// arrival/departure-only feeds should leave expiry disabled.
@@ -105,7 +109,8 @@ namespace Emas
             {
                 if (IsAttached || IsInLifecycle)
                 {
-                    throw new InvalidOperationException("Configure disappearance grace before attaching the detector to an anchor.");
+                    throw new InvalidOperationException(
+                        "Configure disappearance grace before attaching the detector to an anchor.");
                 }
 
                 if (value < TimeSpan.Zero)
@@ -173,7 +178,9 @@ namespace Emas
             }
         }
 
-        /// <summary>Gets the anchor, source and operation associated with LastError, or null when no error is recorded.</summary>
+        /// <summary>
+        /// Gets the anchor, source and operation associated with LastError, or null when no error is recorded.
+        /// </summary>
         /// <remarks>
         /// Emas includes the kind and entity ID when known. Captured with the primary error and cleared
         /// before each attachment attempt; cleanup and stale registrations cannot replace that context.
@@ -422,7 +429,8 @@ namespace Emas
 
         /// <summary>Starts one attachment; acquire presence subscriptions and detect existing entities here.</summary>
         /// <remarks>
-        /// OnStop follows even when startup throws. Undo partial external subscriptions before throwing if cleanup cannot access them.
+        /// OnStop follows even when startup throws. Undo partial external subscriptions before throwing if cleanup cannot access
+        /// them.
         /// </remarks>
         protected virtual void OnStart()
         {
@@ -444,12 +452,18 @@ namespace Emas
         {
         }
 
-        /// <summary>Creates or refreshes a detected entity's stable Presence and initializes its configured Ghost traits.</summary>
+        /// <summary>
+        /// Creates or refreshes a detected entity's stable Presence and initializes its configured Ghost traits.
+        /// </summary>
         /// <param name="entityId">The stable SDK entity ID.</param>
         /// <param name="kind">The detected kind.</param>
         /// <param name="name">The display label; null retains an existing label or uses the entity ID for a new root.</param>
-        /// <param name="variant">The appearance; null retains an existing value, and Variant.None selects blueprint fallback.</param>
-        /// <param name="capabilities">Interface types advertised by the SDK; null retains the current set, and an empty sequence clears it.</param>
+        /// <param name="variant">
+        /// The appearance; null retains an existing value, and Variant.None selects blueprint fallback.
+        /// </param>
+        /// <param name="capabilities">
+        /// Interface types advertised by the SDK; null retains the current set, and an empty sequence clears it.
+        /// </param>
         /// <param name="source">An optional application proxy or SDK object, retained weakly on Presence.
         /// Null preserves the existing source. A different source reruns the initializer.</param>
         /// <returns>The stable realm-owned presence handle.</returns>
@@ -460,8 +474,12 @@ namespace Emas
         /// only its entity unavailable with Presence.LastError retained. Further reports update metadata without
         /// rerunning it. Correct the code and start a new attachment to rebuild its bindings.
         /// </remarks>
-        /// <exception cref="ArgumentException">An identity is invalid, or a capability is null or is not an interface type.</exception>
-        /// <exception cref="InvalidOperationException">The detector is inactive, another detector owns the identity, or the root type is incompatible.</exception>
+        /// <exception cref="ArgumentException">
+        /// An identity is invalid, or a capability is null or is not an interface type.
+        /// </exception>
+        /// <exception cref="InvalidOperationException">
+        /// The detector is inactive, another detector owns the identity, or the root type is incompatible.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The owning anchor or realm was disposed.</exception>
         protected Presence Detect(string entityId, Kind kind, string name = null, Variant? variant = null,
             IEnumerable<Type> capabilities = null, object source = null)
@@ -482,8 +500,10 @@ namespace Emas
         /// <param name="variant">The appearance; null retains an existing value, and None clears it.</param>
         /// <returns>The stable ghost component.</returns>
         /// <remarks>
-        /// Call on Unity's main thread while this source is active. Complete data before a lifecycle or dispatched callback returns.
-        /// A new or unavailable ghost obtained outside those callbacks becomes available on the next realm update; finish its data first.
+        /// Call on Unity's main thread while this source is active. Complete data before a lifecycle or dispatched callback
+        /// returns.
+        /// A new or unavailable ghost obtained outside those callbacks becomes available on the next realm update; finish its
+        /// data first.
         /// A compatible replacement reuses the root; an incompatible ghost type is rejected.
         /// Each successful call records activity for InactivityTimeout, including partial data publications.
         /// </remarks>
@@ -505,8 +525,10 @@ namespace Emas
         /// <param name="name">The source display name, or null to retain the current name.</param>
         /// <returns>The stable ghost component.</returns>
         /// <remarks>
-        /// Call on Unity's main thread while this source is active. Complete data before a lifecycle or dispatched callback returns.
-        /// A new or unavailable ghost obtained outside those callbacks becomes available on the next realm update; finish its data first.
+        /// Call on Unity's main thread while this source is active. Complete data before a lifecycle or dispatched callback
+        /// returns.
+        /// A new or unavailable ghost obtained outside those callbacks becomes available on the next realm update; finish its
+        /// data first.
         /// A compatible replacement reuses the root; an incompatible ghost type is rejected.
         /// Each successful call records activity for InactivityTimeout, including partial data publications.
         /// </remarks>
@@ -535,7 +557,9 @@ namespace Emas
         /// </remarks>
         /// <exception cref="InvalidOperationException">The source is inactive.</exception>
         /// <exception cref="ArgumentNullException">The ghost is null.</exception>
-        /// <exception cref="ArgumentException">The ghost is removed, belongs to another source, or was not claimed by this attachment.</exception>
+        /// <exception cref="ArgumentException">
+        /// The ghost is removed, belongs to another source, or was not claimed by this attachment.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The owning anchor or realm was disposed.</exception>
         protected void MarkPublished(IGhost ghost)
         {
@@ -552,7 +576,8 @@ namespace Emas
         /// <param name="kind">The ghost kind.</param>
         /// <param name="entityId">The source entity ID.</param>
         /// <remarks>
-        /// Unknown IDs and inactive registrations are ignored. The Realm hides the presence immediately and removes it after DisappearanceGracePeriod.
+        /// Unknown IDs and inactive registrations are ignored. The Realm hides the presence immediately and removes it after
+        /// DisappearanceGracePeriod.
         /// </remarks>
         /// <exception cref="ObjectDisposedException">The active attachment's anchor or realm has been disposed.</exception>
         protected void Disappear(Kind kind, string entityId)
@@ -570,7 +595,8 @@ namespace Emas
         /// Call only on Unity's main thread. This defers work; it does not transfer work between threads.
         /// Stopped/detached calls are ignored; actions queued during an update wait until a later update.
         /// Up to 256 queued actions run per update across the realm.
-        /// For SDK callbacks, use CaptureDispatcher to reject calls retained from a previous attachment; release subscriptions in OnStop.
+        /// For SDK callbacks, use CaptureDispatcher to reject calls retained from a previous attachment; release subscriptions
+        /// in OnStop.
         /// </remarks>
         protected void Dispatch(Action action)
         {
@@ -585,7 +611,8 @@ namespace Emas
         /// <summary>Captures a dispatcher bound to this source's current attachment.</summary>
         /// <returns>A callback that queues work while this attachment remains active and ignores calls after it ends.</returns>
         /// <remarks>
-        /// Capture during OnStart and pass the returned callback to an external subscription. Invoke it only on Unity's main thread.
+        /// Capture during OnStart and pass the returned callback to an external subscription. Invoke it only on Unity's main
+        /// thread.
         /// Queued actions run during a later realm update, subject to the realm's dispatch budget.
         /// This does not transfer work from background threads.
         /// </remarks>

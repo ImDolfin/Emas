@@ -7,7 +7,8 @@ namespace Emas
     /// <summary>Owns one automatically updated realm and the configured anchors beneath this GameObject.</summary>
     /// <remarks>
     /// Add AnchorSetup components to this prefab or its children. Each anchor has one detector provider.
-    /// Realm manifestation blueprints map each Kind for every anchor in this realm. This component owns its realm; it never changes Realm.Default.
+    /// Realm manifestation blueprints map each Kind for every anchor in this realm. This component owns its realm; it never
+    /// changes Realm.Default.
     /// Disable it to stop sources and remove all owned ghosts and views. Direct Realm construction
     /// and manual Update calls remain available independently.
     /// </remarks>
@@ -20,13 +21,19 @@ namespace Emas
         [SerializeField]
         private ManifestationBlueprint[] _blueprints = new ManifestationBlueprint[0];
 
-        [Tooltip("Automatically request configured views for available Ghosts in every Anchor. Turning this off stops automatic requests; existing views remain until explicitly released.")]
+        [Tooltip(
+            "Automatically request configured views for available Ghosts in every Anchor. "
+            + "Turning this off stops automatic requests; existing views remain until explicitly released.")]
         [SerializeField]
         private bool _automaticViews = true;
-        [Tooltip("Use buffering, extrapolation and smoothing only within this Realm's processing radius. Farther Ghosts project their latest raw pose and remain subject to the separate view distance.")]
+        [Tooltip(
+            "Use buffering, extrapolation and smoothing only within this Realm's processing radius. "
+            + "Farther Ghosts project their latest raw pose and remain subject to the separate view distance.")]
         [SerializeField]
         private bool _limitPoseProcessing;
-        [Tooltip("Positive processing radius in shared source units, or metres in Geographic space. Applies to every Anchor. The followed reference retains its normal pose processing.")]
+        [Tooltip(
+            "Positive processing radius in shared source units, or metres in Geographic space. Applies to every Anchor. "
+            + "The followed reference retains its normal pose processing.")]
         [Min(0)]
         [SerializeField]
         private double _poseProcessingDistance = 1000;
@@ -80,11 +87,14 @@ namespace Emas
 
         /// <summary>Starts an isolated realm from the active child anchor and reference-frame settings.</summary>
         /// <remarks>
-        /// Called automatically on the first Update after enabling in Play Mode, after providers have enabled. It may also be called explicitly while enabled.
+        /// Called automatically on the first Update after enabling in Play Mode, after providers have enabled. It may also be
+        /// called explicitly while enabled.
         /// Each anchor's provider supplies a detached detector per start; component providers can reuse their detector.
         /// StopRealm or disabling releases the realm. A startup failure disposes the partially configured realm.
         /// </remarks>
-        /// <exception cref="InvalidOperationException">The setup is disabled, already running, invalid, or stopped during source startup.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The setup is disabled, already running, invalid, or stopped during source startup.
+        /// </exception>
         public void StartRealm()
         {
             // Check the scene setup before callbacks can see a Realm that is not fully configured.
@@ -278,7 +288,8 @@ namespace Emas
         /// <returns>A configuration error, or null when the settings are valid.</returns>
         internal string GetPresentationError()
         {
-            if ((PoseProcessingDistance.HasValue && (!SpatialMath.IsFinite(PoseProcessingDistance.Value) || PoseProcessingDistance.Value <= 0)))
+            if ((PoseProcessingDistance.HasValue
+                && (!SpatialMath.IsFinite(PoseProcessingDistance.Value) || PoseProcessingDistance.Value <= 0)))
             {
                 return "The Realm pose processing distance must be positive and finite.";
             }
@@ -293,7 +304,8 @@ namespace Emas
             // Ignore old enable callbacks while starting, changing owners or attaching another source.
             Realm realm = _realm;
             if (realm == null || _starting || !isActiveAndEnabled || !setup.isActiveAndEnabled
-                || !setup.WantsAttachment || setup.Owner() != this || setup.AttachmentOwner != null || _attachedAnchors.Contains(setup))
+                || !setup.WantsAttachment
+                || setup.Owner() != this || setup.AttachmentOwner != null || _attachedAnchors.Contains(setup))
             {
                 return;
             }
@@ -346,7 +358,8 @@ namespace Emas
             // Apply only authored changes. Repaints and unrelated edits must preserve
             // direct changes made through the live Realm and ReferenceFrame APIs.
             double? processing = PoseProcessingDistance;
-            if (_appliedPoseProcessingDistance != processing && (!processing.HasValue || (SpatialMath.IsFinite(processing.Value) && processing.Value > 0)))
+            if (_appliedPoseProcessingDistance != processing
+                && (!processing.HasValue || (SpatialMath.IsFinite(processing.Value) && processing.Value > 0)))
             {
                 SpatialSetup.For(realm).ProcessingDistance = processing;
                 _appliedPoseProcessingDistance = processing;
@@ -413,7 +426,8 @@ namespace Emas
                 attached = false;
                 foreach (AnchorSetup candidate in ActiveAnchors())
                 {
-                    if (candidate != null && candidate.isActiveAndEnabled && candidate.WantsAttachment && candidate.Owner() == this
+                    if (candidate != null && candidate.isActiveAndEnabled
+                        && candidate.WantsAttachment && candidate.Owner() == this
                         && candidate.AttachmentOwner == null && !_attachedAnchors.Contains(candidate))
                     {
                         AttachAnchor(candidate, realm, lifetime, validate);

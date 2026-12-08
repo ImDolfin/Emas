@@ -70,7 +70,9 @@ namespace Emas
                     Destroy(record);
                     if (record.Appearances.HasManifestationPrefab)
                     {
-                        Debug.LogWarning("No Emas view prefab resolves for ghost " + record.Key + " with variant '" + record.Ghost.Variant + "'.");
+                        Debug.LogWarning(
+                            "No Emas view prefab resolves for ghost " + record.Key
+                            + " with variant '" + record.Ghost.Variant + "'.");
                     }
 
                     return;

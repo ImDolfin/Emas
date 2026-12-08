@@ -49,7 +49,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Trait diagnostics identify the anchor, unlabeled detector, operation and entity, retaining the original exception and label.
+        /// Trait diagnostics identify the anchor, unlabeled detector, operation and entity, retaining the original exception and
+        /// label.
         /// </summary>
         [Test]
         public void TraitFailure_IdentifiesOperationAndEntity()
@@ -67,7 +68,9 @@ namespace Emas.Tests
             Assert.That(presence.LastError, Is.SameAs(failure));
             Assert.That(presence.Root.LastError, Is.SameAs(failure));
             Assert.That(presence.LastErrorContext, Does.Contain("anchor 'vehicles'").And.Contain("source 'ArrivalDetector'"));
-            Assert.That(presence.LastErrorContext, Does.Contain("operation 'Update traits'").And.Contain("kind 'car'").And.Contain("entity '42'"));
+            Assert.That(
+                presence.LastErrorContext,
+                Does.Contain("operation 'Update traits'").And.Contain("kind 'car'").And.Contain("entity '42'"));
             Assert.That(source.IsActive, Is.True);
             Assert.That(source.LastError, Is.Null);
             // Changing the name later must not change the saved error details.
@@ -78,7 +81,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// A detector lifecycle failure still stops its attachment, preserves primary context through cleanup and clears on restart.
+        /// A detector lifecycle failure still stops its attachment, preserves primary context through cleanup and clears on
+        /// restart.
         /// </summary>
         [Test]
         public void Cleanup_PreservesPrimaryContextAndRestartClearsIt()

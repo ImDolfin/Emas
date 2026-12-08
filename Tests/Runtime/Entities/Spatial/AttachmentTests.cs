@@ -57,7 +57,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Parts discovered before their parents retain tracking, resolve chains before presentation, and survive parent replacement.
+        /// Parts discovered before their parents retain tracking, resolve chains before presentation, and survive parent
+        /// replacement.
         /// </summary>
         [Test]
         public void LateParent_ResolvesChainsAndRecoversAfterRediscovery()
@@ -134,7 +135,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Attachment ignores independently timed absolute packets around a moving geographic reference and detaches to the newest pose.
+        /// Attachment ignores independently timed absolute packets around a moving geographic reference and detaches to the
+        /// newest pose.
         /// </summary>
         [Test]
         public void GeographicReference_AttachmentOverridesPacketsAndDetachResumesLatestPose()
@@ -203,7 +205,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Cyclic attachment suppresses the cycle and its descendants without stopping tracking, and breaking it restores placement.
+        /// Cyclic attachment suppresses the cycle and its descendants without stopping tracking, and breaking it restores
+        /// placement.
         /// </summary>
         [Test]
         public void AttachmentCycle_HidesDependentsAndRecoversWhenBroken()
@@ -246,7 +249,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Invalid requests preserve a pending attachment, and cancelling it needs an absolute position before presentation can resume.
+        /// Invalid requests preserve a pending attachment, and cancelling it needs an absolute position before presentation can
+        /// resume.
         /// </summary>
         [Test]
         public void InvalidAttachment_PreservesPendingTargetAndDetachWaitsForAbsolutePose()

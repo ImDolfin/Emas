@@ -13,9 +13,15 @@ namespace Emas.Tests
         public void EarthCenteredConversion_MapsKnownLocationsAndRecoversGlobalPositions()
         {
             // Check known points on the equator and at the poles before testing conversion back and forth.
-            Assert.That(Double3.Distance(new GeoPosition(0, 0, 10).ToEarthCentered(), new Double3(6378147, 0, 0)), Is.LessThan(1e-8));
-            Assert.That(Double3.Distance(new GeoPosition(0, 90, 0).ToEarthCentered(), new Double3(0, 6378137, 0)), Is.LessThan(1e-8));
-            Assert.That(Double3.Distance(new GeoPosition(90, 0, 0).ToEarthCentered(), new Double3(0, 0, 6356752.314245179)), Is.LessThan(1e-8));
+            Assert.That(
+                Double3.Distance(new GeoPosition(0, 0, 10).ToEarthCentered(), new Double3(6378147, 0, 0)),
+                Is.LessThan(1e-8));
+            Assert.That(
+                Double3.Distance(new GeoPosition(0, 90, 0).ToEarthCentered(), new Double3(0, 6378137, 0)),
+                Is.LessThan(1e-8));
+            Assert.That(
+                Double3.Distance(new GeoPosition(90, 0, 0).ToEarthCentered(), new Double3(0, 0, 6356752.314245179)),
+                Is.LessThan(1e-8));
             GeoPosition pole = GeoPosition.FromEarthCentered(new Double3(0, 0, -6356762.314245179));
             Assert.That(pole.LatitudeDegrees, Is.EqualTo(-90));
             Assert.That(pole.LongitudeDegrees, Is.Zero);
@@ -37,7 +43,10 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>ENU motion vectors rotate at their explicit tangent origin without translation, height dependence or an east/up/north axis swap.</summary>
+        /// <summary>
+        /// ENU motion vectors rotate at their explicit tangent origin without translation, height dependence or an east/up/north
+        /// axis swap.
+        /// </summary>
         [Test]
         public void EarthCenteredVectors_RotateEastNorthUpAtTheSuppliedOrigin()
         {
@@ -61,7 +70,9 @@ namespace Emas.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => new GeoPosition(0, 45, 0).ToEarthCenteredVector(extreme));
         }
 
-        /// <summary>Serialized geographic values retain their units and format independently of the application's culture.</summary>
+        /// <summary>
+        /// Serialized geographic values retain their units and format independently of the application's culture.
+        /// </summary>
         [Test]
         public void Serialization_RetainsGeographicCoordinates()
         {
@@ -80,7 +91,9 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Invalid WGS84 readings and undefined Earth-center conversions fail before they can enter projection.</summary>
+        /// <summary>
+        /// Invalid WGS84 readings and undefined Earth-center conversions fail before they can enter projection.
+        /// </summary>
         [Test]
         public void InvalidReadings_AreRejectedIncludingSerializedInput()
         {

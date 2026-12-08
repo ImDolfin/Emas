@@ -49,7 +49,9 @@ namespace Emas
         /// <param name="seconds">Finite SDK time whose whole seconds fit in a signed 64-bit integer.</param>
         /// <returns>The whole-second and fractional-nanosecond representation, truncating sub-nanosecond precision.</returns>
         /// <remarks>For large epochs, use the constructor to preserve the original nanosecond precision.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The time is nonfinite or outside the supported whole-second range.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The time is nonfinite or outside the supported whole-second range.
+        /// </exception>
         public static Timestamp FromSeconds(double seconds)
         {
             if (!SpatialMath.IsFinite(seconds) || seconds < long.MinValue || seconds >= MaximumExclusiveSeconds)
@@ -63,7 +65,9 @@ namespace Emas
             return new Timestamp(whole, Math.Min(nanos, NanosecondsPerSecond - 1U));
         }
 
-        /// <summary>Returns elapsed seconds since another sample, subtracting integer seconds before converting to doubles.</summary>
+        /// <summary>
+        /// Returns elapsed seconds since another sample, subtracting integer seconds before converting to doubles.
+        /// </summary>
         /// <param name="other">The sample time to subtract, in the same SDK clock.</param>
         /// <returns>The signed elapsed seconds; negative when this timestamp precedes the supplied timestamp.</returns>
         public double ElapsedSince(Timestamp other)

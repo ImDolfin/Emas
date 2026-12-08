@@ -7,31 +7,52 @@ namespace Emas
     {
         /// <summary>Gets the desired world translation.</summary>
         /// <value>Double-precision Unity-space coordinates.</value>
-        internal Double3 Position { get; }
+        internal Double3 Position
+        {
+            get;
+        }
 
         /// <summary>Gets the desired world attitude.</summary>
         /// <value>The composed normalized quaternion.</value>
-        internal Quaternion Rotation { get; }
+        internal Quaternion Rotation
+        {
+            get;
+        }
 
         /// <summary>Gets whether a position channel exists.</summary>
         /// <value>True when the source supplies a position.</value>
-        internal bool HasPosition { get; }
+        internal bool HasPosition
+        {
+            get;
+        }
 
         /// <summary>Gets whether orientation should be written.</summary>
         /// <value>False preserves the existing scene orientation.</value>
-        internal bool HasRotation { get; }
+        internal bool HasRotation
+        {
+            get;
+        }
 
         /// <summary>Gets whether presentation is permitted.</summary>
         /// <value>False for missing sources, invalid bases, cycles or out-of-range poses.</value>
-        internal bool Visible { get; }
+        internal bool Visible
+        {
+            get;
+        }
 
         /// <summary>Gets whether the buffered observation satisfies the current projection and range.</summary>
         /// <value>False resets processing whose accepted input cannot currently be presented.</value>
-        internal bool ObservationVisible { get; }
+        internal bool ObservationVisible
+        {
+            get;
+        }
 
         /// <summary>Gets the sampled ownership revision.</summary>
         /// <value>The revision checked again immediately before writing.</value>
-        internal long SourceVersion { get; }
+        internal long SourceVersion
+        {
+            get;
+        }
 
         /// <summary>Creates a completed presentation result.</summary>
         /// <param name="position">The composed world position.</param>

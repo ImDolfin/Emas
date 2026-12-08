@@ -20,9 +20,12 @@ namespace Emas.Tests
             Assert.That(frame.HasPosition, Is.False);
             Assert.That(ProjectionTestValues.Manual(frame).HasPosition, Is.False);
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(default(Double3), out Vector3 unused), Is.False);
-            Assert.Throws<InvalidOperationException>(() => ProjectionTestValues.Manual(frame).ToSimulationPosition(Vector3.zero));
-            Assert.Throws<InvalidOperationException>(() => ProjectionTestValues.Manual(frame).ToUnityRotation(Quaternion.identity));
-            Assert.Throws<InvalidOperationException>(() => ProjectionTestValues.Manual(frame).ToSimulationRotation(Quaternion.identity));
+            Assert.Throws<InvalidOperationException>(
+                () => ProjectionTestValues.Manual(frame).ToSimulationPosition(Vector3.zero));
+            Assert.Throws<InvalidOperationException>(
+                () => ProjectionTestValues.Manual(frame).ToUnityRotation(Quaternion.identity));
+            Assert.Throws<InvalidOperationException>(
+                () => ProjectionTestValues.Manual(frame).ToSimulationRotation(Quaternion.identity));
             Assert.Throws<InvalidOperationException>(() => ProjectionTestValues.Manual(frame).DistanceTo(default));
         }
 
@@ -43,13 +46,19 @@ namespace Emas.Tests
 
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(entity, out Vector3 unity), Is.True);
             Assert.That(Vector3.Distance(unity, new Vector3(0.5f, 8.75f, 27.25f)), Is.LessThan(0.00001f));
-            Assert.That(Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), entity), Is.LessThan(0.001d));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), entity),
+                Is.LessThan(0.001d));
             // Apply the reference and scene rotations in the same order for position and attitude.
             Quaternion projectedRotation = ProjectionTestValues.Manual(frame).ToUnityRotation(entityRotation);
             Quaternion expectedRotation = frame.UnityRotation * Quaternion.Inverse(frame.Rotation) * entityRotation;
             Assert.That(Quaternion.Angle(projectedRotation, expectedRotation), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(projectedRotation), entityRotation), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(frame.Rotation), frame.UnityRotation), Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(projectedRotation), entityRotation),
+                Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(frame.Rotation), frame.UnityRotation),
+                Is.LessThan(0.05f));
         }
 
         /// <summary>
@@ -66,14 +75,20 @@ namespace Emas.Tests
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(new Double3(2, 3, 5), out Vector3 enu), Is.True);
             Assert.That(enu, Is.EqualTo(new Vector3(2, 5, 3)));
             Quaternion sourceTurn = Quaternion.AngleAxis(90, Vector3.forward);
-            Assert.That(Vector3.Distance(ProjectionTestValues.Manual(frame).ToUnityRotation(sourceTurn) * Vector3.forward, Vector3.left),
+            Assert.That(
+                Vector3.Distance(
+                    ProjectionTestValues.Manual(frame).ToUnityRotation(sourceTurn) * Vector3.forward,
+                    Vector3.left),
                 Is.LessThan(0.0001f));
 
             // Try the same values with NED axes. Changing the axes also changes the positive turn direction.
             frame.Coordinates = CoordinateSystem.NorthEastDown;
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(new Double3(2, 3, 5), out Vector3 ned), Is.True);
             Assert.That(ned, Is.EqualTo(new Vector3(3, -5, 2)));
-            Assert.That(Vector3.Distance(ProjectionTestValues.Manual(frame).ToUnityRotation(sourceTurn) * Vector3.forward, Vector3.right),
+            Assert.That(
+                Vector3.Distance(
+                    ProjectionTestValues.Manual(frame).ToUnityRotation(sourceTurn) * Vector3.forward,
+                    Vector3.right),
                 Is.LessThan(0.0001f));
 
             // Combine turns on all three axes to check every axis direction and sign.
@@ -81,13 +96,20 @@ namespace Emas.Tests
                 * Quaternion.AngleAxis(40, Vector3.up) * Quaternion.AngleAxis(50, Vector3.forward);
             Quaternion expected = Quaternion.AngleAxis(-30, Vector3.forward)
                 * Quaternion.AngleAxis(-40, Vector3.right) * Quaternion.AngleAxis(50, Vector3.up);
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(source), expected), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), source), Is.LessThan(0.05f));
-            Assert.That(Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(ned), new Double3(2, 3, 5)), Is.LessThan(0.00001d));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(source), expected),
+                Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), source),
+                Is.LessThan(0.05f));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(ned), new Double3(2, 3, 5)),
+                Is.LessThan(0.00001d));
         }
 
         /// <summary>
-        /// Serialized custom axes compose with reference placement and use live handedness changes without losing large-origin precision.
+        /// Serialized custom axes compose with reference placement and use live handedness changes without losing large-origin
+        /// precision.
         /// </summary>
         [Test]
         public void SerializedCustomCoordinates_RoundTripReferenceAndUnityPlacement()
@@ -105,14 +127,22 @@ namespace Emas.Tests
             Double3 source = frame.Position + new Double3(20.25d, 4.5d, -2.75d);
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(source, out Vector3 unity), Is.True);
             Assert.That(Vector3.Distance(unity, new Vector3(25.25f, 10.5f, 4.25f)), Is.LessThan(0.0001f));
-            Assert.That(Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), source), Is.LessThan(0.001d));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), source),
+                Is.LessThan(0.001d));
 
             // Check rotation separately from position to catch a wrong quaternion sign.
             Quaternion sourceRotation = frame.Rotation * Quaternion.AngleAxis(90, Vector3.forward);
             Quaternion expected = frame.UnityRotation * Quaternion.AngleAxis(-90, Vector3.right);
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(sourceRotation), expected), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), sourceRotation), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(frame.Rotation), frame.UnityRotation), Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(sourceRotation), expected),
+                Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), sourceRotation),
+                Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(frame.Rotation), frame.UnityRotation),
+                Is.LessThan(0.05f));
 
             // Replacing a deserialized convention must update its inverse and
             // reflection sign as well as its forward position mapping.
@@ -122,11 +152,17 @@ namespace Emas.Tests
             frame.UnityRotation = Quaternion.identity;
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(source, out unity), Is.True);
             Assert.That(Vector3.Distance(unity, new Vector3(7.75f, 26.25f, 11.5f)), Is.LessThan(0.0001f));
-            Assert.That(Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), source), Is.LessThan(0.001d));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), source),
+                Is.LessThan(0.001d));
             sourceRotation = Quaternion.AngleAxis(90, Vector3.right);
             expected = Quaternion.AngleAxis(-90, Vector3.up);
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(sourceRotation), expected), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), sourceRotation), Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(sourceRotation), expected),
+                Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), sourceRotation),
+                Is.LessThan(0.05f));
         }
 
         /// <summary>
@@ -147,11 +183,17 @@ namespace Emas.Tests
             Double3 source = frame.Position + new Double3(3, 4, 5);
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(source, out Vector3 unity), Is.True);
             Assert.That(Vector3.Distance(unity, new Vector3(10, 10, 10)), Is.LessThan(0.0001f));
-            Assert.That(Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), source), Is.LessThan(0.0001d));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Manual(frame).ToSimulationPosition(unity), source),
+                Is.LessThan(0.0001d));
 
             Quaternion expected = frame.UnityRotation * Quaternion.AngleAxis(90, Vector3.up);
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(frame.Rotation), expected), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), frame.Rotation), Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(frame.Rotation), expected),
+                Is.LessThan(0.05f));
+            Assert.That(
+                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected), frame.Rotation),
+                Is.LessThan(0.05f));
         }
 
         /// <summary>
@@ -167,7 +209,11 @@ namespace Emas.Tests
             frame.Coordinates = CoordinateSystem.NorthEastDown;
 
             Assert.That(frame.MaxDistance, Is.EqualTo(5d));
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(frame.Position + new Double3(3d, 4d, 0d), out Vector3 boundary), Is.True);
+            Assert.That(
+                ProjectionTestValues.Manual(frame).TryToUnityPosition(
+                    frame.Position + new Double3(3d, 4d, 0d),
+                    out Vector3 boundary),
+                Is.True);
             Assert.That(boundary, Is.EqualTo(new Vector3(504f, 600f, 703f)));
             Double3 outside = frame.Position + new Double3(3d, 4.25d, 0d);
             Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(outside, out Vector3 unused), Is.False);
@@ -187,9 +233,13 @@ namespace Emas.Tests
             ReferenceFrame frame = new ReferenceFrame();
             frame.Position = default;
 
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(new Double3(1e100, 0d, 0d), out Vector3 unused), Is.False);
+            Assert.That(
+                ProjectionTestValues.Manual(frame).TryToUnityPosition(new Double3(1e100, 0d, 0d), out Vector3 unused),
+                Is.False);
             frame.Position = new Double3(-double.MaxValue, 0d, 0d);
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(new Double3(double.MaxValue, 0d, 0d), out unused), Is.False);
+            Assert.That(
+                ProjectionTestValues.Manual(frame).TryToUnityPosition(new Double3(double.MaxValue, 0d, 0d), out unused),
+                Is.False);
         }
 
         /// <summary>
@@ -213,7 +263,8 @@ namespace Emas.Tests
             Assert.That(frame.Rotation, Is.EqualTo(Quaternion.identity));
             Assert.That(frame.UnityRotation, Is.EqualTo(Quaternion.identity));
             frame.Position = default;
-            Assert.Throws<ArgumentOutOfRangeException>(() => ProjectionTestValues.Manual(frame).ToSimulationPosition(new Vector3(0f, 0f, float.PositiveInfinity)));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => ProjectionTestValues.Manual(frame).ToSimulationPosition(new Vector3(0f, 0f, float.PositiveInfinity)));
             Assert.Throws<ArgumentOutOfRangeException>(() => ProjectionTestValues.Manual(frame).ToUnityRotation(default));
             Assert.Throws<ArgumentOutOfRangeException>(() => ProjectionTestValues.Manual(frame).ToSimulationRotation(default));
         }

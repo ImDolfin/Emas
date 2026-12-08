@@ -77,7 +77,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Lookup refuses an ambiguous contract, required access identifies both matching components, and removal resolves the remaining provider.
+        /// Lookup refuses an ambiguous contract, required access identifies both matching components, and removal resolves the
+        /// remaining provider.
         /// This prevents prefab composition from silently selecting the wrong application component.
         /// </summary>
         [Test]
@@ -92,7 +93,9 @@ namespace Emas.Tests
                 SecondPart second = ghost.gameObject.AddComponent<SecondPart>();
                 realm.Update();
 
-                LogAssert.Expect(LogType.Error, new Regex(Regex.Escape(ghost.Key.ToString()) + ".*" + Regex.Escape(typeof(IPart).FullName)));
+                LogAssert.Expect(
+                    LogType.Error,
+                    new Regex(Regex.Escape(ghost.Key.ToString()) + ".*" + Regex.Escape(typeof(IPart).FullName)));
                 Assert.That(ghost.TryGet<IPart>(out IPart part), Is.False);
                 Assert.That(part, Is.Null);
                 InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => ghost.GetRequired<IPart>());
@@ -108,7 +111,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Required lookup diagnoses missing composition, resolves disabled root providers and observes unique component additions and replacements while inactive.
+        /// Required lookup diagnoses missing composition, resolves disabled root providers and observes unique component
+        /// additions and replacements while inactive.
         /// </summary>
         [Test]
         public void GetRequired_ReturnsProviderOrIdentifiesMissingContract()
@@ -184,7 +188,8 @@ namespace Emas.Tests
                 child.transform.SetParent(concrete.transform, false);
                 PipelineArticulationTrait childTrait = child.AddComponent<PipelineArticulationTrait>();
                 Assert.That(childTrait.Ghost, Is.Null);
-                InvalidOperationException missing = Assert.Throws<InvalidOperationException>(() => ghost.Trait<PipelineArticulationTrait>());
+                InvalidOperationException missing = Assert.Throws<InvalidOperationException>(
+                    () => ghost.Trait<PipelineArticulationTrait>());
                 Assert.That(missing.Message, Does.Contain(ghost.Key.ToString()).And.Contain("found 0 matching root components"));
                 Ghost childGhost = child.AddComponent<Ghost>();
                 Assert.That(childGhost.Anchor, Is.Null);
@@ -215,8 +220,11 @@ namespace Emas.Tests
 
                 // Lookup should work again after removing the duplicate component.
                 PipelineActionTrait duplicate = concrete.gameObject.AddComponent<PipelineActionTrait>();
-                LogAssert.Expect(LogType.Error, new Regex(Regex.Escape(ghost.Key.ToString()) + ".*" + Regex.Escape(typeof(PipelineActionTrait).FullName)));
-                InvalidOperationException ambiguous = Assert.Throws<InvalidOperationException>(() => ghost.Trait<PipelineActionTrait>());
+                LogAssert.Expect(
+                    LogType.Error,
+                    new Regex(Regex.Escape(ghost.Key.ToString()) + ".*" + Regex.Escape(typeof(PipelineActionTrait).FullName)));
+                InvalidOperationException ambiguous = Assert.Throws<InvalidOperationException>(
+                    () => ghost.Trait<PipelineActionTrait>());
                 Assert.That(ambiguous.Message, Does.Contain(ghost.Key.ToString()).And.Contain("found 2 matching root components")
                     .And.Contain(typeof(PipelineActionTrait).FullName));
                 UnityEngine.Object.DestroyImmediate(duplicate);

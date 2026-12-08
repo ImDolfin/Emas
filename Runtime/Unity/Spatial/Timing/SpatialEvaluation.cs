@@ -12,19 +12,31 @@ namespace Emas
 
         /// <summary>Gets the shared aligned clock capture.</summary>
         /// <value>The same tick for every source in one presentation pass.</value>
-        public SpatialTick Tick { get; }
+        public SpatialTick Tick
+        {
+            get;
+        }
 
         /// <summary>Gets the requested source timestamp after playback selection.</summary>
         /// <value>The common presentation timestamp, or null before timed input.</value>
-        public Timestamp? RequestedTime { get; }
+        public Timestamp? RequestedTime
+        {
+            get;
+        }
 
         /// <summary>Gets the source coordinate conventions for this evaluation.</summary>
         /// <value>The input's declared basis, independent of any tracking host.</value>
-        public SpatialInputContext Input { get; }
+        public SpatialInputContext Input
+        {
+            get;
+        }
 
         /// <summary>Gets the deliberate buffered playback interval.</summary>
         /// <value>Nonnegative seconds selected by a playback strategy; zero for immediate playback.</value>
-        public float PlaybackDelay { get; }
+        public float PlaybackDelay
+        {
+            get;
+        }
 
         /// <summary>Gets whether source-clock alignment is available.</summary>
         /// <value>True when timed observations establish a shared source target.</value>
@@ -32,11 +44,17 @@ namespace Emas
 
         /// <summary>Gets whether explicit playback selection can require sampling older peer history.</summary>
         /// <value>True for buffered or explicitly retargeted playback.</value>
-        public bool HasManualPrediction { get; }
+        public bool HasManualPrediction
+        {
+            get;
+        }
 
         /// <summary>Gets whether this input should copy raw data outside the processing radius.</summary>
         /// <value>True bypasses filtering, buffering, prediction and smoothing for this input.</value>
-        public bool BypassProcessing { get; }
+        public bool BypassProcessing
+        {
+            get;
+        }
 
         /// <summary>Creates an evaluation from an already aligned source tick.</summary>
         /// <param name="tick">The captured clock tick.</param>

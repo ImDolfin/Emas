@@ -26,7 +26,9 @@ namespace Emas.Editor
 
         /// <summary>Gets the icon and tooltip shown in Unity's Scene tools menu.</summary>
         /// <value>The built-in transform icon labelled as the Emas pose comparison tool.</value>
-        public override GUIContent toolbarIcon => new GUIContent(EditorGUIUtility.IconContent("TransformTool").image, "Emas pose comparison");
+        public override GUIContent toolbarIcon => new GUIContent(
+            EditorGUIUtility.IconContent("TransformTool").image,
+            "Emas pose comparison");
 
         /// <summary>Gets the shared passive pose tool.</summary>
         internal static PoseTool Instance
@@ -173,7 +175,9 @@ namespace Emas.Editor
             CollectGhosts();
             if (_ghosts.Count == 0)
             {
-                EditorGUILayout.HelpBox("Select a Ghost or one of its view objects, Pin keeps the comparison when selection changes.", MessageType.Info);
+                EditorGUILayout.HelpBox(
+                    "Select a Ghost or one of its view objects, Pin keeps the comparison when selection changes.",
+                    MessageType.Info);
             }
             foreach (Ghost ghost in _ghosts)
             {
@@ -218,21 +222,34 @@ namespace Emas.Editor
                 }
 
                 // Both poses use the same reference, so the difference shows only this root's pose processing.
-                InspectorLayout.ReadOnly("Position difference", Vector3.Distance(observed.position, ghost.transform.position).ToString("G6") + " units");
+                InspectorLayout.ReadOnly(
+                    "Position difference",
+                    Vector3.Distance(observed.position, ghost.transform.position).ToString("G6") + " units");
                 InspectorLayout.ReadOnly("Rotation difference", spatial.HasRotation
-                    ? Quaternion.Angle(observed.rotation, ghost.transform.rotation).ToString("G6") + " deg" : "No observed attitude");
+                    ? Quaternion.Angle(observed.rotation, ghost.transform.rotation).ToString("G6") + " deg"
+                    : "No observed attitude");
                 InspectorLayout.ReadOnly("Position time", SampleTime(spatial.PositionTime));
                 InspectorLayout.ReadOnly("Rotation time", SampleTime(spatial.RotationTime));
                 Extrapolation extrapolation = ghost.GetComponent<Extrapolation>();
-                InspectorLayout.ReadOnly("Prediction", extrapolation == null ? "No Extrapolation trait" : !extrapolation.enabled ? "Disabled"
-                    : ObjectNames.NicifyVariableName(extrapolation.Strategy.GetType().Name).Replace(" Extrapolation", string.Empty));
+                InspectorLayout.ReadOnly(
+                    "Prediction",
+                    extrapolation == null ? "No Extrapolation trait"
+                        : !extrapolation.enabled ? "Disabled"
+                            : ObjectNames.NicifyVariableName(extrapolation.Strategy.GetType().Name)
+                                .Replace(" Extrapolation", string.Empty));
                 // Buffered playback still applies when prediction and both filters are disabled.
                 BufferedInterpolation playback = SpatialSetup.For(ghost.Anchor.Realm).Timing.Playback as BufferedInterpolation;
-                InspectorLayout.ReadOnly("Playback delay", playback != null ? playback.Delay.ToString("G4") + " s" : "No buffer");
+                InspectorLayout.ReadOnly(
+                    "Playback delay",
+                    playback != null ? playback.Delay.ToString("G4") + " s" : "No buffer");
                 if (!compact)
                 {
                     // Show the Unity coordinates in the full window to keep the overlay small.
-                    InspectorLayout.ReadOnly("Prediction limit", extrapolation != null ? extrapolation.MaximumExtrapolation.ToString("G4") + " s (maximum)" : "None");
+                    InspectorLayout.ReadOnly(
+                        "Prediction limit",
+                        extrapolation != null
+                            ? extrapolation.MaximumExtrapolation.ToString("G4") + " s (maximum)"
+                            : "None");
                     using (new EditorGUI.DisabledScope(true))
                     {
                         EditorGUILayout.Vector3Field("Observed position", observed.position);
@@ -254,7 +271,9 @@ namespace Emas.Editor
                     if (GUILayout.Button("Frame comparison", EditorStyles.miniButton))
                     {
                         // Frame both positions. Keep some space around them even when they overlap.
-                        SceneView scene = SceneView.lastActiveSceneView != null ? SceneView.lastActiveSceneView : EditorWindow.GetWindow<SceneView>();
+                        SceneView scene = SceneView.lastActiveSceneView != null
+                            ? SceneView.lastActiveSceneView
+                            : EditorWindow.GetWindow<SceneView>();
                         Bounds bounds = new Bounds(ghost.transform.position, Vector3.one * 2f);
                         bounds.Encapsulate(observed.position);
                         scene.Frame(bounds, false);

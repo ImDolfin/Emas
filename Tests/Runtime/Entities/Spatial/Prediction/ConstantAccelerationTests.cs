@@ -49,7 +49,10 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>Irregular noisy position observations recover endpoint velocity and acceleration, while shared models, explicit SDK motion and resets stay isolated.</summary>
+        /// <summary>
+        /// Irregular noisy position observations recover endpoint velocity and acceleration, while shared models, explicit SDK
+        /// motion and resets stay isolated.
+        /// </summary>
         [Test]
         public void PositionHistory_EstimatesAccelerationAndRetainsSdkOverrides()
         {
@@ -71,7 +74,9 @@ namespace Emas.Tests
                 control.SetCartesianPosition(Trajectory(origin, velocity, acceleration, time), stamp);
                 // Deterministic millimetre noise must not become an unbounded second difference.
                 double noise = index % 2 == 0 ? 0.001d : -0.001d;
-                second.SetCartesianPosition(Trajectory(origin, velocity, secondAcceleration, time) + new Double3(noise, 0, 0), stamp);
+                second.SetCartesianPosition(
+                    Trajectory(origin, velocity, secondAcceleration, time) + new Double3(noise, 0, 0),
+                    stamp);
                 if (index == 0)
                 {
                     _realm.Update();
@@ -114,7 +119,10 @@ namespace Emas.Tests
             AssertSource(first, origin + new Double3(5, 0, 0), 0.001d);
         }
 
-        /// <summary>SDK velocity history supplies missing acceleration, excludes future-only fit samples and yields to explicit acceleration without changing other strategies.</summary>
+        /// <summary>
+        /// SDK velocity history supplies missing acceleration, excludes future-only fit samples and yields to explicit
+        /// acceleration without changing other strategies.
+        /// </summary>
         [Test]
         public void VelocityHistory_RespectsObservationTimeAndExplicitAcceleration()
         {
@@ -169,7 +177,10 @@ namespace Emas.Tests
                 "Reset must discard derivative fits while retaining SDK interpolation at the pose time.");
         }
 
-        /// <summary>A strategy can evaluate a built-in model again after restarting estimation during the same callback; retained raw readers stay live and later samples recover prediction.</summary>
+        /// <summary>
+        /// A strategy can evaluate a built-in model again after restarting estimation during the same callback; retained raw
+        /// readers stay live and later samples recover prediction.
+        /// </summary>
         [Test]
         public void StrategyComposition_SeesLiveHistoryResetWithinOneCall()
         {
@@ -188,9 +199,23 @@ namespace Emas.Tests
                     return;
                 }
 
-                Double3 before = probe.Model.Predict(new PredictionRequest(context, default(ExtrapolationContext), default(Double3), Quaternion.identity, 0.1d, 0)).Position;
+                Double3 before = probe.Model.Predict(
+                    new PredictionRequest(
+                        context,
+                        default(ExtrapolationContext),
+                        default(Double3),
+                        Quaternion.identity,
+                        0.1d,
+                        0)).Position;
                 motion.Reset();
-                Double3 after = probe.Model.Predict(new PredictionRequest(context, default(ExtrapolationContext), default(Double3), Quaternion.identity, 0.1d, 0)).Position;
+                Double3 after = probe.Model.Predict(
+                    new PredictionRequest(
+                        context,
+                        default(ExtrapolationContext),
+                        default(Double3),
+                        Quaternion.identity,
+                        0.1d,
+                        0)).Position;
                 Assert.That(before.X, Is.EqualTo(0.05d).Within(0.00001d));
                 Assert.That(after, Is.EqualTo(default(Double3)));
                 checkedHistory = true;
@@ -205,7 +230,10 @@ namespace Emas.Tests
             Assert.That(spatial.transform.position.x, Is.EqualTo(0.25d).Within(0.00001d));
         }
 
-        /// <summary>Accelerating bank is recovered from orientation or body/world rate histories across axis conventions, including quaternion wrap and zero-rate/reset recovery.</summary>
+        /// <summary>
+        /// Accelerating bank is recovered from orientation or body/world rate histories across axis conventions, including
+        /// quaternion wrap and zero-rate/reset recovery.
+        /// </summary>
         /// <param name="space">The source attitude representation used by the SDK mapping.</param>
         [TestCase(RotationSpace.Source)]
         [TestCase(RotationSpace.Geographic)]
@@ -213,8 +241,12 @@ namespace Emas.Tests
         public void AngularHistory_PredictsAcceleratingBankAcrossRotationSpaces(RotationSpace space)
         {
             GeoPosition origin = new GeoPosition(52, 13, 1000);
-            ReferenceFrame frame = new ReferenceFrame { Space = ReferenceSpace.Geographic,
-                GeographicPosition = origin, Coordinates = CoordinateSystem.NorthEastDown };
+            ReferenceFrame frame = new ReferenceFrame
+            {
+                Space = ReferenceSpace.Geographic,
+                GeographicPosition = origin,
+                Coordinates = CoordinateSystem.NorthEastDown
+            };
             _realm.ReferenceFrame = frame;
             ConstantAccelerationExtrapolation model = new ConstantAccelerationExtrapolation();
             Spatial observed = Create("observed bank", model, 0.15f, out _);
@@ -228,15 +260,23 @@ namespace Emas.Tests
                 SetAttitude(observed, frame, origin, space, angle, stamp);
                 SetAttitude(supplied, frame, origin, space, bodyAngle, stamp);
                 SetAttitude(world, frame, origin, space, angle, stamp);
-                body.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(0, 0, (50d - 70d * time) * Math.PI / 180d), CoordinateSystem.Unity, stamp);
-                earth.GetComponent<Spatial>().SetGeographicAngularVelocity(new Double3(0, -(40d + 120d * time) * Math.PI / 180d, 0), origin, stamp);
+                body.GetComponent<Spatial>().SetBodyAngularVelocity(
+                    new Double3(0, 0, (50d - 70d * time) * Math.PI / 180d),
+                    CoordinateSystem.Unity,
+                    stamp);
+                earth.GetComponent<Spatial>().SetGeographicAngularVelocity(
+                    new Double3(0, -(40d + 120d * time) * Math.PI / 180d, 0),
+                    origin,
+                    stamp);
             }
 
             AdvanceClock(1.2d);
             _realm.Update();
             double future = 0.35d;
             Quaternion expected = Quaternion.AngleAxis((float)(350d + 40d * future + 60d * future * future), Vector3.forward);
-            Quaternion suppliedExpected = Quaternion.AngleAxis((float)(20d + 50d * future - 35d * future * future), Vector3.forward);
+            Quaternion suppliedExpected = Quaternion.AngleAxis(
+                (float)(20d + 50d * future - 35d * future * future),
+                Vector3.forward);
             Assert.That(Quaternion.Angle(observed.transform.rotation, expected), Is.LessThan(0.1f));
             Assert.That(Quaternion.Angle(world.transform.rotation, expected), Is.LessThan(0.1f));
             Assert.That(Quaternion.Angle(supplied.transform.rotation, suppliedExpected), Is.LessThan(0.1f));
@@ -251,12 +291,16 @@ namespace Emas.Tests
             Quaternion suppliedHeld = Quaternion.AngleAxis((float)(20d + 50d * 0.2d - 35d * 0.04d), Vector3.forward);
             Assert.That(Quaternion.Angle(observed.transform.rotation, held), Is.LessThan(0.1f));
             Assert.That(Quaternion.Angle(supplied.transform.rotation, suppliedHeld), Is.LessThan(0.1f));
-            Quaternion worldHeldRate = Quaternion.AngleAxis((float)(350d + 40d * 0.2d + 60d * 0.04d + 64d * 0.15d), Vector3.forward);
+            Quaternion worldHeldRate = Quaternion.AngleAxis(
+                (float)(350d + 40d * 0.2d + 60d * 0.04d + 64d * 0.15d),
+                Vector3.forward);
             Assert.That(Quaternion.Angle(world.transform.rotation, worldHeldRate), Is.LessThan(0.1f),
                 "SDK angular rate survives reset, but its earlier acceleration-fitting window does not.");
         }
 
-        /// <summary>Changing angular axes integrate in body or world order instead of using a single averaged rotation vector.</summary>
+        /// <summary>
+        /// Changing angular axes integrate in body or world order instead of using a single averaged rotation vector.
+        /// </summary>
         /// <param name="world">True to supply ECEF world rates; false to supply model body rates.</param>
         /// <param name="small">True to check the small-angle noncommuting path against numerical integration.</param>
         [TestCase(false, false)]
@@ -300,9 +344,17 @@ namespace Emas.Tests
                     ? new Quaternion(0.01999790173f, 0.00999863170f, 0.01499842963f, 0.9996375135f)
                     : new Quaternion(0.01999790493f, 0.00999863170f, 0.01499842536f, 0.9996375135f);
             }
-            ReferenceFrame bodyAxes = new ReferenceFrame { Position = default(Double3), Coordinates = CoordinateSystem.NorthEastDown };
-            Quaternion raw = world ? increment * observed : observed * ProjectionTestValues.Manual(bodyAxes).ToSimulationRotation(increment);
-            Quaternion expected = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(raw, CoordinateSystem.NorthEastDown);
+            ReferenceFrame bodyAxes = new ReferenceFrame
+            {
+                Position = default(Double3),
+                Coordinates = CoordinateSystem.NorthEastDown
+            };
+            Quaternion raw = world
+                ? increment * observed
+                : observed * ProjectionTestValues.Manual(bodyAxes).ToSimulationRotation(increment);
+            Quaternion expected = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(
+                raw,
+                CoordinateSystem.NorthEastDown);
             Assert.That(Quaternion.Angle(spatial.transform.rotation, expected), Is.LessThan(0.05f));
         }
 
@@ -331,7 +383,9 @@ namespace Emas.Tests
 
         private void AssertSource(Spatial spatial, Double3 expected, double tolerance)
         {
-            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), expected), Is.LessThan(tolerance));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), expected),
+                Is.LessThan(tolerance));
         }
 
         private static Double3 Trajectory(Double3 origin, Double3 velocity, Double3 acceleration, double time)
@@ -345,7 +399,13 @@ namespace Emas.Tests
             return new Timestamp(1000000000000L + relative.Seconds, relative.Nanoseconds);
         }
 
-        private static void SetAttitude(Spatial spatial, ReferenceFrame frame, GeoPosition origin, RotationSpace space, double angle, Timestamp time)
+        private static void SetAttitude(
+            Spatial spatial,
+            ReferenceFrame frame,
+            GeoPosition origin,
+            RotationSpace space,
+            double angle,
+            Timestamp time)
         {
             spatial.SetEarthCenteredPosition(origin.ToEarthCentered(), time);
             Quaternion local = Quaternion.AngleAxis((float)angle, Vector3.forward);
@@ -359,7 +419,10 @@ namespace Emas.Tests
             }
             else
             {
-                spatial.SetEarthCenteredRotation(ProjectionTestValues.Manual(frame).ToEarthCenteredRotation(local, CoordinateSystem.NorthEastDown), CoordinateSystem.NorthEastDown, time);
+                spatial.SetEarthCenteredRotation(
+                    ProjectionTestValues.Manual(frame).ToEarthCenteredRotation(local, CoordinateSystem.NorthEastDown),
+                    CoordinateSystem.NorthEastDown,
+                    time);
             }
         }
     }

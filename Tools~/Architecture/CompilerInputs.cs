@@ -47,25 +47,44 @@ namespace Emas.Development
             string artifacts = System.IO.Path.Combine(project, "Library", "Bee", "artifacts");
             List<Candidate> candidates = new List<Candidate>();
             List<object> receipt = new List<object>();
-            string versionFile = System.IO.Path.Combine(project, "ProjectSettings", "ProjectVersion.txt");
-            Match version = File.Exists(versionFile) ? Regex.Match(File.ReadAllText(versionFile), @"m_EditorVersion: (\d+)\.(\d+)\.(\d+)") : Match.Empty;
-            string expectedVersion = version.Success ? "UNITY_" + version.Groups[1].Value + "_" + version.Groups[2].Value + "_" + version.Groups[3].Value : null;
+            string versionFile = System.IO.Path.Combine(
+                project, "ProjectSettings", "ProjectVersion.txt");
+            Match version = File.Exists(versionFile)
+                ? Regex.Match(
+                    File.ReadAllText(versionFile),
+                    @"m_EditorVersion: (\d+)\.(\d+)\.(\d+)")
+                : Match.Empty;
+            string expectedVersion = version.Success
+                ? "UNITY_" + version.Groups[1].Value + "_" + version.Groups[2].Value + "_"
+                    + version.Groups[3].Value
+                : null;
             foreach (string response in Directory.Exists(artifacts)
                 ? Directory.EnumerateFiles(artifacts, "Emas.Runtime.rsp", SearchOption.AllDirectories) : Array.Empty<string>())
             {
                 CSharpCommandLineArguments arguments = CSharpCommandLineParser.Default.Parse(
-                    CSharpCommandLineParser.SplitCommandLineIntoArguments(File.ReadAllText(response), false), project, null);
-                string[] defines = arguments.ParseOptions.PreprocessorSymbolNames.OrderBy(value => value, StringComparer.Ordinal).ToArray();
+                    CSharpCommandLineParser.SplitCommandLineIntoArguments(
+                        File.ReadAllText(response), false), project, null);
+                string[] defines = arguments.ParseOptions.PreprocessorSymbolNames.OrderBy(
+                    value => value, StringComparer.Ordinal).ToArray();
                 bool editor = defines.Contains("UNITY_EDITOR", StringComparer.Ordinal);
                 string identity = string.Join(";", defines) + "|" + arguments.ParseOptions.LanguageVersion + "|"
                     + arguments.CompilationOptions.OutputKind + "|" + arguments.CompilationOptions.Platform + "|"
                     + arguments.CompilationOptions.AllowUnsafe + "|" + arguments.CompilationOptions.CheckOverflow + "|"
-                    + arguments.CompilationOptions.NullableContextOptions + "|" + arguments.CompilationOptions.OptimizationLevel + "|"
-                    + string.Join(";", arguments.MetadataReferences.Select(reference => ReferenceIdentity(Resolve(project, reference.Reference))
-                        + ":" + string.Join(",", reference.Properties.Aliases) + ":" + reference.Properties.EmbedInteropTypes).OrderBy(value => value, StringComparer.Ordinal));
-                HashSet<string> inputs = new HashSet<string>(arguments.SourceFiles.Select(file => System.IO.Path.GetFullPath(file.Path)), StringComparer.OrdinalIgnoreCase);
-                string[] missing = Directory.EnumerateFiles(System.IO.Path.Combine(repository, "Runtime"), "*.cs", SearchOption.AllDirectories)
-                    .Where(file => !System.IO.Path.GetRelativePath(System.IO.Path.Combine(repository, "Runtime"), file)
+                    + arguments.CompilationOptions.NullableContextOptions + "|"
+                    + arguments.CompilationOptions.OptimizationLevel + "|"
+                    + string.Join(";", arguments.MetadataReferences.Select(reference =>
+                        ReferenceIdentity(Resolve(project, reference.Reference)) + ":"
+                        + string.Join(",", reference.Properties.Aliases) + ":"
+                        + reference.Properties.EmbedInteropTypes).OrderBy(
+                            value => value, StringComparer.Ordinal));
+                HashSet<string> inputs = new HashSet<string>(arguments.SourceFiles.Select(
+                    file => System.IO.Path.GetFullPath(file.Path)), StringComparer.OrdinalIgnoreCase);
+                string[] missing = Directory.EnumerateFiles(
+                    System.IO.Path.Combine(repository, "Runtime"),
+                    "*.cs",
+                    SearchOption.AllDirectories)
+                    .Where(file => !System.IO.Path.GetRelativePath(
+                            System.IO.Path.Combine(repository, "Runtime"), file)
                         .Split(System.IO.Path.DirectorySeparatorChar).Any(part => part.StartsWith(".", StringComparison.Ordinal)
                             || part.EndsWith("~", StringComparison.Ordinal)))
                     .Where(file => !inputs.Contains(System.IO.Path.GetFullPath(file))).ToArray();
@@ -78,10 +97,16 @@ namespace Emas.Development
                     Arguments = arguments,
                     Profile = (editor ? "Editor-" : "Player-") + Hash(Encoding.UTF8.GetBytes(identity)).Substring(0, 12),
                     Editor = editor,
-                    Unsupported = expectedVersion != null && defines.Any(define => Regex.IsMatch(define, @"^UNITY_\d+_\d+_\d+$") && define != expectedVersion)
+                    Unsupported = expectedVersion != null && defines.Any(define =>
+                        Regex.IsMatch(define, @"^UNITY_\d+_\d+_\d+$") && define != expectedVersion)
                         ? "Historical Unity version differs from " + expectedVersion : null,
-                    Stale = missing.Length > 0 ? "Unity compiler inputs are stale; missing " + missing.Length + " sources (first: " + missing[0] + ")."
-                        : absent.Length > 0 ? "Unity compiler inputs are stale; missing " + absent.Length + " files (first: " + absent[0] + ")." : null
+                    Stale = missing.Length > 0
+                        ? "Unity compiler inputs are stale; missing " + missing.Length
+                            + " sources (first: " + missing[0] + ")."
+                        : absent.Length > 0
+                            ? "Unity compiler inputs are stale; missing " + absent.Length
+                                + " files (first: " + absent[0] + ")."
+                            : null
                 });
             }
 
@@ -110,7 +135,8 @@ namespace Emas.Development
                 }
                 else
                 {
-                    Diagnostic[] argumentErrors = selected.Arguments.Errors.Where(error => error.Severity == DiagnosticSeverity.Error).ToArray();
+                    Diagnostic[] argumentErrors = selected.Arguments.Errors.Where(
+                        error => error.Severity == DiagnosticSeverity.Error).ToArray();
                     if (argumentErrors.Length > 0)
                     {
                         foreach (Diagnostic error in argumentErrors)
@@ -123,14 +149,17 @@ namespace Emas.Development
                     else
                     {
                         CSharpCompilation compilation = Compile(selected.Arguments, project);
-                        Diagnostic[] errors = compilation.GetDiagnostics().Where(error => error.Severity == DiagnosticSeverity.Error).ToArray();
+                        Diagnostic[] errors = compilation.GetDiagnostics().Where(
+                            error => error.Severity == DiagnosticSeverity.Error).ToArray();
                         if (errors.Length > 0)
                         {
                             foreach (Diagnostic error in errors.Take(20))
                             {
                                 Console.Error.WriteLine(error);
                             }
-                            Console.Error.WriteLine("Architecture analysis requires a resolved compilation; " + errors.Length + " compiler errors prevent proof.");
+                            Console.Error.WriteLine(
+                                "Architecture analysis requires a resolved compilation; "
+                                + errors.Length + " compiler errors prevent proof.");
                             outcome = "unresolved_compilation";
                             success = false;
                         }
@@ -158,7 +187,8 @@ namespace Emas.Development
                     defines = selected.Arguments.ParseOptions.PreprocessorSymbolNames.ToArray(),
                     language = selected.Arguments.ParseOptions.LanguageVersion.ToString(),
                     sources = selected.Arguments.SourceFiles.Select(file => Fingerprint(file.Path)).ToArray(),
-                    references = selected.Arguments.MetadataReferences.Select(reference => Fingerprint(Resolve(project, reference.Reference))).ToArray()
+                    references = selected.Arguments.MetadataReferences.Select(
+                        reference => Fingerprint(Resolve(project, reference.Reference))).ToArray()
                 });
             }
             if (!editorChecked)
@@ -168,7 +198,9 @@ namespace Emas.Development
             }
             if (!playerChecked)
             {
-                Console.WriteLine("Player profile: not_checked_missing_or_stale" + (requirePlayer ? " (required)." : " (optional; run a real Player build for target coverage)."));
+                Console.WriteLine("Player profile: not_checked_missing_or_stale"
+                    + (requirePlayer ? " (required)."
+                        : " (optional; run a real Player build for target coverage)."));
                 success &= !requirePlayer;
             }
             string reports = System.IO.Path.Combine(repository, "TestResults", "Architecture~");
@@ -180,7 +212,8 @@ namespace Emas.Development
                 requirePlayer,
                 success,
                 profiles = receipt,
-                limits = "Only recorded compiler profiles are covered. Reflection, dynamic invocation, serialized links and unexecuted generators require separate review."
+                limits = "Only recorded compiler profiles are covered. Reflection, dynamic invocation, "
+                    + "serialized links and unexecuted generators require separate review."
             }, new JsonSerializerOptions { WriteIndented = true }));
             return success;
         }
@@ -196,7 +229,11 @@ namespace Emas.Development
 
         private static object Fingerprint(string path)
         {
-            return new { path, sha256 = File.Exists(path) ? Hash(File.ReadAllBytes(path)) : null };
+            return new
+            {
+                path,
+                sha256 = File.Exists(path) ? Hash(File.ReadAllBytes(path)) : null
+            };
         }
 
         private static string ReferenceIdentity(string path)

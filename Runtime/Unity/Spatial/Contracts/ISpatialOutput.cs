@@ -8,23 +8,38 @@ namespace Emas
     {
         /// <summary>Gets the actual scene ancestor count.</summary>
         /// <value>The depth used to commit parent transforms before their descendants.</value>
-        int SceneDepth { get; }
+        int SceneDepth
+        {
+            get;
+        }
 
         /// <summary>Gets the resolved attachment parent source.</summary>
         /// <value>The parent's source port, or null for ordinary frame projection.</value>
-        ISpatialSource AttachmentParent { get; }
+        ISpatialSource AttachmentParent
+        {
+            get;
+        }
 
         /// <summary>Gets an existing world pose for a parent without an enabled spatial source.</summary>
         /// <value>A copied scene pose, or null when the dependency is missing, inactive or spatially processed.</value>
-        Pose? AttachmentWorldPose { get; }
+        Pose? AttachmentWorldPose
+        {
+            get;
+        }
 
         /// <summary>Gets the authored attachment offset.</summary>
         /// <value>Local Unity distance units, independent of source frame routing.</value>
-        Double3 AttachmentPosition { get; }
+        Double3 AttachmentPosition
+        {
+            get;
+        }
 
         /// <summary>Gets the authored attachment attitude.</summary>
         /// <value>A local normalized quaternion.</value>
-        Quaternion AttachmentRotation { get; }
+        Quaternion AttachmentRotation
+        {
+            get;
+        }
 
         /// <summary>Checks that the sampled input still belongs to this output.</summary>
         /// <param name="sourceVersion">The sampled ownership revision.</param>

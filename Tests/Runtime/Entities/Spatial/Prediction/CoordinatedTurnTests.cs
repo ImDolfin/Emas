@@ -24,10 +24,14 @@ namespace Emas.Tests
         [SetUp]
         public void SetUp()
         {
-            _realm = new Realm { ReferenceFrame = new ReferenceFrame
+            _realm = new Realm
             {
-                Position = new Double3(1e9, -2e9, 3e9), Coordinates = CoordinateSystem.NorthEastDown
-            } };
+                ReferenceFrame = new ReferenceFrame
+                {
+                    Position = new Double3(1e9, -2e9, 3e9),
+                    Coordinates = CoordinateSystem.NorthEastDown
+                }
+            };
             _source = new Detector();
             _realm.GetOrCreateAnchor("turns", _source);
         }
@@ -39,7 +43,10 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>Pose-only turns recover the current tangent rather than predicting from a lagging chord; SDK velocity remains authoritative.</summary>
+        /// <summary>
+        /// Pose-only turns recover the current tangent rather than predicting from a lagging chord; SDK velocity remains
+        /// authoritative.
+        /// </summary>
         /// <param name="suppliedRate">Whether the angular rate comes from the SDK or timestamped attitudes.</param>
         [TestCase(false)]
         [TestCase(true)]
@@ -91,13 +98,16 @@ namespace Emas.Tests
             Assert.That(estimated.PositionTime, Is.EqualTo(Stamp(0.24d)));
         }
 
-        /// <summary>Cold batches and reset windows reconstruct velocity with supplied inertial acceleration, including explicit zero.</summary>
+        /// <summary>
+        /// Cold batches and reset windows reconstruct velocity with supplied inertial acceleration, including explicit zero.
+        /// </summary>
         [Test]
         public void PositionHistory_UsesInertialAccelerationAndRestartsAfterTeleport()
         {
             _realm.ReferenceFrame = new ReferenceFrame
             {
-                Space = ReferenceSpace.Geographic, GeographicPosition = new GeoPosition(48, 11, 1200)
+                Space = ReferenceSpace.Geographic,
+                GeographicPosition = new GeoPosition(48, 11, 1200)
             };
             CoordinatedTurnExtrapolation model = new CoordinatedTurnExtrapolation { };
             Spatial spatial = Create("accelerating turn", model, out Extrapolation motion);
@@ -111,7 +121,10 @@ namespace Emas.Tests
                 SetPose(spatial, Path(initial, rate, velocity, acceleration, time), attitude, time);
                 motion.GetComponent<Spatial>().SetBodyAngularVelocity(rate, CoordinateSystem.Unity, Stamp(time));
                 Double3 currentVelocity = velocity + acceleration * time;
-                SetAcceleration(motion.GetComponent<Spatial>(), ToSourceVector(Rotate(attitude, acceleration + Cross(rate, currentVelocity))), Stamp(time));
+                SetAcceleration(
+                    motion.GetComponent<Spatial>(),
+                    ToSourceVector(Rotate(attitude, acceleration + Cross(rate, currentVelocity))),
+                    Stamp(time));
             }
 
             AdvanceClock();
@@ -131,7 +144,9 @@ namespace Emas.Tests
             Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
         }
 
-        /// <summary>Default packet correction and optional smoothing retain steady-turn tracking at the shared predicted time.</summary>
+        /// <summary>
+        /// Default packet correction and optional smoothing retain steady-turn tracking at the shared predicted time.
+        /// </summary>
         /// <returns>An iterator delivering a continuous timestamped aircraft stream.</returns>
         [UnityTest]
         public IEnumerator ContinuousTurn_DefaultPacketCorrectionTracksThePredictedTrajectory()
@@ -178,8 +193,11 @@ namespace Emas.Tests
                     Double3 expected = Path(initial, rate, bodyVelocity, default(Double3), target);
                     Quaternion expectedRotation = Attitude(initial, rate, target);
                     maxPositionError = Math.Max(maxPositionError, Math.Max(Error(direct, expected), Error(filtered, expected)));
-                    maxAngularError = Mathf.Max(maxAngularError, Mathf.Max(Quaternion.Angle(direct.transform.rotation, expectedRotation),
-                        Quaternion.Angle(filtered.transform.rotation, expectedRotation)));
+                    maxAngularError = Mathf.Max(
+                        maxAngularError,
+                        Mathf.Max(
+                            Quaternion.Angle(direct.transform.rotation, expectedRotation),
+                            Quaternion.Angle(filtered.transform.rotation, expectedRotation)));
                     checkedFrames++;
                 }
 
@@ -187,7 +205,9 @@ namespace Emas.Tests
             }
             while (Time.realtimeSinceStartupAsDouble - started < 0.55d);
 
-            TestContext.WriteLine("Continuous turn: max position error=" + maxPositionError + " m; max angular error=" + maxAngularError + " degrees");
+            TestContext.WriteLine(
+                "Continuous turn: max position error=" + maxPositionError
+                    + " m; max angular error=" + maxAngularError + " degrees");
             Assert.That(checkedFrames, Is.GreaterThan(2));
             // Allow the packet-correction transient and variable editor frame spacing,
             // while rejecting a delayed trajectory (15 m behind at this speed and lead).
@@ -195,8 +215,13 @@ namespace Emas.Tests
             Assert.That(maxAngularError, Is.LessThan(0.2f));
         }
 
-        /// <summary>CTA recovers constant body acceleration from poses or SDK velocities in Cartesian and ECEF flight, including independently timed channels.</summary>
-        /// <param name="geographic">Whether the feed uses ECEF positions and world angular rates rather than Cartesian NED and pose-derived rates.</param>
+        /// <summary>
+        /// CTA recovers constant body acceleration from poses or SDK velocities in Cartesian and ECEF flight, including
+        /// independently timed channels.
+        /// </summary>
+        /// <param name="geographic">
+        /// Whether the feed uses ECEF positions and world angular rates rather than Cartesian NED and pose-derived rates.
+        /// </param>
         [TestCase(false)]
         [TestCase(true)]
         public void ConstantTurnAcceleration_EstimatesAcceleratingTurns(bool geographic)
@@ -211,7 +236,10 @@ namespace Emas.Tests
             Spatial poses = Create("CTA poses", strategy, out Extrapolation poseMotion);
             Spatial supplied = Create("CTA velocities", strategy, out Extrapolation suppliedMotion);
             Spatial currentOnly = Create("CTA current velocity", strategy, out Extrapolation currentMotion);
-            Spatial control = Create("constant body speed", new CoordinatedTurnExtrapolation { }, out Extrapolation controlMotion);
+            Spatial control = Create(
+                "constant body speed",
+                new CoordinatedTurnExtrapolation { },
+                out Extrapolation controlMotion);
             Quaternion initial = Quaternion.Euler(15, 20, -30);
             Double3 rate = new Double3(0.2d, 1.2d, -0.3d);
             Double3 velocity = new Double3(4, 2, 150);
@@ -248,7 +276,9 @@ namespace Emas.Tests
             double poseError = Error(poses, expected);
             double velocityError = Error(supplied, expected);
             double turnError = Error(control, expected);
-            TestContext.WriteLine("Accelerating turn: CTA poses=" + poseError + " m; CTA velocities=" + velocityError + " m; CT=" + turnError + " m");
+            TestContext.WriteLine(
+                "Accelerating turn: CTA poses=" + poseError + " m; CTA velocities=" + velocityError
+                    + " m; CT=" + turnError + " m");
             Assert.That(poseError, Is.LessThan(0.008d));
             Assert.That(velocityError, Is.LessThan(0.008d));
             Assert.That(Error(currentOnly, expected), Is.LessThan(0.008d));
@@ -265,7 +295,10 @@ namespace Emas.Tests
             Assert.That(Error(supplied, Path(initial, rate, velocity, acceleration, 0.7d)), Is.LessThan(0.008d));
         }
 
-        /// <summary>Supplied inertial acceleration and zero motion override CTA fits, while reset windows recover from held through linear and accelerating motion.</summary>
+        /// <summary>
+        /// Supplied inertial acceleration and zero motion override CTA fits, while reset windows recover from held through
+        /// linear and accelerating motion.
+        /// </summary>
         [Test]
         public void ConstantTurnAcceleration_PreservesSdkOverridesAndResetRecovery()
         {
@@ -279,7 +312,10 @@ namespace Emas.Tests
             {
                 Quaternion attitude = Attitude(initial, rate, time);
                 SetPose(spatial, Path(initial, rate, velocity, acceleration, time), attitude, time);
-                SetVelocity(motion.GetComponent<Spatial>(), ToSourceVector(Rotate(attitude, velocity + acceleration * time)), Stamp(time));
+                SetVelocity(
+                    motion.GetComponent<Spatial>(),
+                    ToSourceVector(Rotate(attitude, velocity + acceleration * time)),
+                    Stamp(time));
                 motion.GetComponent<Spatial>().SetBodyAngularVelocity(rate, CoordinateSystem.Unity, Stamp(time));
             }
 
@@ -313,11 +349,27 @@ namespace Emas.Tests
             Assert.That(Error(spatial, new Double3(1036, 0, 0)), Is.LessThan(0.001d));
 
             Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Gravity = float.NaN);
-            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Predict(new PredictionRequest(default(ExtrapolationContext), default(ExtrapolationContext), default(Double3), Quaternion.identity, -1, 0)));
-            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Predict(new PredictionRequest(default(ExtrapolationContext), default(ExtrapolationContext), default(Double3), Quaternion.identity, 0, double.PositiveInfinity)));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => strategy.Predict(new PredictionRequest(
+                    default(ExtrapolationContext),
+                    default(ExtrapolationContext),
+                    default(Double3),
+                    Quaternion.identity,
+                    -1,
+                    0)));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => strategy.Predict(new PredictionRequest(
+                    default(ExtrapolationContext),
+                    default(ExtrapolationContext),
+                    default(Double3),
+                    Quaternion.identity,
+                    0,
+                    double.PositiveInfinity)));
         }
 
-        /// <summary>CTA without attitude uses world acceleration fits and does not invent velocity from acceleration alone.</summary>
+        /// <summary>
+        /// CTA without attitude uses world acceleration fits and does not invent velocity from acceleration alone.
+        /// </summary>
         [Test]
         public void ConstantTurnAcceleration_MissingAttitudeUsesWorldMotion()
         {
@@ -335,7 +387,9 @@ namespace Emas.Tests
             SetAcceleration(motion.GetComponent<Spatial>(), new Double3(20, 0, 0), Stamp(0.2d));
             spatial.ResetPresentation();
             _realm.Update();
-            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), origin), Is.LessThan(0.001d));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), origin),
+                Is.LessThan(0.001d));
         }
 
         private Spatial Create(string id, IExtrapolationStrategy model, out Extrapolation motion)
@@ -393,10 +447,15 @@ namespace Emas.Tests
         private void SetPose(Spatial spatial, Double3 position, Quaternion attitude, double time)
         {
             ReferenceFrame frame = _realm.ReferenceFrame;
-            SetSourcePosition(spatial, ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(ToVector(position)), Stamp(time));
+            SetSourcePosition(
+                spatial,
+                ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(ToVector(position)),
+                Stamp(time));
             if (frame.Space == ReferenceSpace.Geographic)
             {
-                spatial.SetEarthCenteredRotation(ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(attitude, CoordinateSystem.NorthEastDown), sampleTime: Stamp(time));
+                spatial.SetEarthCenteredRotation(
+                    ProjectionTestValues.Local(_realm, frame).ToEarthCenteredRotation(attitude, CoordinateSystem.NorthEastDown),
+                    sampleTime: Stamp(time));
             }
             else
             {
@@ -406,7 +465,8 @@ namespace Emas.Tests
 
         private Double3 ToSourceVector(Double3 vector)
         {
-            return ProjectionTestValues.Local(_realm).ToSimulationPosition(ToVector(vector)) - ProjectionTestValues.Source(_realm).Position;
+            return ProjectionTestValues.Local(_realm).ToSimulationPosition(ToVector(vector))
+                - ProjectionTestValues.Source(_realm).Position;
         }
 
         private static Vector3 ToVector(Double3 value)

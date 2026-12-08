@@ -118,7 +118,9 @@ namespace Emas.Editor
                     InspectorLayout.ReadOnly("Kind ID", key.Kind.Id);
                     InspectorLayout.ReadOnly("Entity ID", key.EntityId);
                     InspectorLayout.ReadOnly("Display name", ghost.Name);
-                    InspectorLayout.ReadOnly("Variant", ghost.Variant == Variant.None ? "None (default)" : ghost.Variant.ToString());
+                    InspectorLayout.ReadOnly(
+                        "Variant",
+                        ghost.Variant == Variant.None ? "None (default)" : ghost.Variant.ToString());
                 }
             }
 
@@ -143,12 +145,18 @@ namespace Emas.Editor
                     : !ghost.IsAvailable ? "Not projected / unavailable"
                     : !spatial.IsInRange ? "Suppressed / awaiting pose or parent"
                     : spatial.AttachedTo.HasValue ? "Attached" : "In range");
-                InspectorLayout.ReadOnly("Attached to", spatial.AttachedTo.HasValue ? spatial.AttachedTo.Value.ToString() : "None");
+                InspectorLayout.ReadOnly(
+                    "Attached to",
+                    spatial.AttachedTo.HasValue ? spatial.AttachedTo.Value.ToString() : "None");
                 InspectorLayout.ReadOnly("Pose processing", !spatial.enabled ? "Application controlled"
                     : spatial.AttachedTo.HasValue ? "Inherited from parent"
                     : spatial.IsPoseProcessingBypassed ? "Direct (Realm distance)" : "Configured traits");
-                InspectorLayout.ReadOnly("Absolute position", spatial.HasPosition ? spatial.Position.ToString() : "Not received");
-                InspectorLayout.ReadOnly("Absolute rotation", spatial.HasRotation ? spatial.Rotation.ToString("F4") : "Not received");
+                InspectorLayout.ReadOnly(
+                    "Absolute position",
+                    spatial.HasPosition ? spatial.Position.ToString() : "Not received");
+                InspectorLayout.ReadOnly(
+                    "Absolute rotation",
+                    spatial.HasRotation ? spatial.Rotation.ToString("F4") : "Not received");
                 InspectorLayout.ReadOnly("Position sample time", SampleTime(spatial.PositionTime));
                 InspectorLayout.ReadOnly("Rotation sample time", SampleTime(spatial.RotationTime));
                 if (spatial.HasRotation)
@@ -295,7 +303,10 @@ namespace Emas.Editor
                 double? packetAge = runtime.EstimatedPacketAge;
                 InspectorLayout.ReadOnly("Packet age (ms)",
                     packetAge.HasValue ? (packetAge.Value * MillisecondsPerSecond).ToString("F1") : "Unavailable",
-                    "The reference clock's median creation-to-receipt age after clock calibration. Automatic timing uses this estimate; manual timing retains it for diagnostics without applying it. It excludes playback delay, manual lead and smoothing. Unavailable without Unix clock alignment.");
+                    "The reference clock's median creation-to-receipt age after clock calibration. "
+                    + "Automatic timing uses this estimate; manual timing retains it for diagnostics "
+                    + "without applying it. It excludes playback delay, manual lead and smoothing. "
+                    + "Unavailable without Unix clock alignment.");
             }
             if (target.HasValue)
             {
@@ -319,7 +330,9 @@ namespace Emas.Editor
             double seconds = target.ElapsedSince(sample.Value);
             string status = seconds < 0 ? " (buffered)" : seconds > limit ? " (over limit)" : string.Empty;
             InspectorLayout.ReadOnly(label, seconds.ToString("F3") + status,
-                "Signed interval from this channel's sample to the shared target. Negative means buffered playback. Over limit means prediction cannot reach that time with the current cap. This interval does not measure the final smoothed pose or display latency.");
+                "Signed interval from this channel's sample to the shared target. Negative means "
+                + "buffered playback. Over limit means prediction cannot reach that time with the "
+                + "current cap. This interval does not measure the final smoothed pose or display latency.");
         }
 
         private static void ShowTraitMenu(Trait trait)

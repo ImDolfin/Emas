@@ -37,10 +37,13 @@ namespace Emas
         /// <value>The coordinate space used to interpret stored positions and construct the local frame.</value>
         /// <remarks>
         /// Geographic positions are stored as ECEF metres. Geographic rotations accept local tangent or body-to-ECEF input.
-        /// Changing space reinterprets stored positions without converting them. Assign Rotation to clear geographic/ECEF attitude mode
+        /// Changing space reinterprets stored positions without converting them. Assign Rotation to clear geographic/ECEF
+        /// attitude mode
         /// before projecting in Cartesian space.
         /// </remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The space is unknown, or a stored position cannot define a geographic frame.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The space is unknown, or a stored position cannot define a geographic frame.
+        /// </exception>
         public ReferenceSpace Space
         {
             get
@@ -65,9 +68,15 @@ namespace Emas
 
         /// <summary>Gets or sets the reference's WGS84 position in Geographic space.</summary>
         /// <value>The cached geodetic latitude, longitude and ellipsoidal height of the reference.</value>
-        /// <remarks>Source providers override manual origin values during evaluation. Position stores the configured ECEF point.</remarks>
-        /// <exception cref="InvalidOperationException">The space is not Geographic, or the getter has no reference position yet.</exception>
-        /// <exception cref="ArgumentOutOfRangeException">The supplied position is invalid, overflows ECEF coordinates, or cannot define a geographic tangent frame.</exception>
+        /// <remarks>
+        /// Source providers override manual origin values during evaluation. Position stores the configured ECEF point.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The space is not Geographic, or the getter has no reference position yet.
+        /// </exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The supplied position is invalid, overflows ECEF coordinates, or cannot define a geographic tangent frame.
+        /// </exception>
         public GeoPosition GeographicPosition
         {
             get
@@ -83,12 +92,15 @@ namespace Emas
             }
         }
 
-        /// <summary>Gets or sets the axes and handedness for Cartesian poses or geographic local attitudes; defaults to Unity.</summary>
+        /// <summary>
+        /// Gets or sets the axes and handedness for Cartesian poses or geographic local attitudes; defaults to Unity.
+        /// </summary>
         /// <value>A valid signed permutation of the source X, Y and Z axes.</value>
         /// <remarks>
         /// Cartesian poses use this convention. In Geographic space it describes local attitude axes:
         /// Unity means east/up/north; ENU and NED have their geographic meanings. ECEF positions,
-        /// named geographic yaw/pitch/roll and body-to-ECEF inputs are unaffected; ECEF attitude supplies its own body-axis mapping.
+        /// named geographic yaw/pitch/roll and body-to-ECEF inputs are unaffected; ECEF attitude supplies its own body-axis
+        /// mapping.
         /// Changing it reinterprets stored source poses
         /// on the next spatial evaluation. UnityPosition and UnityRotation stay in Unity space.
         /// </remarks>
@@ -111,13 +123,17 @@ namespace Emas
             }
         }
 
-        /// <summary>Gets or sets the shared Cartesian position mapped to UnityPosition; Geographic space uses ECEF metres.</summary>
+        /// <summary>
+        /// Gets or sets the shared Cartesian position mapped to UnityPosition; Geographic space uses ECEF metres.
+        /// </summary>
         /// <value>The cached Cartesian or ECEF position in doubles; zero before a position has been supplied.</value>
         /// <remarks>
         /// Setting this supplies the manual origin. Clear Source to select manual input.
         /// The getter returns the configured value, independently of sampled runtime sources.
         /// </remarks>
-        /// <exception cref="ArgumentOutOfRangeException">The position is not finite or cannot define a Geographic tangent frame.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The position is not finite or cannot define a Geographic tangent frame.
+        /// </exception>
         public Double3 Position
         {
             get
@@ -142,8 +158,12 @@ namespace Emas
         /// Use RotationSpace to identify the cached representation.
         /// </summary>
         /// <value>The normalized reference orientation; assigning this property selects source-axis rotation.</value>
-        /// <remarks>Local geographic attitude uses Coordinates at the reference location. Finite nonzero quaternions are normalized.</remarks>
-        /// <exception cref="ArgumentOutOfRangeException">A component is not finite or the quaternion has zero length.</exception>
+        /// <remarks>
+        /// Local geographic attitude uses Coordinates at the reference location. Finite nonzero quaternions are normalized.
+        /// </remarks>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// A component is not finite or the quaternion has zero length.
+        /// </exception>
         public Quaternion Rotation
         {
             get
@@ -184,7 +204,9 @@ namespace Emas
 
         /// <summary>Gets or sets the desired Unity world orientation of the reference.</summary>
         /// <value>A normalized scene-alignment quaternion; identity by default.</value>
-        /// <exception cref="ArgumentOutOfRangeException">An assigned quaternion component is nonfinite, or the quaternion has zero length.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// An assigned quaternion component is nonfinite, or the quaternion has zero length.
+        /// </exception>
         public Quaternion UnityRotation
         {
             get
@@ -210,7 +232,9 @@ namespace Emas
             set;
         } = true;
 
-        /// <summary>Gets or sets the maximum presentation distance in shared coordinate units, or null for no distance limit.</summary>
+        /// <summary>
+        /// Gets or sets the maximum presentation distance in shared coordinate units, or null for no distance limit.
+        /// </summary>
         /// <value>A positive finite distance, or null to disable distance-based suppression.</value>
         /// <remarks>
         /// A configured limit must be positive and finite. Geographic space measures ECEF chord distance in metres.
@@ -229,7 +253,8 @@ namespace Emas
             {
                 if (value.HasValue && (!SpatialMath.IsFinite(value.Value) || value.Value <= 0))
                 {
-                    throw new ArgumentOutOfRangeException(nameof(value), "The presentation distance must be positive and finite, or null.");
+                    throw new ArgumentOutOfRangeException(
+                        nameof(value), "The presentation distance must be positive and finite, or null.");
                 }
 
                 _maxDistance = value;
@@ -252,7 +277,8 @@ namespace Emas
         /// <param name="rollDegrees">Right-wing-down bank after pitch.</param>
         /// <remarks>
         /// Uses the same intrinsic angle convention as Spatial.SetGeographicRotation, independently of Coordinates.
-        /// Stores Rotation in local east/up/north with RotationSpace.Geographic. A sampled source can override it during evaluation.
+        /// Stores Rotation in local east/up/north with RotationSpace.Geographic. A sampled source can override it during
+        /// evaluation.
         /// </remarks>
         /// <exception cref="InvalidOperationException">The reference space is not Geographic.</exception>
         /// <exception cref="ArgumentOutOfRangeException">An angle is not finite.</exception>

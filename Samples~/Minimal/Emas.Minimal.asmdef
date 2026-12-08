@@ -1,9 +1,7 @@
 {
   "name": "Emas.Minimal",
   "rootNamespace": "Emas.Minimal",
-  "references": [
-    "Emas.Runtime"
-  ],
+  "references": ["Emas.Runtime"],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": false,

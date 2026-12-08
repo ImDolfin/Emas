@@ -8,7 +8,9 @@ namespace Emas
     [AddComponentMenu("Emas/Reference Frame")]
     public sealed class ReferenceFrameSetup : MonoBehaviour
     {
-        [Tooltip("Automatic selects Realm Setup when present, otherwise Anchor Setup. Choose Anchor to frame a colocated Anchor separately.")]
+        [Tooltip(
+            "Automatic selects Realm Setup when present, otherwise Anchor Setup. "
+            + "Choose Anchor to frame a colocated Anchor separately.")]
         [SerializeField] private ReferenceFrameTarget _target;
         [SerializeField] private ReferenceSpace _referenceSpace;
         [SerializeField] private CoordinateSystem _coordinates = CoordinateSystem.Unity;

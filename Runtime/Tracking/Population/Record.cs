@@ -7,7 +7,9 @@ namespace Emas
     {
         internal readonly Key Key;
         internal readonly Ghost Ghost;
-        /// <summary>Freezes this root's construction contract and effective initializer for its whole tracked lifetime.</summary>
+        /// <summary>
+        /// Freezes this root's construction contract and effective initializer for its whole tracked lifetime.
+        /// </summary>
         internal readonly KindDefinition Definition;
         // Keep the owned container available when only its Ghost component is destroyed.
         internal readonly UnityEngine.GameObject RootObject;

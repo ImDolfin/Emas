@@ -147,7 +147,8 @@ namespace Emas.Tests
 
         /// <summary>
         /// An initializer can find a pending attachment parent by partial ID through a read-only membership snapshot.
-        /// Snapshot enumeration stays stable across discovery, removal and disposal while new reads exclude removed or destroyed roots.
+        /// Snapshot enumeration stays stable across discovery, removal and disposal while new reads exclude removed or destroyed
+        /// roots.
         /// </summary>
         [Test]
         public void Ghosts_LinqSearchFindsPendingParentDuringInitialization()
@@ -218,7 +219,9 @@ namespace Emas.Tests
         /// Destroyed roots leave lookup immediately and end their Presence lifetime at cleanup.
         /// Rediscovery creates a new root and Presence, reports departure before arrival, and rejects stale handles.
         /// </summary>
-        /// <param name="updateBeforeRediscovery">Whether to remove only the Ghost component and let an update clean up before rediscovery.</param>
+        /// <param name="updateBeforeRediscovery">
+        /// Whether to remove only the Ghost component and let an update clean up before rediscovery.
+        /// </param>
         [TestCase(false, TestName = "DestroyedGhost_RediscoveryReplacesDeadIdentityBeforeUpdate")]
         [TestCase(true, TestName = "DestroyedGhost_ComponentRemovalEndsLifetimeBeforeRediscovery")]
         public void DestroyedGhost_RecreatesRootAndPresence(bool updateBeforeRediscovery)

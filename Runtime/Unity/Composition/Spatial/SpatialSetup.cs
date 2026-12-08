@@ -6,7 +6,8 @@ namespace Emas
     /// <summary>Connects tracking hosts and identities to the spatial runtime's public contracts.</summary>
     public static class SpatialSetup
     {
-        private static readonly Dictionary<Realm, TrackingSpatialAdapter> Adapters = new Dictionary<Realm, TrackingSpatialAdapter>();
+        private static readonly Dictionary<Realm, TrackingSpatialAdapter> Adapters =
+            new Dictionary<Realm, TrackingSpatialAdapter>();
 
         /// <summary>Gets the spatial runtime composed for an existing Realm.</summary>
         /// <param name="realm">The tracking owner.</param>

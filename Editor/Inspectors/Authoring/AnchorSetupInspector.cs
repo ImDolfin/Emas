@@ -48,13 +48,17 @@ namespace Emas.Editor
                 }
                 if (setup.Anchor != null)
                 {
-                    InspectorLayout.ReadOnly("Available entities", setup.Anchor.Realm.Query().InAnchor(setup.Anchor.Id).Count.ToString());
+                    InspectorLayout.ReadOnly(
+                        "Available entities",
+                        setup.Anchor.Realm.Query().InAnchor(setup.Anchor.Id).Count.ToString());
                     foreach (PresenceDetector detector in setup.Anchor.Detectors)
                     {
                         InspectorLayout.ReadOnly(detector.Name, detector.IsActive ? "Active" : "Stopped");
                         if (detector.LastError != null)
                         {
-                            EditorGUILayout.HelpBox(detector.LastErrorContext + "\n" + detector.LastError.Message, MessageType.Error);
+                            EditorGUILayout.HelpBox(
+                                detector.LastErrorContext + "\n" + detector.LastError.Message,
+                                MessageType.Error);
                         }
                     }
                 }

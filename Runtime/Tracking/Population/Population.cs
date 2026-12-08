@@ -84,7 +84,9 @@ namespace Emas
         /// <summary>Publishes a validated root definition without changing retained Record definitions.</summary>
         /// <param name="definition">The complete future-root definition.</param>
         /// <param name="staleKinds">Old asset mappings released by a Kind retarget, or null.</param>
-        /// <param name="replaceInitializerPlan">True when a combined registration replaces any separate default initializer.</param>
+        /// <param name="replaceInitializerPlan">
+        /// True when a combined registration replaces any separate default initializer.
+        /// </param>
         internal void RegisterDefinition(KindDefinition definition, IReadOnlyList<Kind> staleKinds, bool replaceInitializerPlan)
         {
             if (staleKinds != null)
@@ -198,7 +200,8 @@ namespace Emas
             Anchor anchor, AppearanceSnapshot appearances)
         {
             long detectedGeneration = detector.RegistrationGeneration;
-            Record record = GetOrCreateRecord<Ghost>(detector, anchorId, entityId, kind, variant, name, anchor, appearances, true);
+            Record record = GetOrCreateRecord<Ghost>(
+                detector, anchorId, entityId, kind, variant, name, anchor, appearances, true);
 
             // Keep the same Presence and check whether a changed source needs new readers.
             Ghost root = record.Ghost;
@@ -704,7 +707,8 @@ namespace Emas
                 {
                     if (record.InitializingOwnership == record.OwnershipVersion || record.ClearingBindings)
                     {
-                        throw new InvalidOperationException("Cannot report an entity while its initializer or binding cleanup is running: " + key);
+                        throw new InvalidOperationException(
+                            "Cannot report an entity while its initializer or binding cleanup is running: " + key);
                     }
 
                     ReuseRoot<TGhost>(record, owner, variant, nameValue, appearances);
@@ -828,7 +832,9 @@ namespace Emas
                     typed = clone.GetComponent(rootType) as Ghost;
                     if (typed == null)
                     {
-                        throw new InvalidOperationException("Kind definition for kind " + key.Kind.Id + " prefab " + prefab.name + " does not contain required component " + rootType.FullName + ".");
+                        throw new InvalidOperationException(
+                            "Kind definition for kind " + key.Kind.Id + " prefab " + prefab.name
+                            + " does not contain required component " + rootType.FullName + ".");
                     }
                 }
 
@@ -1141,7 +1147,8 @@ namespace Emas
                         catch (Exception exception)
                         {
                             // A broken reset must not prevent the remaining readers or roots from being released.
-                            PresenceDetector.LogError(exception, "Clear trait bindings for " + record.Key + " (" + trait.GetType().Name + ")");
+                            PresenceDetector.LogError(
+                                exception, "Clear trait bindings for " + record.Key + " (" + trait.GetType().Name + ")");
                         }
                     }
                 }

@@ -52,7 +52,14 @@ catch
 }
 
 # Run the suites one at a time. Still run the second suite if the first one fails.
-$platforms = if ($TestPlatform -eq 'All') { @('EditMode', 'PlayMode') } else { @($TestPlatform) }
+$platforms = if ($TestPlatform -eq 'All')
+{
+    @('EditMode', 'PlayMode')
+}
+else
+{
+    @($TestPlatform)
+}
 $failures = New-Object 'System.Collections.Generic.List[string]'
 foreach ($platform in $platforms)
 {

@@ -52,7 +52,9 @@ namespace Emas
         /// <param name="select">Maps a supplied immutable observation without capturing its SDK source.</param>
         /// <returns>A reader sharing this reader's cached observation and initializer lifetime.</returns>
         /// <exception cref="ArgumentNullException">The selector is null.</exception>
-        /// <exception cref="InvalidOperationException">This reader no longer belongs to the current source generation.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// This reader no longer belongs to the current source generation.
+        /// </exception>
         public Reader<TResult> Select<TResult>(Func<T, TResult> select)
         {
             if (select == null)
@@ -68,7 +70,9 @@ namespace Emas
         /// <param name="select">Maps a supplied packet to a value, unchanged observation or unavailable channel.</param>
         /// <returns>A reader sharing packet capture while retaining its own channel outcome and mapped timestamps.</returns>
         /// <exception cref="ArgumentNullException">The selector is null.</exception>
-        /// <exception cref="InvalidOperationException">This reader no longer belongs to the current source generation.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// This reader no longer belongs to the current source generation.
+        /// </exception>
         public Reader<TResult> SelectResult<TResult>(Func<T, ReadResult<TResult>> select)
         {
             if (select == null)

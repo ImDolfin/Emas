@@ -28,7 +28,9 @@ namespace Emas
         /// <param name="ghostPrefab">The optional authored root.</param>
         /// <param name="rootType">The required Ghost type.</param>
         /// <param name="initialize">The optional captured binding callback.</param>
-        /// <param name="requiredContracts">Root interfaces or MonoBehaviour types; null declares no additional contracts.</param>
+        /// <param name="requiredContracts">
+        /// Root interfaces or MonoBehaviour types; null declares no additional contracts.
+        /// </param>
         /// <exception cref="ArgumentException">The Kind, component type or declared root composition is invalid.</exception>
         internal KindDefinition(Kind kind, ManifestationBlueprint asset, Ghost ghostPrefab, Type rootType,
             Action<Presence, Ghost> initialize, IEnumerable<Type> requiredContracts)
@@ -214,7 +216,8 @@ namespace Emas
                     if (contract == null || contract.ContainsGenericParameters
                         || (!contract.IsInterface && !typeof(MonoBehaviour).IsAssignableFrom(contract)))
                     {
-                        throw new ArgumentException("Required contracts must be closed interfaces or MonoBehaviour types.", nameof(contracts));
+                        throw new ArgumentException(
+                            "Required contracts must be closed interfaces or MonoBehaviour types.", nameof(contracts));
                     }
                     if (!result.Contains(contract))
                     {

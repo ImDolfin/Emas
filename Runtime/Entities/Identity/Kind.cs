@@ -108,7 +108,9 @@ namespace Emas
 
         /// <summary>Orders categories by their case-sensitive identifiers.</summary>
         /// <param name="other">The category to compare.</param>
-        /// <returns>A negative value, zero, or a positive value when this identifier sorts before, equals, or sorts after the other.</returns>
+        /// <returns>
+        /// A negative value, zero, or a positive value when this identifier sorts before, equals, or sorts after the other.
+        /// </returns>
         public int CompareTo(Kind other)
         {
             return string.Compare(_id, other._id, StringComparison.Ordinal);

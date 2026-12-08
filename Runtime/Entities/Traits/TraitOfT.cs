@@ -43,7 +43,9 @@ namespace Emas
 
         /// <summary>Applies a value without knowledge of where it came from.</summary>
         /// <param name="data">The source-independent trait input.</param>
-        /// <remarks>The realm calls this after reading a bound, enabled trait. Direct calls require Unity's main thread.</remarks>
+        /// <remarks>
+        /// The realm calls this after reading a bound, enabled trait. Direct calls require Unity's main thread.
+        /// </remarks>
         public abstract void Apply(TData data);
 
         /// <summary>Connects a validated root-scoped typed reader.</summary>

@@ -27,7 +27,8 @@ namespace Emas
                 // A and B integrate exp(omega*t) and t*exp(omega*t). Along the turn
                 // axis they are real scalars; in its perpendicular plane they act
                 // like complex numbers. This avoids allocating a general 6x6 solver.
-                CoordinatedTurnExtrapolation.Factors(Magnitude * seconds, out double f1, out double f2, out double f3, out double f4);
+                CoordinatedTurnExtrapolation.Factors(
+                    Magnitude * seconds, out double f1, out double f2, out double f3, out double f4);
                 double a0 = seconds;
                 double b0 = 0.5d * seconds * seconds;
                 double ar = seconds * (1d - f2);
@@ -69,7 +70,8 @@ namespace Emas
                     Double3 axialVelocity = Project(Axis, velocity);
                     Double3 planeVelocity = velocity - axialVelocity;
                     acceleration = (axialB - axialVelocity * _axialAB) * (1d / _axialBB)
-                        + (planeB - planeVelocity * _planeRealAB + Cross(Axis, planeVelocity) * _planeImaginaryAB) * (1d / _planeBB);
+                        + (planeB
+                            - planeVelocity * _planeRealAB + Cross(Axis, planeVelocity) * _planeImaginaryAB) * (1d / _planeBB);
                     return true;
                 }
 
@@ -88,7 +90,8 @@ namespace Emas
                 Double3 planeAcceleration = (planeB * _planeAA - planeA * _planeRealAB
                     + Cross(Axis, planeA) * _planeImaginaryAB) * (1d / planeDeterminant);
                 velocity = (axialA - axialAcceleration * _axialAB) * (1d / _axialAA)
-                    + (planeA - planeAcceleration * _planeRealAB - Cross(Axis, planeAcceleration) * _planeImaginaryAB) * (1d / _planeAA);
+                    + (planeA - planeAcceleration * _planeRealAB
+                        - Cross(Axis, planeAcceleration) * _planeImaginaryAB) * (1d / _planeAA);
                 acceleration = axialAcceleration + planeAcceleration;
                 return true;
             }
@@ -117,11 +120,14 @@ namespace Emas
             try
             {
                 bool supplied = context.Velocity.HasValue && !context.VelocityIsEstimated;
-                if (supplied && FitVelocities(context, basis, attitude, rate, velocity, out Double3 fittedVelocity, out Double3 fittedAcceleration))
+                if (supplied
+                    && FitVelocities(context, basis, attitude, rate, velocity,
+                        out Double3 fittedVelocity, out Double3 fittedAcceleration))
                 {
                     // Keep a current/interpolated SDK velocity fixed. Advance an older
                     // held velocity to the pose time through the fitted body motion.
-                    if (context.LatestVelocityTime.HasValue && context.LatestVelocityTime.Value.CompareTo(context.ObservationTime.Value) < 0)
+                    if (context.LatestVelocityTime.HasValue
+                        && context.LatestVelocityTime.Value.CompareTo(context.ObservationTime.Value) < 0)
                     {
                         velocity = fittedVelocity;
                     }

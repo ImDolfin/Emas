@@ -5,11 +5,17 @@ namespace Emas
     {
         /// <summary>Gets the immutable conversion for this local stage.</summary>
         /// <value>The local projection without parent or tracking-host references.</value>
-        public LocalProjection Local { get; }
+        public LocalProjection Local
+        {
+            get;
+        }
 
         /// <summary>Gets the copied source establishing this stage in its parent basis.</summary>
         /// <value>Pose, input basis, time, validity and source revision.</value>
-        public SpatialSource Source { get; }
+        public SpatialSource Source
+        {
+            get;
+        }
 
         /// <summary>Creates a host-independent local context.</summary>
         /// <param name="local">The captured local conversion.</param>

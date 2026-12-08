@@ -201,7 +201,9 @@ namespace Emas.Tests
             AssertPosition(shared.transform, Vector3.zero);
         }
 
-        /// <summary>Runs source-space prediction with no outer manager and uses the injected clock for first and late data.</summary>
+        /// <summary>
+        /// Runs source-space prediction with no outer manager and uses the injected clock for first and late data.
+        /// </summary>
         [Test]
         public void NoOuterFrame_ProcessesLocalAndDirectInputsWithTheSameProvider()
         {
@@ -294,7 +296,9 @@ namespace Emas.Tests
             Assert.That(a.GetComponent<Spatial>().Position.X, Is.EqualTo(4));
         }
 
-        /// <summary>Waits for the first origin, holds a lost origin, and requires compatible data after removing a local route.</summary>
+        /// <summary>
+        /// Waits for the first origin, holds a lost origin, and requires compatible data after removing a local route.
+        /// </summary>
         [Test]
         public void MissingSource_RecoversWithoutReinterpretingRetainedLocalOffsets()
         {
@@ -380,7 +384,9 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Embeds local offsets at a geographic source and composes ECEF body attitudes before the outer tangent projection.</summary>
+        /// <summary>
+        /// Embeds local offsets at a geographic source and composes ECEF body attitudes before the outer tangent projection.
+        /// </summary>
         [Test]
         public void GeographicGroup_PreservesLocalPoseAndRawMotionWhenOriginsMatch()
         {
@@ -412,8 +418,12 @@ namespace Emas.Tests
             {
                 FrameSource source = new FrameSource();
                 runtime.RegisterFrame(new ReferenceFrame { Source = source }, SpatialInputBasis.Shared);
-                FrameRegistration a = runtime.RegisterFrame(new ReferenceFrame { Position = default(Double3) }, SpatialInputBasis.FrameLocal);
-                FrameRegistration b = runtime.RegisterFrame(new ReferenceFrame { Position = default(Double3) }, SpatialInputBasis.FrameLocal);
+                FrameRegistration a = runtime.RegisterFrame(
+                    new ReferenceFrame { Position = default(Double3) },
+                    SpatialInputBasis.FrameLocal);
+                FrameRegistration b = runtime.RegisterFrame(
+                    new ReferenceFrame { Position = default(Double3) },
+                    SpatialInputBasis.FrameLocal);
                 bool called = false;
                 bool rejected = false;
                 source.Sampled = () =>

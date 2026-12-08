@@ -8,59 +8,101 @@ namespace Emas
     {
         /// <summary>Gets the input or ownership revision.</summary>
         /// <value>A revision used to reject stale output and invalidate sampled poses.</value>
-        public long Version { get; }
+        public long Version
+        {
+            get;
+        }
 
         /// <summary>Gets whether this source is currently usable.</summary>
         /// <value>False for missing, removed or failed source data.</value>
-        public bool IsAvailable { get; }
+        public bool IsAvailable
+        {
+            get;
+        }
 
         /// <summary>Gets whether a position channel exists.</summary>
         /// <value>True when Position represents supplied or estimated data.</value>
-        public bool HasPosition { get; }
+        public bool HasPosition
+        {
+            get;
+        }
 
         /// <summary>Gets whether an orientation channel exists.</summary>
         /// <value>True when Rotation represents supplied or estimated data.</value>
-        public bool HasRotation { get; }
+        public bool HasRotation
+        {
+            get;
+        }
 
         /// <summary>Gets the source position.</summary>
         /// <value>Double-precision coordinates in Context, valid when HasPosition is true.</value>
-        public Double3 Position { get; }
+        public Double3 Position
+        {
+            get;
+        }
 
         /// <summary>Gets the source orientation.</summary>
         /// <value>A normalized quaternion in RotationSpace, valid when HasRotation is true.</value>
-        public Quaternion Rotation { get; }
+        public Quaternion Rotation
+        {
+            get;
+        }
 
         /// <summary>Gets the input coordinate context.</summary>
         /// <value>Source space, axis mapping and an optional local-frame identity.</value>
-        public SpatialInputContext Context { get; }
+        public SpatialInputContext Context
+        {
+            get;
+        }
 
         /// <summary>Gets the orientation representation.</summary>
         /// <value>Source axes, local geographic axes or body-to-ECEF.</value>
-        public RotationSpace RotationSpace { get; }
+        public RotationSpace RotationSpace
+        {
+            get;
+        }
 
         /// <summary>Gets the body-axis mapping for ECEF attitudes.</summary>
         /// <value>The right-handed body mapping, or null for other orientation representations.</value>
-        public CoordinateSystem? EarthCenteredBodyAxes { get; }
+        public CoordinateSystem? EarthCenteredBodyAxes
+        {
+            get;
+        }
 
         /// <summary>Gets the time represented by Position.</summary>
         /// <value>The SDK timestamp, or null for untimed input.</value>
-        public Timestamp? PositionTime { get; }
+        public Timestamp? PositionTime
+        {
+            get;
+        }
 
         /// <summary>Gets the time represented by Rotation.</summary>
         /// <value>The independently sampled SDK timestamp, or null for untimed input.</value>
-        public Timestamp? RotationTime { get; }
+        public Timestamp? RotationTime
+        {
+            get;
+        }
 
         /// <summary>Gets the position receipt time.</summary>
         /// <value>Monotonic seconds from the source's time provider.</value>
-        public double PositionReceivedTime { get; }
+        public double PositionReceivedTime
+        {
+            get;
+        }
 
         /// <summary>Gets the orientation receipt time.</summary>
         /// <value>Monotonic seconds from the source's time provider.</value>
-        public double RotationReceivedTime { get; }
+        public double RotationReceivedTime
+        {
+            get;
+        }
 
         /// <summary>Gets the position used for observation-based visibility.</summary>
         /// <value>The raw or playback-sampled observation, or Position when no separate value was supplied.</value>
-        public Double3 ObservationPosition { get; }
+        public Double3 ObservationPosition
+        {
+            get;
+        }
 
         /// <summary>Creates a source-space snapshot.</summary>
         /// <param name="position">The position, or null when unavailable.</param>

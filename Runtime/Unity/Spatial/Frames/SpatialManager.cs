@@ -117,7 +117,9 @@ namespace Emas
                 _sourceSpace, _sourceSpace == ReferenceSpace.Geographic ? _geographicBasis : (GeographicBasis?)null,
                 InputBasis);
             _projection = local;
-            SpatialSource descriptor = new SpatialSource(captured.Position, captured.HasRotation ? captured.Rotation : (Quaternion?)null,
+            SpatialSource descriptor = new SpatialSource(
+                captured.Position,
+                captured.HasRotation ? captured.Rotation : (Quaternion?)null,
                 captured.Context, captured.PositionTime, captured.RotationTime, captured.PositionReceivedTime,
                 captured.RotationReceivedTime, captured.Version, captured.RotationSpace, captured.EarthCenteredBodyAxes,
                 IsAvailable, captured.ObservationPosition);

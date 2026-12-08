@@ -105,10 +105,12 @@ namespace Emas
         public static readonly CoordinateSystem Unity = new CoordinateSystem(Axis.PositiveX, Axis.PositiveY, Axis.PositiveZ);
 
         /// <summary>Geographic coordinates: X east, Y north and Z up.</summary>
-        public static readonly CoordinateSystem EastNorthUp = new CoordinateSystem(Axis.PositiveX, Axis.PositiveZ, Axis.PositiveY);
+        public static readonly CoordinateSystem EastNorthUp = new CoordinateSystem(
+            Axis.PositiveX, Axis.PositiveZ, Axis.PositiveY);
 
         /// <summary>Geographic coordinates: X north, Y east and Z down.</summary>
-        public static readonly CoordinateSystem NorthEastDown = new CoordinateSystem(Axis.PositiveY, Axis.NegativeZ, Axis.PositiveX);
+        public static readonly CoordinateSystem NorthEastDown = new CoordinateSystem(
+            Axis.PositiveY, Axis.NegativeZ, Axis.PositiveX);
 
         private const int MinimumAxisCode = (int)Axis.NegativeZ;
         private const int MaximumAxisCode = (int)Axis.PositiveZ;
@@ -249,7 +251,9 @@ namespace Emas
             // A right-handed source mapped into Unity's left-handed directions requires a reflection.
             if (value.Prepared.Determinant != ReflectedDeterminant)
             {
-                throw new ArgumentException("ECEF attitudes require right-handed body axes. Use ENU, NED or a right-handed custom mapping.", nameof(bodyAxes));
+                throw new ArgumentException(
+                    "ECEF attitudes require right-handed body axes. Use ENU, NED or a right-handed custom mapping.",
+                    nameof(bodyAxes));
             }
 
             return value;

@@ -49,7 +49,10 @@ namespace Emas.Editor
 
         internal void DrawHandle(Trait trait, Rect rect)
         {
-            GUI.Label(rect, new GUIContent("\u2261", "Drag to reorder traits. Filters run from top to bottom."), EditorStyles.centeredGreyMiniLabel);
+            GUI.Label(
+                rect,
+                new GUIContent("\u2261", "Drag to reorder traits. Filters run from top to bottom."),
+                EditorStyles.centeredGreyMiniLabel);
             if (!Editable(trait) || !GUI.enabled)
             {
                 return;
@@ -111,7 +114,8 @@ namespace Emas.Editor
         private void HandleDrop(Ghost ghost, Trait target, Rect rect, bool? before)
         {
             Event current = Event.current;
-            if ((current.type != EventType.DragUpdated && current.type != EventType.DragPerform) || !rect.Contains(current.mousePosition))
+            if ((current.type != EventType.DragUpdated && current.type != EventType.DragPerform)
+                || !rect.Contains(current.mousePosition))
             {
                 return;
             }
@@ -210,7 +214,9 @@ namespace Emas.Editor
 
                 while (sourceIndex != destination)
                 {
-                    bool moved = sourceIndex > destination ? ComponentUtility.MoveComponentUp(source) : ComponentUtility.MoveComponentDown(source);
+                    bool moved = sourceIndex > destination
+                        ? ComponentUtility.MoveComponentUp(source)
+                        : ComponentUtility.MoveComponentDown(source);
                     int previous = sourceIndex;
                     sourceIndex = Array.IndexOf(root.GetComponents<Component>(), source);
                     if (!moved || sourceIndex == previous || (previous > destination && sourceIndex < destination)

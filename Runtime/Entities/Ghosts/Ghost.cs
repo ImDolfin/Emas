@@ -87,7 +87,9 @@ namespace Emas
 
         /// <summary>Gets the callback failure that left this entity unavailable.</summary>
         /// <value>The original exception, or null when no entity failure is retained.</value>
-        /// <remarks>Retained until a new detector attachment reports this entity. Repeated reports do not rerun failed callbacks.</remarks>
+        /// <remarks>
+        /// Retained until a new detector attachment reports this entity. Repeated reports do not rerun failed callbacks.
+        /// </remarks>
         public Exception LastError => _lastError;
 
         /// <summary>Gets the source, operation and identity captured with the entity failure.</summary>
@@ -96,7 +98,9 @@ namespace Emas
 
         /// <summary>Gets a read-only snapshot of the root's current trait components.</summary>
         /// <value>All root traits, including disabled and unbound traits, without child or view traits.</value>
-        /// <remarks>Each access observes added or removed components. Previously returned snapshots retain their membership.</remarks>
+        /// <remarks>
+        /// Each access observes added or removed components. Previously returned snapshots retain their membership.
+        /// </remarks>
         public IReadOnlyList<Trait> Traits
         {
             get
@@ -128,7 +132,8 @@ namespace Emas
         /// <value>The owning anchor, or null before realm initialization or after final removal.</value>
         /// <remarks>
         /// Assigned before application initialization and retained while prepared, unavailable or handed to another detector.
-        /// Scene reparenting does not change ownership. Read on Unity's main thread; use Anchor.Realm.ReferenceFrame to access projection settings.
+        /// Scene reparenting does not change ownership. Read on Unity's main thread; use Anchor.Realm.ReferenceFrame to access
+        /// projection settings.
         /// </remarks>
         public Anchor Anchor
         {
@@ -139,7 +144,9 @@ namespace Emas
         /// <summary>Resolves a single root component that implements the requested contract.</summary>
         /// <typeparam name="T">The interface or MonoBehaviour class to resolve.</typeparam>
         /// <param name="part">The matching component, or null when no unique match exists.</param>
-        /// <returns>True when exactly one root MonoBehaviour matches, including disabled components and the Ghost itself.</returns>
+        /// <returns>
+        /// True when exactly one root MonoBehaviour matches, including disabled components and the Ghost itself.
+        /// </returns>
         /// <remarks>Does not search children or create components. Multiple matches log a contextual ambiguity error.</remarks>
         public bool TryGet<T>(out T part) where T : class
         {
@@ -159,7 +166,8 @@ namespace Emas
         /// The returned trait is a live component; check IsAvailable before treating its data as current.
         /// </remarks>
         /// <exception cref="InvalidOperationException">
-        /// No root trait or multiple root traits match the requested type. The error identifies the Ghost and matching components.
+        /// No root trait or multiple root traits match the requested type. The error identifies the Ghost and matching
+        /// components.
         /// </exception>
         public TTrait Trait<TTrait>() where TTrait : Trait
         {
@@ -279,19 +287,25 @@ namespace Emas
         }
 
         /// <summary>Runs when initialized data becomes available, after projection and before activation.</summary>
-        /// <remarks>Runs again after recovery. Spatial visibility and view creation remain independent of availability.</remarks>
+        /// <remarks>
+        /// Runs again after recovery. Spatial visibility and view creation remain independent of availability.
+        /// </remarks>
         protected virtual void OnAvailable()
         {
         }
 
         /// <summary>Runs after availability invalidation and reader release, before deactivation.</summary>
-        /// <remarks>Can follow initialization failure before the first OnAvailable. Cleanup must tolerate partial setup.</remarks>
+        /// <remarks>
+        /// Can follow initialization failure before the first OnAvailable. Cleanup must tolerate partial setup.
+        /// </remarks>
         protected virtual void OnUnavailable()
         {
         }
 
         /// <summary>Runs after tracking removal and deactivation, before normal Emas destruction.</summary>
-        /// <remarks>Anchor is cleared. External Unity destruction cannot guarantee this callback; use OnDestroy for Unity cleanup.</remarks>
+        /// <remarks>
+        /// Anchor is cleared. External Unity destruction cannot guarantee this callback; use OnDestroy for Unity cleanup.
+        /// </remarks>
         protected virtual void OnRemoved()
         {
         }

@@ -26,7 +26,9 @@ namespace Emas.Tests
             UnityEngine.Object.DestroyImmediate(_host);
         }
 
-        /// <summary>Enabling, disabling, restarting and destroying the adapter changes only its own optional frame slot.</summary>
+        /// <summary>
+        /// Enabling, disabling, restarting and destroying the adapter changes only its own optional frame slot.
+        /// </summary>
         [Test]
         public void ComponentLifetime_RebindsFramesAndPreservesLiveOriginEdits()
         {

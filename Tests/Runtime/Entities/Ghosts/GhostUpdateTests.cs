@@ -67,12 +67,18 @@ namespace Emas.Tests
                 {
                     Assert.That(reads, Is.EqualTo(2), "Every trait reader must finish before any Ghost hook.");
                     Spatial spatial = root.GetComponent<Spatial>();
-                    spatial.SetCartesianPosition(spatial.Position + new Double3(presence.Key.EntityId == "origin" ? 2 : 5, 0, 0));
+                    spatial.SetCartesianPosition(
+                        spatial.Position + new Double3(presence.Key.EntityId == "origin" ? 2 : 5, 0, 0));
                 };
             });
             Detector detector = new Detector();
             _realm.GetOrCreateAnchor("sdk", detector);
-            _realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, new Key("sdk", TestKind, "origin"))};
+            _realm.ReferenceFrame = new ReferenceFrame
+            {
+                Source = SpatialSetup.Source(
+                _realm,
+                new Key("sdk", TestKind, "origin"))
+            };
             SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             PipelineGhost target = (PipelineGhost)detector.Arrive("target").Root;
             PipelineGhost origin = (PipelineGhost)detector.Arrive("origin").Root;
@@ -150,7 +156,10 @@ namespace Emas.Tests
             Assert.That(ghost.UpdateCount, Is.EqualTo(2));
         }
 
-        /// <summary>A failing hook leaves only its entity unavailable while siblings and other detectors continue without rerunning the failed hook.</summary>
+        /// <summary>
+        /// A failing hook leaves only its entity unavailable while siblings and other detectors continue without rerunning the
+        /// failed hook.
+        /// </summary>
         [Test]
         public void OnUpdate_FailureIsolatesOnlyItsEntity()
         {
@@ -175,7 +184,9 @@ namespace Emas.Tests
                 }
             };
             // Keep the same detector running for its healthy sibling.
-            ExpectedErrors.Verify(_realm.Update, "operation 'Ghost.OnUpdate'.*entity 'bad'.*The ghost is owned by another source");
+            ExpectedErrors.Verify(
+                _realm.Update,
+                "operation 'Ghost.OnUpdate'.*entity 'bad'.*The ghost is owned by another source");
             Assert.That(failing.IsActive, Is.True);
             Assert.That(failing.LastError, Is.Null);
             Assert.That(bad.LastError, Is.SameAs(error));
@@ -207,7 +218,9 @@ namespace Emas.Tests
             Assert.That(first.UpdateCount + second.UpdateCount, Is.EqualTo(1));
         }
 
-        /// <summary>Callbacks can replace population without changing the update's saved membership; new roots run on the next pass.</summary>
+        /// <summary>
+        /// Callbacks can replace population without changing the update's saved membership; new roots run on the next pass.
+        /// </summary>
         [Test]
         public void OnUpdate_PopulationChangesWaitForNextPass()
         {

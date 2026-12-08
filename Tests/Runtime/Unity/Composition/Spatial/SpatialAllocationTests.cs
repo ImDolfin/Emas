@@ -37,7 +37,9 @@ namespace Emas.Tests
 
         private static readonly Kind EntityKind = new Kind("allocation.motion");
 
-        /// <summary>Fresh and held bound observations retain zero warmed allocations with smoothing and active prediction.</summary>
+        /// <summary>
+        /// Fresh and held bound observations retain zero warmed allocations with smoothing and active prediction.
+        /// </summary>
         [Test]
         public void GeographicMotion_ReusesStorageForFreshAndHeldObservations()
         {

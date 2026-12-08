@@ -96,7 +96,14 @@ foreach ($fixture in $fixtures)
     $ErrorActionPreference = $previous
     $text = $output | Out-String
     Write-ProbeFile (Join-Path $root 'actual.log') $text
-    $actual = if ($exitCode -eq 0) { 'pass' } else { 'fail' }
+    $actual = if ($exitCode -eq 0)
+    {
+        'pass'
+    }
+    else
+    {
+        'fail'
+    }
     $record = [PSCustomObject]@{ Name = $fixture.Name; Expected = $fixture.Expected; Actual = $actual; ExitCode = $exitCode; Message = $text.Trim(); Fixture = $root; ConfirmedGap = ($fixture.Expected -eq 'fail' -and $exitCode -eq 0) }
     $results += $record
     Write-Output ($fixture.Name + ': expected=' + $fixture.Expected + ', actual=' + $actual)
@@ -110,7 +117,15 @@ foreach ($fixture in $fixtures)
         $ErrorActionPreference = $previous
         $playerText = $playerOutput | Out-String
         Write-ProbeFile (Join-Path $root 'player-selected.log') $playerText
-        $results += [PSCustomObject]@{ Name = 'ProfileSelectionPlayerSelected'; Expected = 'fail'; Actual = $(if ($playerExit -eq 0) { 'pass' } else { 'fail' }); ExitCode = $playerExit; Message = $playerText.Trim(); Fixture = $root; ConfirmedGap = $false }
+        $results += [PSCustomObject]@{ Name = 'ProfileSelectionPlayerSelected'; Expected = 'fail'; Actual = $(if ($playerExit -eq 0)
+                {
+                    'pass'
+                }
+                else
+                {
+                    'fail'
+                }); ExitCode = $playerExit; Message = $playerText.Trim(); Fixture = $root; ConfirmedGap = $false
+        }
     }
 }
 $profileRoot = Join-Path $fixturesRoot 'ProfileRequirements'
@@ -169,15 +184,15 @@ function Write-MetadataProbeFile
 }
 
 $fixtures = @(
-    @{ Name = 'ControlValid'; Expected = 'pass'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n"} },
-    @{ Name = 'ControlMalformed'; Expected = 'fail'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: ${valid}0`n"} },
-    @{ Name = 'ControlImportedDuplicate'; Expected = 'fail'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Editor\Tool.cs' = 'class Tool {}'; 'Editor\Tool.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n"} },
-    @{ Name = 'AllowedSampleOriginalCopy'; Expected = 'pass'; Files = @{'Samples~\Example\Part.prefab' = 'Prefab'; 'Samples~\Example\Part.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Tests\Unity~\Assets\Samples\Example\Part.prefab' = 'Prefab'; 'Tests\Unity~\Assets\Samples\Example\Part.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n"} },
-    @{ Name = 'DuplicateWithinShippedSample'; Expected = 'fail'; Files = @{'Samples~\Example\First.prefab' = 'Prefab'; 'Samples~\Example\First.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Samples~\Example\Second.prefab' = 'Prefab'; 'Samples~\Example\Second.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n"} },
-    @{ Name = 'MissingPrefabMetadata'; Expected = 'fail'; Files = @{'Runtime\Part.prefab' = 'Prefab'} },
-    @{ Name = 'MissingAsmrefMetadata'; Expected = 'fail'; Files = @{'Runtime\Part.asmref' = '{"reference":"Emas.Runtime"}'} },
-    @{ Name = 'InvalidRootFolderMetadata'; Expected = 'fail'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Runtime.meta' = "fileFormatVersion: 2`nguid: ${other}0`n"} },
-    @{ Name = 'IgnoredSubfolderFalsePositive'; Expected = 'pass'; Files = @{'Runtime\Development~\Scratch.cs' = 'class Scratch {}'} }
+    @{ Name = 'ControlValid'; Expected = 'pass'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n" } },
+    @{ Name = 'ControlMalformed'; Expected = 'fail'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: ${valid}0`n" } },
+    @{ Name = 'ControlImportedDuplicate'; Expected = 'fail'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Editor\Tool.cs' = 'class Tool {}'; 'Editor\Tool.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n" } },
+    @{ Name = 'AllowedSampleOriginalCopy'; Expected = 'pass'; Files = @{'Samples~\Example\Part.prefab' = 'Prefab'; 'Samples~\Example\Part.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Tests\Unity~\Assets\Samples\Example\Part.prefab' = 'Prefab'; 'Tests\Unity~\Assets\Samples\Example\Part.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n" } },
+    @{ Name = 'DuplicateWithinShippedSample'; Expected = 'fail'; Files = @{'Samples~\Example\First.prefab' = 'Prefab'; 'Samples~\Example\First.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Samples~\Example\Second.prefab' = 'Prefab'; 'Samples~\Example\Second.prefab.meta' = "fileFormatVersion: 2`nguid: $valid`n" } },
+    @{ Name = 'MissingPrefabMetadata'; Expected = 'fail'; Files = @{'Runtime\Part.prefab' = 'Prefab' } },
+    @{ Name = 'MissingAsmrefMetadata'; Expected = 'fail'; Files = @{'Runtime\Part.asmref' = '{"reference":"Emas.Runtime"}' } },
+    @{ Name = 'InvalidRootFolderMetadata'; Expected = 'fail'; Files = @{'Runtime\Data.cs' = 'class Data {}'; 'Runtime\Data.cs.meta' = "fileFormatVersion: 2`nguid: $valid`n"; 'Runtime.meta' = "fileFormatVersion: 2`nguid: ${other}0`n" } },
+    @{ Name = 'IgnoredSubfolderFalsePositive'; Expected = 'pass'; Files = @{'Runtime\Development~\Scratch.cs' = 'class Scratch {}' } }
 )
 
 $results = @()
@@ -196,7 +211,14 @@ foreach ($fixture in $fixtures)
     $ErrorActionPreference = $previous
     $text = $output | Out-String
     Write-MetadataProbeFile $root 'actual.log' $text
-    $actual = if ($exitCode -eq 0) { 'pass' } else { 'fail' }
+    $actual = if ($exitCode -eq 0)
+    {
+        'pass'
+    }
+    else
+    {
+        'fail'
+    }
     $results += [PSCustomObject]@{ Name = $fixture.Name; Expected = $fixture.Expected; Actual = $actual; ExitCode = $exitCode; Message = $text.Trim(); Fixture = $root; ConfirmedGap = ($fixture.Expected -ne $actual) }
     Write-Output ($fixture.Name + ': expected=' + $fixture.Expected + ', actual=' + $actual)
 }

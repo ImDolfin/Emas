@@ -6,19 +6,40 @@ namespace Emas
     internal readonly struct FrameSnapshot
     {
         /// <summary>Gets the selected source port.</summary>
-        internal ISpatialSource Source { get; }
+        internal ISpatialSource Source
+        {
+            get;
+        }
         /// <summary>Gets the configured manual origin.</summary>
-        internal SpatialSource Manual { get; }
+        internal SpatialSource Manual
+        {
+            get;
+        }
         /// <summary>Gets the local input axes.</summary>
-        internal CoordinateSystem Coordinates { get; }
+        internal CoordinateSystem Coordinates
+        {
+            get;
+        }
         /// <summary>Gets the local placement position.</summary>
-        internal Vector3 Position { get; }
+        internal Vector3 Position
+        {
+            get;
+        }
         /// <summary>Gets the local placement rotation.</summary>
-        internal Quaternion Rotation { get; }
+        internal Quaternion Rotation
+        {
+            get;
+        }
         /// <summary>Gets whether source orientation participates in the frame.</summary>
-        internal bool FollowRotation { get; }
+        internal bool FollowRotation
+        {
+            get;
+        }
         /// <summary>Gets the optional local visibility radius.</summary>
-        internal double? MaxDistance { get; }
+        internal double? MaxDistance
+        {
+            get;
+        }
 
         /// <summary>Copies the definition's current settings.</summary>
         /// <param name="frame">The frame definition.</param>

@@ -115,15 +115,22 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>Two traits share one packet read, preserve independent timestamps, distinguish zero from no observation, and release unused cached packets.</summary>
+        /// <summary>
+        /// Two traits share one packet read, preserve independent timestamps, distinguish zero from no observation, and release
+        /// unused cached packets.
+        /// </summary>
         [Test]
         public void Bind_SharesPacketsAndPreservesExplicitObservationOutcomes()
         {
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
                 Reader<Packet> packet = presence.Read<Feed, Packet>(ReadFeed);
-                presence.Bind(root.GetRequired<BindingPositionTrait>(), packet.Select(value => (Value: value.Position, Time: value.PositionTime)));
-                presence.Bind(root.GetRequired<BindingNumberTrait>(), packet.Select(value => (Value: value.Number, Time: value.NumberTime)));
+                presence.Bind(
+                    root.GetRequired<BindingPositionTrait>(),
+                    packet.Select(value => (Value: value.Position, Time: value.PositionTime)));
+                presence.Bind(
+                    root.GetRequired<BindingNumberTrait>(),
+                    packet.Select(value => (Value: value.Number, Time: value.NumberTime)));
             });
             Probe detector = new Probe();
             _realm.GetOrCreateAnchor("typed", detector);
@@ -163,7 +170,10 @@ namespace Emas.Tests
             Assert.That(feed.Reads, Is.EqualTo(3));
         }
 
-        /// <summary>Missing channels use explicit clear or retained-root unavailability policies, and only a new publication rebinds unavailable readers.</summary>
+        /// <summary>
+        /// Missing channels use explicit clear or retained-root unavailability policies, and only a new publication rebinds
+        /// unavailable readers.
+        /// </summary>
         [Test]
         public void Bind_ClearsChannelsAndRecoversUnavailableRootsOnPublication()
         {
@@ -182,7 +192,10 @@ namespace Emas.Tests
                     firstReader = channel;
                 }
                 presence.Bind(number, channel, MissingData.Clear, number.Clear);
-                presence.Bind(root.GetRequired<BindingPositionTrait>(), packet.Select(value => (Value: value.Position, Time: value.PositionTime)), MissingData.Unavailable);
+                presence.Bind(
+                    root.GetRequired<BindingPositionTrait>(),
+                    packet.Select(value => (Value: value.Position, Time: value.PositionTime)),
+                    MissingData.Unavailable);
             });
             Probe detector = new Probe();
             _realm.GetOrCreateAnchor("typed", detector);
@@ -223,7 +236,10 @@ namespace Emas.Tests
             root.Unavailable = null;
         }
 
-        /// <summary>Default retention distinguishes a collected SDK source from a valid zero without retaining the SDK object through reader delegates.</summary>
+        /// <summary>
+        /// Default retention distinguishes a collected SDK source from a valid zero without retaining the SDK object through
+        /// reader delegates.
+        /// </summary>
         [Test]
         public void Read_UsesWeakSourcesAndRetainsLastDataWhenCollected()
         {
@@ -246,15 +262,19 @@ namespace Emas.Tests
             Assert.That(number.Applies, Is.EqualTo(1));
         }
 
-        /// <summary>A destroyed Unity source follows the missing policy while typed clear configuration requires an explicit callback.</summary>
+        /// <summary>
+        /// A destroyed Unity source follows the missing policy while typed clear configuration requires an explicit callback.
+        /// </summary>
         [Test]
         public void Read_TreatsDestroyedUnitySourcesAsUnavailable()
         {
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
-                Reader<(int Value, Timestamp Time)> number = presence.Read<UnityFeed, Packet>((source, key) => ReadResult<Packet>.FromValue(source.Current))
+                Reader<(int Value, Timestamp Time)> number = presence.Read<UnityFeed, Packet>(
+                    (source, key) => ReadResult<Packet>.FromValue(source.Current))
                     .Select(packet => (Value: packet.Number, Time: packet.NumberTime));
-                Assert.Throws<ArgumentNullException>(() => presence.Bind(root.GetRequired<BindingNumberTrait>(), number, MissingData.Clear));
+                Assert.Throws<ArgumentNullException>(
+                    () => presence.Bind(root.GetRequired<BindingNumberTrait>(), number, MissingData.Clear));
                 presence.Bind(root.GetRequired<BindingNumberTrait>(), number, MissingData.Unavailable);
             });
             Probe detector = new Probe();
@@ -282,7 +302,9 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Wrong source types and mapper exceptions isolate the affected roots without automatically retrying failed callbacks.</summary>
+        /// <summary>
+        /// Wrong source types and mapper exceptions isolate the affected roots without automatically retrying failed callbacks.
+        /// </summary>
         [Test]
         public void Read_IsolatesMappingFailuresWithoutAutomaticRetries()
         {
@@ -369,7 +391,9 @@ namespace Emas.Tests
             GC.KeepAlive(removedFeed);
         }
 
-        /// <summary>Source handover invalidates old readers and prevents an old missing result from affecting the replacement source.</summary>
+        /// <summary>
+        /// Source handover invalidates old readers and prevents an old missing result from affecting the replacement source.
+        /// </summary>
         [Test]
         public void Bind_RejectsOtherRootsAndSupersededSourceGenerations()
         {

@@ -23,7 +23,10 @@ namespace Emas.Tests.Samples
             }
         }
 
-        /// <summary>All three aircraft retain equal Mach 1 velocity and forward separation through combined turns, pitch and bank with irregular manual steps.</summary>
+        /// <summary>
+        /// All three aircraft retain equal Mach 1 velocity and forward separation through combined turns, pitch and bank with
+        /// irregular manual steps.
+        /// </summary>
         [UnityTest]
         public IEnumerator CleanFlight_EqualSpeedAndCameraRelativeProjectionThroughManeuvers()
         {
@@ -63,7 +66,8 @@ namespace Emas.Tests.Samples
                 Assert.That(camera.transform.rotation, Is.EqualTo(Quaternion.identity));
                 foreach (string id in new[] { "left", "right" })
                 {
-                    // Check that following the reference rotates the target offset without changing its length or moving the camera.
+                    // Check that following the reference rotates the target offset without changing its length or moving the
+                    // camera.
                     Ghost wingman = Aircraft(realm, id);
                     Spatial spatial = wingman.GetRequired<Spatial>();
                     Vector3 offset = new Vector3(id == "left" ? -70 : 70, id == "left" ? 20 : -20, 350);
@@ -74,14 +78,19 @@ namespace Emas.Tests.Samples
                     Assert.That(wingman.transform.position.z, Is.GreaterThan(200));
                     Assert.That(spatial.PositionTime, Is.EqualTo(reference.PositionTime));
                     Extrapolation extrapolation = wingman.GetRequired<Extrapolation>();
-                    Assert.That(Double3.Distance(default(Double3), extrapolation.GetComponent<Spatial>().Velocity), Is.EqualTo(343).Within(0.00001));
+                    Assert.That(
+                        Double3.Distance(default(Double3), extrapolation.GetComponent<Spatial>().Velocity),
+                        Is.EqualTo(343).Within(0.00001));
                     Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.True);
                 }
             }
             Assert.That(maximumTurn, Is.GreaterThan(35), "The scenario must actually exercise combined angular motion.");
         }
 
-        /// <summary>Independent noisy, delayed capture streams preserve forward wingmen, monotonic timestamps and bounded bearing error through irregular presentation frames.</summary>
+        /// <summary>
+        /// Independent noisy, delayed capture streams preserve forward wingmen, monotonic timestamps and bounded bearing error
+        /// through irregular presentation frames.
+        /// </summary>
         [UnityTest]
         public IEnumerator DelayedFlight_IndependentTimestampsAndBoundedAngularPresentation()
         {
@@ -149,7 +158,10 @@ namespace Emas.Tests.Samples
             Assert.That(fresh, Has.All.GreaterThan(25));
             Assert.That(independentCaptures, Is.True);
             Assert.That(maximumAge - minimumAge, Is.GreaterThan(0.02), "Transport age must vary across streams and frames.");
-            Assert.That(maximumBearingError, Is.LessThan(10), "Wingmen must remain useful angular references under default impairments.");
+            Assert.That(
+                maximumBearingError,
+                Is.LessThan(10),
+                "Wingmen must remain useful angular references under default impairments.");
             Assert.That(maximumTurn, Is.GreaterThan(20));
         }
 
@@ -188,7 +200,8 @@ namespace Emas.Tests.Samples
 
         private static SpatialSource FrameSource(Realm realm)
         {
-            Assert.That(SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context), Is.True);
+            Assert.That(
+                SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context), Is.True);
             return context.Source;
         }
         private static Ghost Aircraft(Realm realm, string id)

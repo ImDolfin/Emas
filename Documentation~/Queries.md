@@ -199,20 +199,20 @@ arrival cannot appear in a previously captured snapshot.
 
 ## API reference
 
-| Member | Contract |
-| --- | --- |
-| `Realm.Query(partialName = null)` | Immutable description for one Realm; optional case-insensitive display-name substring. |
-| `Realm.Query(description)` | Copies the description's filters into this Realm's scope; null throws `ArgumentNullException`. |
-| `Query.All(partialName = null)` | All live and future Realms; does not create a default Realm. |
-| `OfKind(kind)` | Replaces the Kind selector; invalid/default Kind throws `ArgumentException`. |
-| `InAnchor(id)` | Replaces the case-sensitive Anchor selector; null clears it. |
-| `With<T>()` | Adds an exactly-one root contract requirement; `T` is a class or interface. |
-| `WithExactName(name)` | Replaces the case-insensitive exact display-name selector; null clears it, while any partial selector remains. |
-| `WithVariant(variant)` | Replaces the case-sensitive Variant selector; `Variant.None` selects unspecified appearances. |
-| `Count` | Evaluates the current count; disposed scoped Realms yield zero. |
-| `FirstOrDefault()` | Evaluates one match or null; no ordering guarantee. |
-| `Single()` | Evaluates exactly one match; zero or multiple matches throw `InvalidOperationException`. |
-| `GetEnumerator()` / `foreach` | Copies membership when enumeration begins; data and object lifetimes remain live. |
-| `OnAvailable(callback)` | Current/future membership entries, once per matching period; owns a disposable subscription. |
-| `Observe(onEnter, onLeave)` | Paired `IGhost` entries and `Key` departures; owns a disposable subscription. |
-| `ObserveWithRealm(onEnter, onLeave)` | Paired callbacks also receive the owning Realm; distinguishes duplicate Keys across scopes. |
+| Member                               | Contract                                                                                                       |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `Realm.Query(partialName = null)`    | Immutable description for one Realm; optional case-insensitive display-name substring.                         |
+| `Realm.Query(description)`           | Copies the description's filters into this Realm's scope; null throws `ArgumentNullException`.                 |
+| `Query.All(partialName = null)`      | All live and future Realms; does not create a default Realm.                                                   |
+| `OfKind(kind)`                       | Replaces the Kind selector; invalid/default Kind throws `ArgumentException`.                                   |
+| `InAnchor(id)`                       | Replaces the case-sensitive Anchor selector; null clears it.                                                   |
+| `With<T>()`                          | Adds an exactly-one root contract requirement; `T` is a class or interface.                                    |
+| `WithExactName(name)`                | Replaces the case-insensitive exact display-name selector; null clears it, while any partial selector remains. |
+| `WithVariant(variant)`               | Replaces the case-sensitive Variant selector; `Variant.None` selects unspecified appearances.                  |
+| `Count`                              | Evaluates the current count; disposed scoped Realms yield zero.                                                |
+| `FirstOrDefault()`                   | Evaluates one match or null; no ordering guarantee.                                                            |
+| `Single()`                           | Evaluates exactly one match; zero or multiple matches throw `InvalidOperationException`.                       |
+| `GetEnumerator()` / `foreach`        | Copies membership when enumeration begins; data and object lifetimes remain live.                              |
+| `OnAvailable(callback)`              | Current/future membership entries, once per matching period; owns a disposable subscription.                   |
+| `Observe(onEnter, onLeave)`          | Paired `IGhost` entries and `Key` departures; owns a disposable subscription.                                  |
+| `ObserveWithRealm(onEnter, onLeave)` | Paired callbacks also receive the owning Realm; distinguishes duplicate Keys across scopes.                    |

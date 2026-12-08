@@ -11,7 +11,10 @@ namespace Emas
 
         /// <summary>Gets or sets the independent source used for absolute clock alignment.</summary>
         /// <value>A source port, or null for relative alignment from all timed observations.</value>
-        public ISpatialSource ClockReference { get; set; }
+        public ISpatialSource ClockReference
+        {
+            get; set;
+        }
 
         /// <summary>Gets or sets how creation timestamps are interpreted.</summary>
         /// <value>Automatic, Unix UTC or an arbitrary simulation epoch.</value>
@@ -47,7 +50,9 @@ namespace Emas
 
         /// <summary>Gets or sets a shared explicit prediction interval.</summary>
         /// <value>Finite nonnegative seconds; zero selects automatic age-based timing.</value>
-        /// <remarks>With a clock reference this replaces packet age. Without one it adds lead to aligned or receipt-based age.</remarks>
+        /// <remarks>
+        /// With a clock reference this replaces packet age. Without one it adds lead to aligned or receipt-based age.
+        /// </remarks>
         /// <exception cref="ArgumentOutOfRangeException">The interval is negative or not finite.</exception>
         public float PredictionTime
         {
@@ -64,6 +69,9 @@ namespace Emas
 
         /// <summary>Gets or sets optional presentation-time selection.</summary>
         /// <value>A shared playback strategy, or null for no deliberate buffering.</value>
-        public IPlaybackStrategy Playback { get; set; }
+        public IPlaybackStrategy Playback
+        {
+            get; set;
+        }
     }
 }

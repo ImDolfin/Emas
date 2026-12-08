@@ -24,7 +24,13 @@ namespace Emas.Tests
             internal int Starts;
             internal int Stops;
 
-            internal int OwnedCount { get { return OwnedPresences.Count; } }
+            internal int OwnedCount
+            {
+                get
+                {
+                    return OwnedPresences.Count;
+                }
+            }
 
             internal void Publish()
             {
@@ -71,7 +77,9 @@ namespace Emas.Tests
             internal int Calls;
             internal bool Fail;
 
-            /// <summary>Checks initializer ownership and binds the source value, or raises the configured mapping failure.</summary>
+            /// <summary>
+            /// Checks initializer ownership and binds the source value, or raises the configured mapping failure.
+            /// </summary>
             /// <param name="presence">The detected presence being initialized.</param>
             /// <param name="ghost">The root created for the detected presence.</param>
             protected override void Initialize(Presence presence, Ghost ghost)
@@ -147,7 +155,10 @@ namespace Emas.Tests
             _objects.Clear();
         }
 
-        /// <summary>Local mapping sees bound Anchor/Realm context before availability, reads updated values, and reconnects the same root to a new source.</summary>
+        /// <summary>
+        /// Local mapping sees bound Anchor/Realm context before availability, reads updated values, and reconnects the same root
+        /// to a new source.
+        /// </summary>
         [Test]
         public void Initializer_BindsAuthoredTraitsAndRebindsSource()
         {
@@ -213,7 +224,9 @@ namespace Emas.Tests
             Assert.That(_initializer.Realm, Is.Null);
         }
 
-        /// <summary>Restart retains bound context and identities; direct Anchor disposal releases initializer and detector context.</summary>
+        /// <summary>
+        /// Restart retains bound context and identities; direct Anchor disposal releases initializer and detector context.
+        /// </summary>
         [Test]
         public void Restart_UsesTheExistingDetectorLifecycle()
         {
@@ -303,7 +316,10 @@ namespace Emas.Tests
             Assert.That(_setup.Realm.Query().Count, Is.EqualTo(1));
         }
 
-        /// <summary>An authored initializer failure retains its diagnostics and identity; a new attachment rebuilds bindings after the cause is corrected.</summary>
+        /// <summary>
+        /// An authored initializer failure retains its diagnostics and identity; a new attachment rebuilds bindings after the
+        /// cause is corrected.
+        /// </summary>
         [Test]
         public void InitializerFailure_RetainsDiagnosticsUntilNewAttachment()
         {

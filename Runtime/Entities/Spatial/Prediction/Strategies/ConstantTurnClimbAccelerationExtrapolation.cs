@@ -3,7 +3,9 @@ using UnityEngine;
 
 namespace Emas
 {
-    /// <summary>Predicts a horizontal constant-rate turn with tangential acceleration and constant vertical climb rate.</summary>
+    /// <summary>
+    /// Predicts a horizontal constant-rate turn with tangential acceleration and constant vertical climb rate.
+    /// </summary>
     /// <remarks>Climb rate comes from the vertical velocity at the observation; vertical acceleration is excluded from
     /// the future trajectory. Roll and pitch predict attitude independently of horizontal translation. SDK velocity
     /// and gravity-free inertial acceleration take priority over history estimates. Missing motion uses bounded raw
@@ -72,9 +74,15 @@ namespace Emas
             return PredictionEvaluator.Evaluate(request, this);
         }
 
-        /// <summary>Integrates horizontal turning and tangential acceleration while extending vertical velocity linearly.</summary>
-        /// <param name="context">Time-aligned pose, SDK motion and timestamped history. Vertical speed supplies climb rate.</param>
-        /// <param name="seconds">Finite, nonnegative seconds beyond the position observation, already bounded by the prediction cap.</param>
+        /// <summary>
+        /// Integrates horizontal turning and tangential acceleration while extending vertical velocity linearly.
+        /// </summary>
+        /// <param name="context">
+        /// Time-aligned pose, SDK motion and timestamped history. Vertical speed supplies climb rate.
+        /// </param>
+        /// <param name="seconds">
+        /// Finite, nonnegative seconds beyond the position observation, already bounded by the prediction cap.
+        /// </param>
         /// <returns>Displacement in Cartesian source units or ECEF metres; zero without velocity information.</returns>
         /// <exception cref="ArgumentOutOfRangeException">Duration or resulting displacement is invalid.</exception>
         Double3 IPredictionModel.Displacement(ExtrapolationContext context, double seconds)
@@ -94,10 +102,18 @@ namespace Emas
                 ? motion.Basis.ToEarthCentered(displacement) : context.SourceCoordinates.ToSource(displacement);
         }
 
-        /// <summary>Predicts observed attitude with supplied or estimated body/world rates, or a course-derived yaw fallback.</summary>
-        /// <param name="context">Angular motion and pose history. Bank and pitch remain independent of the climb trajectory.</param>
-        /// <param name="seconds">Finite, nonnegative seconds beyond the rotation observation, already bounded by the prediction cap.</param>
-        /// <returns>A quaternion offset for the existing body/world pipeline; identity without angular or course motion.</returns>
+        /// <summary>
+        /// Predicts observed attitude with supplied or estimated body/world rates, or a course-derived yaw fallback.
+        /// </summary>
+        /// <param name="context">
+        /// Angular motion and pose history. Bank and pitch remain independent of the climb trajectory.
+        /// </param>
+        /// <param name="seconds">
+        /// Finite, nonnegative seconds beyond the rotation observation, already bounded by the prediction cap.
+        /// </param>
+        /// <returns>
+        /// A quaternion offset for the existing body/world pipeline; identity without angular or course motion.
+        /// </returns>
         /// <exception cref="ArgumentOutOfRangeException">Duration or resulting angular displacement is invalid.</exception>
         Quaternion IPredictionModel.Rotation(ExtrapolationContext context, double seconds)
         {
@@ -109,7 +125,8 @@ namespace Emas
 
             if (context.AngularVelocity.HasValue)
             {
-                return CoordinatedTurnExtrapolation.PredictRotation(context, seconds, _useBankAngleWhenRatesUnavailable, _gravity, false);
+                return CoordinatedTurnExtrapolation.PredictRotation(
+                    context, seconds, _useBankAngleWhenRatesUnavailable, _gravity, false);
             }
 
             if (!TryMotion(context, out Motion motion) || !motion.HasAttitude)
@@ -247,7 +264,8 @@ namespace Emas
             // SDK acceleration is inertial. Only its along-course component changes
             // horizontal speed; normal acceleration is already represented by turning.
             Double3 acceleration = context.Acceleration.HasValue
-                ? CoordinatedTurnExtrapolation.ToLocal(context, motion.Basis, context.Acceleration.Value) : estimatedAcceleration;
+                ? CoordinatedTurnExtrapolation.ToLocal(context, motion.Basis, context.Acceleration.Value)
+                : estimatedAcceleration;
             Double3 direction = new Double3(motion.Velocity.X, 0, motion.Velocity.Z);
             double squared = HorizontalSquared(direction);
             if (squared < MinimumSpeedSquared)
@@ -411,7 +429,8 @@ namespace Emas
             return 0;
         }
 
-        private static bool CourseRate(in ExtrapolationContext context, in GeographicBasis basis, bool velocities, out double rate)
+        private static bool CourseRate(
+            in ExtrapolationContext context, in GeographicBasis basis, bool velocities, out double rate)
         {
             rate = 0;
             if (!Read(context, velocities, 0, out Timestamp newest, out Double3 after))
@@ -491,7 +510,8 @@ namespace Emas
             return true;
         }
 
-        private static bool Read(in ExtrapolationContext context, bool velocities, int index, out Timestamp time, out Double3 value)
+        private static bool Read(
+            in ExtrapolationContext context, bool velocities, int index, out Timestamp time, out Double3 value)
         {
             return velocities ? context.TryGetVelocitySample(index, out time, out value)
                 : context.TryGetPositionSample(index, out time, out value);

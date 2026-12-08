@@ -6,7 +6,8 @@ namespace Emas
     /// <summary>Tracks snapshots by kind and removes old keys when an asset is re-registered under another kind.</summary>
     internal sealed class ManifestationBlueprintRegistry
     {
-        private readonly Dictionary<string, AppearanceSnapshot> _byKind = new Dictionary<string, AppearanceSnapshot>(StringComparer.Ordinal);
+        private readonly Dictionary<string, AppearanceSnapshot> _byKind =
+            new Dictionary<string, AppearanceSnapshot>(StringComparer.Ordinal);
 
         /// <summary>Publishes captured views and releases prior Kind mappings owned by the same asset.</summary>
         /// <param name="snapshot">The validated appearance snapshot.</param>

@@ -7,7 +7,8 @@ namespace Emas
     /// <remarks>
     /// A realm owns this stable handle from the first detection until removal. Detection metadata and
     /// capability interfaces originate with the detector; the realm attaches a Ghost root whose components own its data updates.
-    /// Grace periods and successful detector handovers retain this handle. After removal, detecting the same Key creates a new handle.
+    /// Grace periods and successful detector handovers retain this handle. After removal, detecting the same Key creates a new
+    /// handle.
     /// </remarks>
     public sealed class Presence
     {
@@ -95,7 +96,10 @@ namespace Emas
 
         /// <summary>Gets the callback failure that left this entity unavailable.</summary>
         /// <value>The original exception, or null when no entity failure is retained.</value>
-        /// <remarks>Matches Root.LastError while tracked and remains readable after removal. A new detector attachment clears it when reporting this entity.</remarks>
+        /// <remarks>
+        /// Matches Root.LastError while tracked and remains readable after removal. A new detector attachment clears it when
+        /// reporting this entity.
+        /// </remarks>
         public Exception LastError => _lastError;
 
         /// <summary>Gets the source, operation and identity captured with the entity failure.</summary>
@@ -158,7 +162,9 @@ namespace Emas
         /// <summary>Checks whether the detector reported a capability interface.</summary>
         /// <typeparam name="T">The capability interface.</typeparam>
         /// <returns>True when the exact interface was reported.</returns>
-        /// <remarks>This checks advertised metadata, not root components. Use Root.TryGet to resolve a component contract.</remarks>
+        /// <remarks>
+        /// This checks advertised metadata, not root components. Use Root.TryGet to resolve a component contract.
+        /// </remarks>
         public bool HasCapability<T>() where T : class
         {
             return _capabilities.Contains(typeof(T));
@@ -209,14 +215,20 @@ namespace Emas
         /// <typeparam name="TData">The trait's mapped input type.</typeparam>
         /// <param name="trait">An existing trait on this handle's Ghost root.</param>
         /// <param name="reader">A current reader created from this Presence, or its Select projection.</param>
-        /// <param name="missing">Unavailable-result handling; Retain is the default. NoNewObservation always retains without Apply.</param>
+        /// <param name="missing">
+        /// Unavailable-result handling; Retain is the default. NoNewObservation always retains without Apply.
+        /// </param>
         /// <param name="clear">Required for Clear; explicitly clears the channel instead of applying default(TData).</param>
-        /// <remarks>Unavailable releases this root's readers without a callback error. A new detector publication reruns initialization to recover.</remarks>
+        /// <remarks>
+        /// Unavailable releases this root's readers without a callback error. A new detector publication reruns initialization
+        /// to recover.
+        /// </remarks>
         /// <exception cref="ArgumentNullException">The trait, reader, or required clear callback is null.</exception>
         /// <exception cref="ArgumentException">The trait or reader belongs to another root or initializer scope.</exception>
         /// <exception cref="ArgumentOutOfRangeException">The missing-data policy is invalid.</exception>
         /// <exception cref="InvalidOperationException">The reader or binding scope has been superseded.</exception>
-        public void Bind<TData>(Trait<TData> trait, Reader<TData> reader, MissingData missing = MissingData.Retain, Action clear = null)
+        public void Bind<TData>(
+            Trait<TData> trait, Reader<TData> reader, MissingData missing = MissingData.Retain, Action clear = null)
         {
             if (trait == null)
             {
@@ -308,7 +320,8 @@ namespace Emas
                 {
                     if (capability == null || !capability.IsInterface)
                     {
-                        throw new ArgumentException("Presence capabilities must be non-null interface types.", nameof(capabilities));
+                        throw new ArgumentException(
+                            "Presence capabilities must be non-null interface types.", nameof(capabilities));
                     }
 
                     if (!next.Contains(capability))

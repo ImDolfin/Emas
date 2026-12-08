@@ -76,7 +76,10 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>Typed enumeration observes unique disabled root contracts, replacement, ambiguity and availability without changing its query.</summary>
+        /// <summary>
+        /// Typed enumeration observes unique disabled root contracts, replacement, ambiguity and availability without changing
+        /// its query.
+        /// </summary>
         [Test]
         public void Resolve_ReevaluatesLiveRootContractsAndAvailability()
         {
@@ -94,7 +97,7 @@ namespace Emas.Tests
             IEnumerable<(IGhost Ghost, IPosition Part)> resolved = query.Resolve<IPosition>();
 
             // Root-only resolution includes disabled components while excluding prepared roots and child contracts.
-            var match = resolved.Single();
+            (IGhost Ghost, IPosition Part) match = resolved.Single();
             Assert.That(match.Ghost, Is.SameAs(root));
             Assert.That(match.Part, Is.SameAs(position));
             Assert.That(query.Count, Is.EqualTo(2));

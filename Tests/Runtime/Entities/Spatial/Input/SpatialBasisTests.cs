@@ -95,7 +95,10 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>Mapping edits preserve history; a local-to-shared transition excludes earlier pose and motion without changing raw getters.</summary>
+        /// <summary>
+        /// Mapping edits preserve history; a local-to-shared transition excludes earlier pose and motion without changing raw
+        /// getters.
+        /// </summary>
         /// <param name="filtered">Whether an observation filter owns the prediction-history window.</param>
         [TestCase(false)]
         [TestCase(true)]
@@ -225,7 +228,9 @@ namespace Emas.Tests
             Assert.That(Quaternion.Angle(root.transform.rotation, rotation), Is.LessThan(0.04));
         }
 
-        /// <summary>Prediction retains relative precision when lead and elapsed time exceed the absolute SDK timestamp range.</summary>
+        /// <summary>
+        /// Prediction retains relative precision when lead and elapsed time exceed the absolute SDK timestamp range.
+        /// </summary>
         [Test]
         public void ExtremeEpoch_PreservesRelativePredictionWhenAbsoluteTargetOverflows()
         {

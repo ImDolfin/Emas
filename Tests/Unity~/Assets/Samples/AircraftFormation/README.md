@@ -16,14 +16,14 @@ The wingmen have fixed simulation-space offsets of `(-70, 20, 350)` and `(70, -2
 
 Select **Tracking / Flight Source** to change these settings while playing:
 
-| Setting | Default |
-| --- | --- |
-| Updates Per Second | Reference 60 Hz, left 47 Hz, right 53 Hz |
-| Initial capture phase | Reference 0 ms, left 7 ms, right 14 ms |
-| Packet Delay | 80 ms, plus 15 ms for the left and 30 ms for the right |
-| Delay Jitter | Independent +/-50 ms per packet |
-| Position Jitter | Up to 2 m of three-dimensional error per observation |
-| Attitude Jitter | Up to +/-0.35 degrees on each local attitude axis |
+| Setting               | Default                                                |
+| --------------------- | ------------------------------------------------------ |
+| Updates Per Second    | Reference 60 Hz, left 47 Hz, right 53 Hz               |
+| Initial capture phase | Reference 0 ms, left 7 ms, right 14 ms                 |
+| Packet Delay          | 80 ms, plus 15 ms for the left and 30 ms for the right |
+| Delay Jitter          | Independent +/-50 ms per packet                        |
+| Position Jitter       | Up to 2 m of three-dimensional error per observation   |
+| Attitude Jitter       | Up to +/-0.35 degrees on each local attitude axis      |
 
 Each stream has its own seeded noise sequence and retains its capture timestamp on one shared SDK clock. Delivery can reorder packets; older packets are discarded per aircraft. Supplied velocity and true body angular rates describe noise-free motion at capture time, avoiding derivatives of noisy positions or Euler angles. Slow frames skip captures older than the latest quarter-second, and large manual jumps bound numerical integration work; these jumps are unsuitable for precise flight-path comparisons.
 

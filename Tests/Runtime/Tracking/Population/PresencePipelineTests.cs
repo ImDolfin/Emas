@@ -409,7 +409,8 @@ namespace Emas.Tests
 
         /// <summary>
         /// Reporting an identity from its old root's removal callback creates a distinct presence.
-        /// Ownership is cleared before the callback; stale publication and delayed Unity destruction cannot affect the new entity.
+        /// Ownership is cleared before the callback; stale publication and delayed Unity destruction cannot affect the new
+        /// entity.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
@@ -457,7 +458,8 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// A failed initializer releases partial bindings, preserves diagnostics and its latest weak source, and leaves healthy startup entities running.
+        /// A failed initializer releases partial bindings, preserves diagnostics and its latest weak source, and leaves healthy
+        /// startup entities running.
         /// </summary>
         [Test]
         public void InitializerFailure_PreservesIdentityAndReleasesPartialBindings()
@@ -493,7 +495,9 @@ namespace Emas.Tests
                 badPresence = source.Arrive("bad", badReading);
                 healthy = source.Arrive("healthy", healthyReading);
             };
-            ExpectedErrors.Verify(() => _realm.GetOrCreateAnchor("sdk", detector), "Initialize Ghost.*entity 'bad'.*binding failed halfway");
+            ExpectedErrors.Verify(
+                () => _realm.GetOrCreateAnchor("sdk", detector),
+                "Initialize Ghost.*entity 'bad'.*binding failed halfway");
             Ghost root = badPresence.Root;
             Assert.That(detector.IsActive, Is.True);
             Assert.That(detector.LastError, Is.Null);
@@ -514,7 +518,10 @@ namespace Emas.Tests
             Assert.That(_realm.Query().Single(), Is.SameAs(healthy.Root));
         }
 
-        /// <summary>Recursive reporting cannot reenter the same initializer or stop its healthy sibling; removing the failed handle retains diagnostics.</summary>
+        /// <summary>
+        /// Recursive reporting cannot reenter the same initializer or stop its healthy sibling; removing the failed handle
+        /// retains diagnostics.
+        /// </summary>
         [Test]
         public void Initializer_RejectsRecursiveReportingWithoutDamagingTheDetector()
         {
@@ -528,7 +535,9 @@ namespace Emas.Tests
             });
             _realm.GetOrCreateAnchor("sdk", detector);
             Presence failed = null;
-            ExpectedErrors.Verify(() => failed = detector.PublishMetadata("recursive", null), "Initialize Ghost.*Cannot report an entity while its initializer");
+            ExpectedErrors.Verify(
+                () => failed = detector.PublishMetadata("recursive", null),
+                "Initialize Ghost.*Cannot report an entity while its initializer");
             Presence healthy = detector.PublishMetadata("healthy", null);
             _realm.Update();
             Assert.That(detector.IsActive, Is.True);
@@ -541,9 +550,12 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// A failed reader or trait leaves only its entity unavailable and retains diagnostics without stopping healthy siblings or rerunning failed bindings.
+        /// A failed reader or trait leaves only its entity unavailable and retains diagnostics without stopping healthy siblings
+        /// or rerunning failed bindings.
         /// </summary>
-        /// <param name="failInReader"><see langword="true"/> to fail while reading; otherwise, fail while applying the trait value.</param>
+        /// <param name="failInReader">
+        /// <see langword="true"/> to fail while reading; otherwise, fail while applying the trait value.
+        /// </param>
         [TestCase(true)]
         [TestCase(false)]
         public void TraitFailure_IsolatesEntityAndRetainsError(bool failInReader)

@@ -30,7 +30,10 @@ namespace Emas.Development
         {
             /// <summary>Gets or sets the stable module identifier.</summary>
             /// <value>The name used by permitted dependency edges.</value>
-            public string Name { get; set; }
+            public string Name
+            {
+                get; set;
+            }
 
             /// <summary>Gets or sets this module's repository-relative source roots.</summary>
             /// <value>Explicit ownership roots; nesting grants no dependency permission.</value>
@@ -58,10 +61,14 @@ namespace Emas.Development
             private readonly string _repository;
             private readonly Rules _rules;
             private readonly HashSet<string> _errors = new HashSet<string>(StringComparer.Ordinal);
-            private readonly Dictionary<string, HashSet<string>> _edges = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-            private readonly Dictionary<IAssemblySymbol, string> _references = new Dictionary<IAssemblySymbol, string>(SymbolEqualityComparer.Default);
-            private readonly HashSet<IAssemblySymbol> _platformAssemblies = new HashSet<IAssemblySymbol>(SymbolEqualityComparer.Default);
-            private readonly Dictionary<string, bool> _unityInstallations = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<string, HashSet<string>> _edges =
+                new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            private readonly Dictionary<IAssemblySymbol, string> _references =
+                new Dictionary<IAssemblySymbol, string>(SymbolEqualityComparer.Default);
+            private readonly HashSet<IAssemblySymbol> _platformAssemblies =
+                new HashSet<IAssemblySymbol>(SymbolEqualityComparer.Default);
+            private readonly Dictionary<string, bool> _unityInstallations =
+                new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             private IAssemblySymbol _runtimeAssembly;
 
             /// <summary>Creates an inspection with explicit source owners.</summary>
@@ -98,7 +105,8 @@ namespace Emas.Development
                     foreach (SyntaxNode node in tree.GetRoot().DescendantNodesAndSelf())
                     {
                         // Resolve uses and declarations, including var, generic arguments and inherited contracts.
-                        if (node is ExpressionSyntax || node is TypeSyntax || node is AttributeSyntax || node is ConstructorInitializerSyntax)
+                        if (node is ExpressionSyntax || node is TypeSyntax || node is AttributeSyntax
+                            || node is ConstructorInitializerSyntax)
                         {
                             CheckAccessors(consumer, semantic.GetOperation(node), node.GetLocation());
                             SymbolInfo information = semantic.GetSymbolInfo(node);
@@ -110,11 +118,16 @@ namespace Emas.Development
 
                             if (node is ExpressionSyntax || node is TypeSyntax)
                             {
-                                CheckType(consumer, semantic.GetTypeInfo(node).Type, node.GetLocation(), new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+                                CheckType(
+                                    consumer,
+                                    semantic.GetTypeInfo(node).Type,
+                                    node.GetLocation(),
+                                    new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
                             }
                         }
 
-                        if (node is MemberDeclarationSyntax || node is VariableDeclaratorSyntax || node is ParameterSyntax || node is TypeParameterSyntax)
+                        if (node is MemberDeclarationSyntax || node is VariableDeclaratorSyntax
+                            || node is ParameterSyntax || node is TypeParameterSyntax)
                         {
                             CheckSymbol(consumer, semantic.GetDeclaredSymbol(node), node.GetLocation());
                         }
@@ -130,7 +143,9 @@ namespace Emas.Development
                 {
                     Console.Error.WriteLine("Additional violations omitted from console: " + (_errors.Count - 50) + ".");
                 }
-                Console.WriteLine("Architecture: " + compilation.SyntaxTrees.Count() + " source files, " + _rules.Modules.Length + " owners, " + _errors.Count + " violations.");
+                Console.WriteLine("Architecture: " + compilation.SyntaxTrees.Count()
+                    + " source files, " + _rules.Modules.Length + " owners, " + _errors.Count
+                    + " violations.");
                 return _errors.Count == 0;
             }
 
@@ -141,8 +156,11 @@ namespace Emas.Development
                 int specificity = -1;
                 foreach (Module candidate in _rules.Modules)
                 {
-                    int score = candidate.Files.Any(file => string.Equals(Normalize(file), relative, StringComparison.OrdinalIgnoreCase))
-                        ? int.MaxValue : candidate.Roots.Where(root => relative.StartsWith(Normalize(root).TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase))
+                    int score = candidate.Files.Any(file => string.Equals(
+                            Normalize(file), relative, StringComparison.OrdinalIgnoreCase))
+                        ? int.MaxValue : candidate.Roots.Where(root => relative.StartsWith(
+                                Normalize(root).TrimEnd('/') + "/",
+                                StringComparison.OrdinalIgnoreCase))
                             .Select(root => root.Length).DefaultIfEmpty(-1).Max();
                     if (score > specificity)
                     {
@@ -214,17 +232,24 @@ namespace Emas.Development
                     }
                     CheckValueStorage(type, type.Locations.FirstOrDefault(location => location.IsInSource),
                         name, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
-                    foreach (ISymbol member in type.GetMembers().Where(member => member.DeclaredAccessibility != Accessibility.Private))
+                    foreach (ISymbol member in type.GetMembers().Where(
+                        member => member.DeclaredAccessibility != Accessibility.Private))
                     {
-                        if (member is IPropertySymbol referenceProperty && (referenceProperty.ReturnsByRef || referenceProperty.ReturnsByRefReadonly)
-                            || member is IMethodSymbol referenceMethod && (referenceMethod.ReturnsByRef || referenceMethod.ReturnsByRefReadonly))
+                        if (member is IPropertySymbol referenceProperty
+                                && (referenceProperty.ReturnsByRef || referenceProperty.ReturnsByRefReadonly)
+                            || member is IMethodSymbol referenceMethod
+                                && (referenceMethod.ReturnsByRef || referenceMethod.ReturnsByRefReadonly))
                         {
-                            Error(member.Locations.FirstOrDefault(), "Live handle returned by copied value contract " + name + "." + member.Name + ".");
+                            Error(
+                                member.Locations.FirstOrDefault(),
+                                "Live handle returned by copied value contract " + name + "."
+                                + member.Name + ".");
                         }
                         ITypeSymbol result = member is IPropertySymbol property ? property.Type
                             : member is IFieldSymbol field ? field.Type
                             : member is IMethodSymbol method && (method.MethodKind == MethodKind.Ordinary
-                                || method.MethodKind == MethodKind.UserDefinedOperator || method.MethodKind == MethodKind.Conversion)
+                                || method.MethodKind == MethodKind.UserDefinedOperator
+                                || method.MethodKind == MethodKind.Conversion)
                                 ? method.ReturnType : null;
                         if (result != null && result.SpecialType != SpecialType.System_Void)
                         {
@@ -318,9 +343,14 @@ namespace Emas.Development
                     && symbol.DeclaredAccessibility != Accessibility.Protected
                     && !provider.InternalMembers.Contains(symbol.GetDocumentationCommentId(), StringComparer.Ordinal)
                     && !(symbol is IMethodSymbol accessor && accessor.AssociatedSymbol != null
-                        && provider.InternalMembers.Contains(accessor.AssociatedSymbol.GetDocumentationCommentId(), StringComparer.Ordinal)))
+                        && provider.InternalMembers.Contains(
+                            accessor.AssociatedSymbol.GetDocumentationCommentId(),
+                            StringComparer.Ordinal)))
                 {
-                    Error(location, consumer.Name + " accesses implementation member " + symbol.ToDisplayString() + " in " + provider.Name + ".");
+                    Error(
+                        location,
+                        consumer.Name + " accesses implementation member "
+                        + symbol.ToDisplayString() + " in " + provider.Name + ".");
                 }
             }
 
@@ -336,7 +366,8 @@ namespace Emas.Development
                     bool write = target.Parent is IAssignmentOperation assignment && assignment.Target == target
                         || target.Parent is IIncrementOrDecrementOperation;
                     bool read = !write || operation.Parent is ICompoundAssignmentOperation
-                        || operation.Parent is ICoalesceAssignmentOperation || operation.Parent is IIncrementOrDecrementOperation;
+                        || operation.Parent is ICoalesceAssignmentOperation
+                        || operation.Parent is IIncrementOrDecrementOperation;
                     if (read)
                     {
                         CheckSymbol(consumer, property.Property.GetMethod, location);
@@ -349,7 +380,12 @@ namespace Emas.Development
                 else if (operation is IEventReferenceOperation eventReference
                     && operation.Parent is IEventAssignmentOperation eventAssignment)
                 {
-                    CheckSymbol(consumer, eventAssignment.Adds ? eventReference.Event.AddMethod : eventReference.Event.RemoveMethod, location);
+                    CheckSymbol(
+                        consumer,
+                        eventAssignment.Adds
+                            ? eventReference.Event.AddMethod
+                            : eventReference.Event.RemoveMethod,
+                        location);
                 }
             }
 
@@ -384,7 +420,8 @@ namespace Emas.Development
 
                 IAssemblySymbol assembly = named.ContainingAssembly;
                 if (assembly != null && !SymbolEqualityComparer.Default.Equals(assembly, _runtimeAssembly)
-                    && (assembly.Identity.Name == "Emas.Editor" || assembly.Identity.Name.StartsWith("UnityEditor", StringComparison.Ordinal)))
+                    && (assembly.Identity.Name == "Emas.Editor"
+                        || assembly.Identity.Name.StartsWith("UnityEditor", StringComparison.Ordinal)))
                 {
                     Error(location, "Runtime references Editor assembly through " + named.ToDisplayString() + ".");
                 }
@@ -403,11 +440,17 @@ namespace Emas.Development
                     _edges[consumer.Name].Add(provider.Name);
                     if (!consumer.Allows.Contains(provider.Name, StringComparer.Ordinal))
                     {
-                        Error(location, "Forbidden edge " + consumer.Name + " -> " + provider.Name + " through " + named.ToDisplayString() + ".");
+                        Error(
+                            location,
+                            "Forbidden edge " + consumer.Name + " -> " + provider.Name
+                            + " through " + named.ToDisplayString() + ".");
                     }
                     else if (!provider.Exports.Contains(MetadataName(named.OriginalDefinition), StringComparer.Ordinal))
                     {
-                        Error(location, consumer.Name + " accesses implementation type " + named.ToDisplayString() + " in " + provider.Name + ".");
+                        Error(
+                            location,
+                            consumer.Name + " accesses implementation type "
+                            + named.ToDisplayString() + " in " + provider.Name + ".");
                     }
                 }
 
@@ -473,7 +516,9 @@ namespace Emas.Development
 
             private bool IsUnityPlatformReference(string path, string assembly)
             {
-                for (DirectoryInfo directory = new DirectoryInfo(Path.GetDirectoryName(path)); directory?.Parent != null; directory = directory.Parent)
+                for (DirectoryInfo directory = new DirectoryInfo(Path.GetDirectoryName(path));
+                    directory?.Parent != null;
+                    directory = directory.Parent)
                 {
                     if (!string.Equals(directory.Name, "Data", StringComparison.OrdinalIgnoreCase)
                         || !string.Equals(directory.Parent.Name, "Editor", StringComparison.OrdinalIgnoreCase))
@@ -487,8 +532,10 @@ namespace Emas.Development
                     {
                         string executable = Path.Combine(directory.Parent.FullName, "Unity.exe");
                         FileVersionInfo version = File.Exists(executable) ? FileVersionInfo.GetVersionInfo(executable) : null;
-                        installed = version?.CompanyName == "Unity Technologies" && version.ProductName == "Unity"
-                            && version.FileDescription == "Unity Editor" && File.Exists(Path.Combine(engine, "UnityEngine.CoreModule.dll"));
+                        installed = version?.CompanyName == "Unity Technologies"
+                            && version.ProductName == "Unity"
+                            && version.FileDescription == "Unity Editor"
+                            && File.Exists(Path.Combine(engine, "UnityEngine.CoreModule.dll"));
                         _unityInstallations.Add(data, installed);
                     }
                     if (!installed)
@@ -533,8 +580,11 @@ namespace Emas.Development
             private void CheckCycles()
             {
                 InspectCycles(_edges, "Module cycle: ");
-                Dictionary<string, HashSet<string>> declared = _rules.Modules.ToDictionary(module => module.Name,
-                    module => new HashSet<string>(module.Allows.Where(owner => _edges.ContainsKey(owner)), StringComparer.Ordinal), StringComparer.Ordinal);
+                Dictionary<string, HashSet<string>> declared = _rules.Modules.ToDictionary(
+                    module => module.Name,
+                    module => new HashSet<string>(
+                        module.Allows.Where(owner => _edges.ContainsKey(owner)), StringComparer.Ordinal),
+                    StringComparer.Ordinal);
                 InspectCycles(declared, "Declared module cycle: ");
             }
 
@@ -579,7 +629,10 @@ namespace Emas.Development
             private void Error(Location location, string message)
             {
                 FileLinePositionSpan span = location == null ? default(FileLinePositionSpan) : location.GetLineSpan();
-                _errors.Add((location == null ? "rules" : Relative(span.Path) + ":" + (span.StartLinePosition.Line + 1)) + ": " + message);
+                _errors.Add(
+                    (location == null ? "rules"
+                        : Relative(span.Path) + ":" + (span.StartLinePosition.Line + 1))
+                    + ": " + message);
             }
         }
 
@@ -595,12 +648,18 @@ namespace Emas.Development
             {
                 string repository = Path.GetFullPath(args[0]);
                 string project = Path.GetFullPath(args[1]);
-                Rules rules = JsonSerializer.Deserialize<Rules>(File.ReadAllText(args[2]), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                Rules rules = JsonSerializer.Deserialize<Rules>(
+                    File.ReadAllText(args[2]),
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 if (rules == null || rules.Modules.Length == 0)
                 {
                     throw new InvalidOperationException("At least one explicit source owner is required.");
                 }
-                return CompilerInputs.Check(repository, project, args.Length == 4, compilation => new Inspection(repository, rules).Check(compilation)) ? 0 : 1;
+                return CompilerInputs.Check(
+                    repository,
+                    project,
+                    args.Length == 4,
+                    compilation => new Inspection(repository, rules).Check(compilation)) ? 0 : 1;
             }
             catch (Exception exception)
             {

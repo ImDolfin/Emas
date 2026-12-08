@@ -103,13 +103,18 @@ namespace Emas
         private readonly ITimeSource _timeSource;
         private readonly SpatialClock _clock = new SpatialClock();
         private readonly Dictionary<long, SpatialManager> _managers = new Dictionary<long, SpatialManager>();
-        private readonly Dictionary<ReferenceFrame, SpatialManager> _definitions = new Dictionary<ReferenceFrame, SpatialManager>();
-        private readonly Dictionary<SpatialManager, SpatialManager> _connections = new Dictionary<SpatialManager, SpatialManager>();
+        private readonly Dictionary<ReferenceFrame, SpatialManager> _definitions =
+            new Dictionary<ReferenceFrame, SpatialManager>();
+        private readonly Dictionary<SpatialManager, SpatialManager> _connections =
+            new Dictionary<SpatialManager, SpatialManager>();
         private readonly List<InputRegistration> _inputs = new List<InputRegistration>();
         private readonly Dictionary<SpatialManager, ISpatialOutput> _groups = new Dictionary<SpatialManager, ISpatialOutput>();
-        private readonly Dictionary<ISpatialSource, SourceCapture> _sources = new Dictionary<ISpatialSource, SourceCapture>(Comparer);
-        private readonly Dictionary<ISpatialSource, InputRegistration> _currentInputs = new Dictionary<ISpatialSource, InputRegistration>(Comparer);
-        private readonly Dictionary<ISpatialSource, SpatialResult> _results = new Dictionary<ISpatialSource, SpatialResult>(Comparer);
+        private readonly Dictionary<ISpatialSource, SourceCapture> _sources =
+            new Dictionary<ISpatialSource, SourceCapture>(Comparer);
+        private readonly Dictionary<ISpatialSource, InputRegistration> _currentInputs =
+            new Dictionary<ISpatialSource, InputRegistration>(Comparer);
+        private readonly Dictionary<ISpatialSource, SpatialResult> _results =
+            new Dictionary<ISpatialSource, SpatialResult>(Comparer);
         private readonly HashSet<ISpatialSource> _referenced = new HashSet<ISpatialSource>(Comparer);
         private readonly List<PendingOutput> _writes = new List<PendingOutput>();
         private readonly List<Action> _pending = new List<Action>();
@@ -879,7 +884,8 @@ namespace Emas
                     Double3 precise = new Double3(scenePosition.x, scenePosition.y, scenePosition.z);
                     parentResult = new SpatialResult(precise, sceneParent.Value.rotation, true, true, true, 0);
                 }
-                Double3 position = parentResult.Position + SpatialMath.Rotate(parentResult.Rotation, input.Output.AttachmentPosition);
+                Double3 position = parentResult.Position + SpatialMath.Rotate(
+                    parentResult.Rotation, input.Output.AttachmentPosition);
                 Quaternion rotation = parentResult.Rotation * input.Output.AttachmentRotation;
                 SpatialManager parentManager = ManagerFor(Sample(parent, false));
                 bool visible = parentManager == null || parentManager.IsWithinOutputRange(position);
@@ -939,7 +945,8 @@ namespace Emas
                 return default(SpatialSource);
             }
             return new SpatialSource(source.Context.Coordinates.ToUnity(source.Position),
-                includeRotation && source.HasRotation ? source.Context.Coordinates.ToUnityRotation(source.Rotation) : (Quaternion?)null,
+                includeRotation && source.HasRotation ? source.Context.Coordinates.ToUnityRotation(source.Rotation)
+                    : (Quaternion?)null,
                 SpatialInputContext.Identity, source.PositionTime, source.RotationTime,
                 source.PositionReceivedTime, source.RotationReceivedTime, source.Version);
         }
@@ -967,7 +974,8 @@ namespace Emas
                     new SpatialInputContext(SpatialInputBasis.FrameLocal, ReferenceSpace.Cartesian,
                         CoordinateSystem.Unity, manager.Id)), true);
                 _writes.Add(new PendingOutput(group.Value, new SpatialResult(source.Position, source.Rotation,
-                    source.HasPosition, source.HasRotation, source.IsAvailable && source.Context.Space == ReferenceSpace.Cartesian,
+                    source.HasPosition, source.HasRotation,
+                    source.IsAvailable && source.Context.Space == ReferenceSpace.Cartesian,
                     manager.Id)));
             }
         }
@@ -1145,7 +1153,8 @@ namespace Emas
             bool rotation = source.RotationTime.HasValue && (!source.PositionTime.HasValue
                 || source.RotationTime.Value.CompareTo(source.PositionTime.Value) > 0);
             received = rotation ? source.RotationReceivedTime : source.PositionReceivedTime;
-            if (source.PositionTime.HasValue && EqualityComparer<Timestamp?>.Default.Equals(source.PositionTime, source.RotationTime))
+            if (source.PositionTime.HasValue
+                && EqualityComparer<Timestamp?>.Default.Equals(source.PositionTime, source.RotationTime))
             {
                 received = Math.Min(source.PositionReceivedTime, source.RotationReceivedTime);
             }

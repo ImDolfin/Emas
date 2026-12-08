@@ -15,7 +15,10 @@ namespace Emas
         private bool _positionActive;
         private bool _rotationActive;
 
-        internal PresentationSettings Settings { get; private set; }
+        internal PresentationSettings Settings
+        {
+            get; private set;
+        }
 
         internal bool Changed(PresentationSettings settings)
         {
@@ -94,7 +97,8 @@ namespace Emas
             return current + offset;
         }
 
-        private Quaternion ApplyRotation(Quaternion previous, Quaternion current, PresentationSettings settings, double timestamp)
+        private Quaternion ApplyRotation(
+            Quaternion previous, Quaternion current, PresentationSettings settings, double timestamp)
         {
             bool changed = _initialized && !Settings.SameRotation(settings);
             if (!_rotationActive && !changed)

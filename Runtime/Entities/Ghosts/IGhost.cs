@@ -22,7 +22,8 @@ namespace Emas
         /// <value>The owning anchor, or null before realm initialization or after final removal.</value>
         /// <remarks>
         /// Assigned before application initialization and retained while prepared, unavailable or handed to another detector.
-        /// Scene reparenting does not change ownership. Read on Unity's main thread; use Anchor.Realm.ReferenceFrame to access projection settings.
+        /// Scene reparenting does not change ownership. Read on Unity's main thread; use Anchor.Realm.ReferenceFrame to access
+        /// projection settings.
         /// </remarks>
         Anchor Anchor
         {
@@ -57,7 +58,9 @@ namespace Emas
             get;
         }
 
-        /// <summary>Gets a read-only snapshot of all Trait components on the Ghost root, including disabled and unbound traits.</summary>
+        /// <summary>
+        /// Gets a read-only snapshot of all Trait components on the Ghost root, including disabled and unbound traits.
+        /// </summary>
         /// <value>The current root traits; empty when the root has no traits.</value>
         /// <remarks>
         /// Each access observes added or removed root traits; previously returned snapshots retain their membership.
@@ -88,7 +91,8 @@ namespace Emas
         /// The returned trait is a live component; check IsAvailable before treating its data as current.
         /// </remarks>
         /// <exception cref="InvalidOperationException">
-        /// No root trait or multiple root traits match the requested type. The error identifies the Ghost and matching components.
+        /// No root trait or multiple root traits match the requested type. The error identifies the Ghost and matching
+        /// components.
         /// </exception>
         TTrait Trait<TTrait>() where TTrait : Trait;
     }

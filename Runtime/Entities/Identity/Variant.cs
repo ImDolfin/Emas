@@ -71,7 +71,9 @@ namespace Emas
 
         /// <summary>Compares appearance identifiers using case-sensitive ordinal equality.</summary>
         /// <param name="other">The appearance to compare.</param>
-        /// <returns>True when the identifiers match; default and empty serialized identifiers both represent no appearance.</returns>
+        /// <returns>
+        /// True when the identifiers match; default and empty serialized identifiers both represent no appearance.
+        /// </returns>
         public bool Equals(Variant other)
         {
             return string.Equals(Id, other.Id, StringComparison.Ordinal);

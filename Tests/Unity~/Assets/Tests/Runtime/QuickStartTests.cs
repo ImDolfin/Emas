@@ -68,7 +68,8 @@ namespace Emas.Tests.Samples
         }
 
         /// <summary>
-        /// Switching the example's SDK source preserves identities and root contracts; its query consumer filters small cars and releases/rebinds observations when disabled or restarted.
+        /// Switching the example's SDK source preserves identities and root contracts; its query consumer filters small cars and
+        /// releases/rebinds observations when disabled or restarted.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]

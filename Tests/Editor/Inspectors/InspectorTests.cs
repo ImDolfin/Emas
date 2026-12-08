@@ -89,7 +89,9 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Publishes coincident geographic roots so serialized and property tuning share one projection clock.</summary>
+        /// <summary>
+        /// Publishes coincident geographic roots so serialized and property tuning share one projection clock.
+        /// </summary>
         private sealed class LiveTuningDetector : PresenceDetector
         {
             internal static readonly Vector3 AttachmentOffset = new Vector3(2, 0.5f, -1);
@@ -125,7 +127,10 @@ namespace Emas.Editor.Tests
                     Extrapolation extrapolation = ghost.GetComponent<Extrapolation>();
                     extrapolation.GetComponent<Spatial>().SetGeographicVelocity(new Double3(100, 0, 0), position, ObservedTime);
                     // Apply measurement error without changing the angular rate so the test checks tuning alone.
-                    extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(AngularVelocity, CoordinateSystem.Unity, ObservedTime);
+                    extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(
+                        AngularVelocity,
+                        CoordinateSystem.Unity,
+                        ObservedTime);
                 }
 
                 ObservedRotation = Edited.GetComponent<Spatial>().Rotation;
@@ -293,7 +298,8 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>
-        /// Realm presentation policy applies across Anchors through live automatic view requests, distance edits, Undo/Redo and restart.
+        /// Realm presentation policy applies across Anchors through live automatic view requests, distance edits, Undo/Redo and
+        /// restart.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
@@ -374,7 +380,10 @@ namespace Emas.Editor.Tests
             SpatialSetup.For(setup.Realm).ProcessingDistance = 90;
             setup.Realm.ReferenceFrame.MaxDistance = 400;
             yield return null;
-            Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(90), "Unchanged authoring settings must preserve direct runtime Realm edits.");
+            Assert.That(
+                SpatialSetup.For(setup.Realm).ProcessingDistance,
+                Is.EqualTo(90),
+                "Unchanged authoring settings must preserve direct runtime Realm edits.");
             Assert.That(setup.Realm.ReferenceFrame.MaxDistance, Is.EqualTo(400));
             Undo.PerformUndo();
             yield return null;
@@ -475,7 +484,9 @@ namespace Emas.Editor.Tests
             setup.StartRealm();
             ReferenceFrame frame = setup.Realm.ReferenceFrame;
             Assert.That(frame.Space, Is.EqualTo(ReferenceSpace.Geographic));
-            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position), Is.True);
+            Assert.That(
+                FrameProjection(setup.Realm).TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position),
+                Is.True);
             Assert.That(Vector3.Distance(position, new Vector3(3, 6, 5)), Is.LessThan(0.0001f));
         }
 
@@ -566,9 +577,17 @@ namespace Emas.Editor.Tests
             Assert.That(Vector3.Distance(trafficRoot.transform.position, new Vector3(5, 6, -13.25f)), Is.LessThan(0.0001f));
             View view = trafficRoot.GetComponentInChildren<View>(true);
             Assert.That(view, Is.Not.Null);
-            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(FrameSource(realm).Position + new Double3(0, 0, 1), out Vector3 up), Is.True);
+            Assert.That(
+                FrameProjection(setup.Realm).TryToUnityPosition(
+                    FrameSource(realm).Position + new Double3(0, 0, 1),
+                    out Vector3 up),
+                Is.True);
             Assert.That(Vector3.Distance(up, new Vector3(5, 7, 7)), Is.LessThan(0.0001f));
-            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(FrameSource(realm).Position + new Double3(101, 0, 0), out Vector3 outside), Is.False);
+            Assert.That(
+                FrameProjection(setup.Realm).TryToUnityPosition(
+                    FrameSource(realm).Position + new Double3(101, 0, 0),
+                    out Vector3 outside),
+                Is.False);
 
             frame.Source = SpatialSetup.Source(realm, traffic.Key);
             // Switch the reference and check that the frame keeps its placement and range settings.
@@ -610,7 +629,9 @@ namespace Emas.Editor.Tests
             serialized.FindProperty("_referenceKind._id").stringValue = TestKind.Id;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
-            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "ego"))));
+            Assert.That(
+                setup.Realm.ReferenceFrame.Source,
+                Is.SameAs(SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "ego"))));
             Assert.That(setup.Realm.ReferenceFrame.HasPosition, Is.False);
         }
 
@@ -664,7 +685,8 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>
-        /// Opening the pose debugger and overlay, activating its Scene tool and changing selection leave an explicitly managed Realm and its observed pose untouched.
+        /// Opening the pose debugger and overlay, activating its Scene tool and changing selection leave an explicitly managed
+        /// Realm and its observed pose untouched.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
@@ -712,7 +734,10 @@ namespace Emas.Editor.Tests
                     Assert.That(FindApplicationSceneObjects(), Is.SubsetOf(sceneObjects));
                     Assert.That(spatial.Position, Is.EqualTo(new Double3(10, 20, 30)));
                     Assert.That(ghost.transform.position, Is.EqualTo(Vector3.zero));
-                    Assert.That(ToolManager.activeToolType, Is.EqualTo(typeof(Emas.Editor.PoseTool)), "Pinned inspection remains active after selection changes.");
+                    Assert.That(
+                        ToolManager.activeToolType,
+                        Is.EqualTo(typeof(Emas.Editor.PoseTool)),
+                        "Pinned inspection remains active after selection changes.");
                 }
                 finally
                 {
@@ -736,7 +761,8 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>
-        /// Authored visibility radii and playback delays reject invalid values before startup and pass valid shared timing to the Realm.
+        /// Authored visibility radii and playback delays reject invalid values before startup and pass valid shared timing to
+        /// the Realm.
         /// </summary>
         [Test]
         public void SerializedVisibilityRange_RequiresPositiveFiniteSharedUnits()
@@ -785,9 +811,12 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>
-        /// Live serialized tuning preserves continuous presentation, matches public setters and converges without changing SDK observations or attachments.
+        /// Live serialized tuning preserves continuous presentation, matches public setters and converges without changing SDK
+        /// observations or attachments.
         /// </summary>
-        /// <returns>An iterator that advances moving geographic observations and held extrapolation samples in Play Mode.</returns>
+        /// <returns>
+        /// An iterator that advances moving geographic observations and held extrapolation samples in Play Mode.
+        /// </returns>
         [UnityTest]
         public IEnumerator SerializedLiveTuning_MatchesPropertyEditsAndPreservesSharedPresentation()
         {
@@ -833,8 +862,11 @@ namespace Emas.Editor.Tests
                     "The independent timing edit must select the shared manual interval.");
                 SpatialSetup.For(realm).Timing.PredictionTime = 0;
                 AssertLiveTuningUpdate(realm, source, "Returning shared timing to automatic clock alignment");
-                Assert.That(SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(automaticTime) - (source.LastProjectionStarted - automaticCapturedAt),
-                    Is.EqualTo(0d).Within(0.005d), "Zero must restore the original automatic clock baseline.");
+                Assert.That(
+                    SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(automaticTime)
+                        - (source.LastProjectionStarted - automaticCapturedAt),
+                    Is.EqualTo(0d).Within(0.005d),
+                    "Zero must restore the original automatic clock baseline.");
 
                 AssertContinuousLiveTuning(realm, source, () =>
                 {
@@ -904,7 +936,8 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>
-        /// Ghost authoring defers component-card changes until after Inspector creation while settings and component edits retain Undo.
+        /// Ghost authoring defers component-card changes until after Inspector creation while settings and component edits
+        /// retain Undo.
         /// </summary>
         /// <returns>An iterator that waits for delayed editor visibility updates after component changes.</returns>
         [UnityTest]
@@ -930,7 +963,8 @@ namespace Emas.Editor.Tests
             {
                 inspector = UnityEditor.Editor.CreateEditor(ghost);
                 Assert.That(smoothing.hideFlags, Is.EqualTo(HideFlags.DontUnloadUnusedAsset),
-                    "Creating an Inspector must not rebuild its component cards before Unity finishes creating the editor list.");
+                    "Creating an Inspector must not rebuild its component cards " +
+                    "before Unity finishes creating the editor list.");
                 AssertGhostAuthoringMetadata(ghost);
                 yield return WaitForTraitVisibility(root, true);
                 Assert.That(ghost.Traits, Is.EquivalentTo(new Trait[] { smoothing, extrapolation, custom }));
@@ -978,7 +1012,9 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Multi-object strategy layout keeps compatible settings editable and hides fields belonging to different models.</summary>
+        /// <summary>
+        /// Multi-object strategy layout keeps compatible settings editable and hides fields belonging to different models.
+        /// </summary>
         [Test]
         public void ExtrapolationAuthoring_MultiObjectLayoutKeepsCompatibleSettingsEditable()
         {
@@ -994,7 +1030,8 @@ namespace Emas.Editor.Tests
             secondExtrapolation.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.8f };
             ExtrapolationStrategyDrawer drawer = new ExtrapolationStrategyDrawer();
 
-            using (SerializedObject settings = new SerializedObject(new UnityEngine.Object[] { firstExtrapolation, secondExtrapolation }))
+            using (SerializedObject settings = new SerializedObject(
+                new UnityEngine.Object[] { firstExtrapolation, secondExtrapolation }))
             using (SerializedObject single = new SerializedObject(firstExtrapolation))
             {
                 SerializedProperty strategy = settings.FindProperty("_strategy");
@@ -1017,7 +1054,8 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>
-        /// Hidden built-in traits retain serialized settings and enabled states when an authored Ghost prefab is saved and reopened.
+        /// Hidden built-in traits retain serialized settings and enabled states when an authored Ghost prefab is saved and
+        /// reopened.
         /// </summary>
         /// <returns>An iterator that waits for safe component-card refreshes before saving and inspecting the prefab.</returns>
         [UnityTest]
@@ -1050,7 +1088,10 @@ namespace Emas.Editor.Tests
                 Extrapolation restoredExtrapolation = contents.GetComponent<Extrapolation>();
                 inspector = UnityEditor.Editor.CreateEditor(restored);
                 yield return WaitForTraitVisibility(contents, true);
-                Assert.That(restored.Traits, Is.EquivalentTo(new Trait[] { restoredSmoothing, restoredExtrapolation, contents.GetComponent<PacketCorrection>() }));
+                Assert.That(
+                    restored.Traits,
+                    Is.EquivalentTo(
+                        new Trait[] { restoredSmoothing, restoredExtrapolation, contents.GetComponent<PacketCorrection>() }));
                 Assert.That(restoredSmoothing.PositionHalfLife, Is.EqualTo(0.15f));
                 Assert.That(restoredSmoothing.RotationHalfLife, Is.EqualTo(0.03f));
                 Assert.That(restoredExtrapolation.MaximumExtrapolation, Is.EqualTo(0.2f));
@@ -1105,7 +1146,8 @@ namespace Emas.Editor.Tests
                 {
                     settings.FindProperty("_strategy").managedReferenceValue = new ConstantTurnAccelerationExtrapolation
                     {
-                        UseBankAngleWhenRatesUnavailable = false, Gravity = 12f
+                        UseBankAngleWhenRatesUnavailable = false,
+                        Gravity = 12f
                     };
                     settings.ApplyModifiedProperties();
                     // CTA shows the selector and bank fallback.
@@ -1117,7 +1159,8 @@ namespace Emas.Editor.Tests
 
                 Assert.That(PrefabUtility.SaveAsPrefabAsset(root, path), Is.Not.Null);
                 contents = PrefabUtility.LoadPrefabContents(path);
-                ConstantTurnAccelerationExtrapolation restoredCta = contents.GetComponent<Extrapolation>().Strategy as ConstantTurnAccelerationExtrapolation;
+                ConstantTurnAccelerationExtrapolation restoredCta = contents.GetComponent<Extrapolation>().Strategy
+                    as ConstantTurnAccelerationExtrapolation;
                 Assert.That(restoredCta, Is.Not.Null);
                 Assert.That(restoredCta.UseBankAngleWhenRatesUnavailable, Is.False);
                 Assert.That(restoredCta.Gravity, Is.EqualTo(12f));
@@ -1128,7 +1171,8 @@ namespace Emas.Editor.Tests
                 {
                     settings.FindProperty("_strategy").managedReferenceValue = new ConstantTurnClimbAccelerationExtrapolation
                     {
-                        UseBankAngleWhenRatesUnavailable = false, Gravity = 11f
+                        UseBankAngleWhenRatesUnavailable = false,
+                        Gravity = 11f
                     };
                     settings.ApplyModifiedProperties();
                     ExtrapolationStrategyDrawer drawer = new ExtrapolationStrategyDrawer();
@@ -1138,7 +1182,8 @@ namespace Emas.Editor.Tests
 
                 Assert.That(PrefabUtility.SaveAsPrefabAsset(root, path), Is.Not.Null);
                 contents = PrefabUtility.LoadPrefabContents(path);
-                ConstantTurnClimbAccelerationExtrapolation restoredCtca = contents.GetComponent<Extrapolation>().Strategy as ConstantTurnClimbAccelerationExtrapolation;
+                ConstantTurnClimbAccelerationExtrapolation restoredCtca = contents.GetComponent<Extrapolation>().Strategy
+                    as ConstantTurnClimbAccelerationExtrapolation;
                 Assert.That(restoredCtca, Is.Not.Null);
                 Assert.That(restoredCtca.UseBankAngleWhenRatesUnavailable, Is.False);
                 Assert.That(restoredCtca.Gravity, Is.EqualTo(11f));
@@ -1161,7 +1206,9 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Rejects tuning jumps while allowing the old filter's ordinary progress during the elapsed projection interval.</summary>
+        /// <summary>
+        /// Rejects tuning jumps while allowing the old filter's ordinary progress during the elapsed projection interval.
+        /// </summary>
         /// <param name="realm">The realm whose followed reference exposes absolute presentation.</param>
         /// <param name="source">The paired source holding an observation past its previous extrapolation cap.</param>
         /// <param name="edit">The equivalent serialized and public configuration edits.</param>
@@ -1211,12 +1258,18 @@ namespace Emas.Editor.Tests
             return 2 * Math.Acos(Math.Min(1d, Math.Abs(dot) / Math.Sqrt(firstLength * secondLength))) * 180 / Math.PI;
         }
 
-        /// <summary>Checks convergence to the held observation's requested cap after filter and tuning-transition time has elapsed.</summary>
+        /// <summary>
+        /// Checks convergence to the held observation's requested cap after filter and tuning-transition time has elapsed.
+        /// </summary>
         /// <param name="realm">The realm whose followed reference exposes absolute presentation.</param>
         /// <param name="source">The source whose original observation remains unchanged.</param>
         /// <param name="horizon">The expected capped extrapolation age, or zero for disabled extrapolation.</param>
         /// <param name="checkRotation">Whether the independent rotation channel has also been allowed to settle.</param>
-        private static void AssertLiveTuningTarget(Realm realm, LiveTuningDetector source, float horizon, bool checkRotation = true)
+        private static void AssertLiveTuningTarget(
+            Realm realm,
+            LiveTuningDetector source,
+            float horizon,
+            bool checkRotation = true)
         {
             Double3 target = source.ObservedPosition + source.ObservedVelocity * horizon;
             Assert.That(Double3.Distance(FrameSource(realm).Position, target), Is.LessThan(0.1),
@@ -1228,7 +1281,9 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Checks that repeated horizon edits cannot freeze a reference receiving fresh 100 metre-per-second observations.</summary>
+        /// <summary>
+        /// Checks that repeated horizon edits cannot freeze a reference receiving fresh 100 metre-per-second observations.
+        /// </summary>
         /// <param name="realm">The isolated realm advanced once for each new observation.</param>
         /// <param name="source">The paired moving roots with smoothing disabled for this part of the scenario.</param>
         /// <returns>An iterator that keeps the slider moving across at least 120 milliseconds of source motion.</returns>
@@ -1250,7 +1305,8 @@ namespace Emas.Editor.Tests
 
             Assert.That(Double3.Distance(FrameSource(realm).Position, position),
                 Is.GreaterThan(Double3.Distance(source.ObservedPosition, observed) * 0.5),
-                "Repeated configuration edits must preserve ordinary movement instead of pinning each update to its previous pose.");
+                "Repeated configuration edits must preserve ordinary movement " +
+                "instead of pinning each update to its previous pose.");
         }
 
         /// <summary>Compares serialized float controls with their corresponding public property setters.</summary>
@@ -1261,7 +1317,9 @@ namespace Emas.Editor.Tests
         {
             // Apply the same edit through Unity on one object and its public property on the other.
             bool extrapolation = property == "_maximumExtrapolation";
-            Trait edited = extrapolation ? (Trait)source.Edited.GetComponent<Extrapolation>() : source.Edited.GetComponent<Smoothing>();
+            Trait edited = extrapolation
+                ? (Trait)source.Edited.GetComponent<Extrapolation>()
+                : source.Edited.GetComponent<Smoothing>();
             using (SerializedObject settings = new SerializedObject(edited))
             {
                 settings.FindProperty(property).floatValue = value;
@@ -1288,8 +1346,12 @@ namespace Emas.Editor.Tests
         /// <param name="enabled">The enabled state applied to both traits.</param>
         private static void SetLiveTuningEnabled(LiveTuningDetector source, bool extrapolation, bool enabled)
         {
-            Trait edited = extrapolation ? (Trait)source.Edited.GetComponent<Extrapolation>() : source.Edited.GetComponent<Smoothing>();
-            Trait control = extrapolation ? (Trait)source.Control.GetComponent<Extrapolation>() : source.Control.GetComponent<Smoothing>();
+            Trait edited = extrapolation
+                ? (Trait)source.Edited.GetComponent<Extrapolation>()
+                : source.Edited.GetComponent<Smoothing>();
+            Trait control = extrapolation
+                ? (Trait)source.Control.GetComponent<Extrapolation>()
+                : source.Control.GetComponent<Smoothing>();
             using (SerializedObject settings = new SerializedObject(edited))
             {
                 settings.FindProperty("m_Enabled").boolValue = enabled;
@@ -1299,7 +1361,9 @@ namespace Emas.Editor.Tests
             control.enabled = enabled;
         }
 
-        /// <summary>Advances one shared projection and checks parity, raw observation preservation and attachment coherence.</summary>
+        /// <summary>
+        /// Advances one shared projection and checks parity, raw observation preservation and attachment coherence.
+        /// </summary>
         /// <param name="realm">The isolated realm providing one projection timestamp for both ghosts.</param>
         /// <param name="source">The geographic source and its paired presentation roots.</param>
         /// <param name="context">The consumer action described if an assertion fails.</param>
@@ -1318,7 +1382,10 @@ namespace Emas.Editor.Tests
                 Assert.That(spatial.RotationTime, Is.EqualTo(source.ObservedTime), context);
                 Assert.That(extrapolation.GetComponent<Spatial>().Velocity, Is.EqualTo(source.ObservedVelocity), context);
                 Assert.That(extrapolation.GetComponent<Spatial>().HasVelocity, Is.True, context);
-                Assert.That(extrapolation.GetComponent<Spatial>().AngularVelocity, Is.EqualTo(LiveTuningDetector.AngularVelocity), context);
+                Assert.That(
+                    extrapolation.GetComponent<Spatial>().AngularVelocity,
+                    Is.EqualTo(LiveTuningDetector.AngularVelocity),
+                    context);
                 Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.True, context);
             }
 
@@ -1328,11 +1395,21 @@ namespace Emas.Editor.Tests
             Assert.That(Vector3.Distance(source.Edited.transform.position, frame.UnityPosition), Is.LessThan(0.001f), context);
             Assert.That(Quaternion.Angle(source.Edited.transform.rotation, frame.UnityRotation), Is.LessThan(0.05f), context);
             Assert.That(Double3.Distance(FrameSource(realm).Position, source.ObservedPosition), Is.LessThan(50), context);
-            Vector3 attachment = source.Edited.transform.position + source.Edited.transform.rotation * LiveTuningDetector.AttachmentOffset;
+            Vector3 attachment = source.Edited.transform.position
+                + source.Edited.transform.rotation * LiveTuningDetector.AttachmentOffset;
             Assert.That(Vector3.Distance(source.Attachment.transform.position, attachment), Is.LessThan(0.001f), context);
-            Assert.That(Quaternion.Angle(source.Attachment.transform.rotation, source.Edited.transform.rotation), Is.LessThan(0.05f), context);
-            Assert.That(Vector3.Distance(source.Control.transform.position, source.Edited.transform.position), Is.LessThan(0.001f), context);
-            Assert.That(Quaternion.Angle(source.Control.transform.rotation, source.Edited.transform.rotation), Is.LessThan(0.05f), context);
+            Assert.That(
+                Quaternion.Angle(source.Attachment.transform.rotation, source.Edited.transform.rotation),
+                Is.LessThan(0.05f),
+                context);
+            Assert.That(
+                Vector3.Distance(source.Control.transform.position, source.Edited.transform.position),
+                Is.LessThan(0.001f),
+                context);
+            Assert.That(
+                Quaternion.Angle(source.Control.transform.rotation, source.Edited.transform.rotation),
+                Is.LessThan(0.05f),
+                context);
         }
 
         /// <summary>Checks bounded presentation while the SDK holds an unchanged timestamped sample.</summary>
@@ -1431,11 +1508,16 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Verifies that one serialized edit group restores built-in and application trait settings and toggles.</summary>
+        /// <summary>
+        /// Verifies that one serialized edit group restores built-in and application trait settings and toggles.
+        /// </summary>
         /// <param name="smoothing">The initially disabled smoothing trait with default settings.</param>
         /// <param name="extrapolation">The initially disabled extrapolation trait with default settings.</param>
         /// <param name="custom">The initially disabled application trait with its default value.</param>
-        private static void AssertTraitSettingsSupportUndo(Smoothing smoothing, Extrapolation extrapolation, InspectorTrait custom)
+        private static void AssertTraitSettingsSupportUndo(
+            Smoothing smoothing,
+            Extrapolation extrapolation,
+            InspectorTrait custom)
         {
             // Group both kinds of edits so one Undo reverses one user action.
             Undo.IncrementCurrentGroup();

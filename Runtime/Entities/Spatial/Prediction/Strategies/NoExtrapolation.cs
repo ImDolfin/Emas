@@ -3,7 +3,9 @@ using UnityEngine;
 
 namespace Emas
 {
-    /// <summary>Holds the newest observed pose in gaps while retaining buffered interpolation and SDK motion assistance for smoothing.</summary>
+    /// <summary>
+    /// Holds the newest observed pose in gaps while retaining buffered interpolation and SDK motion assistance for smoothing.
+    /// </summary>
     [Serializable]
     public sealed class NoExtrapolation : IExtrapolationStrategy, IPredictionModel
     {

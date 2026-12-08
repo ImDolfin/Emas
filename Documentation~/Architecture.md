@@ -22,20 +22,20 @@ A `ManifestationBlueprint` maps one Kind to a root prefab, named view variants a
 
 ## Runtime boundaries
 
-| Area | Owner | Responsibility |
-| --- | --- | --- |
-| Coordination | [Realm](../Runtime/Realm.cs) | Public facade, update order, mutation/failure boundaries and dispatch. |
-| Detection | [Anchor](../Runtime/Tracking/Anchor.cs), [PresenceDetector](../Runtime/Tracking/PresenceDetector.cs) | Attach, start, update, stop and replace application detectors. |
-| Entity lifetime | [Population](../Runtime/Tracking/Population/Population.cs) | Root creation, initializers, trait reads, availability, expiry, handover and cleanup. |
-| Identity | [IdentityMap](../Runtime/Tracking/Population/IdentityMap.cs), [Record](../Runtime/Tracking/Population/Record.cs) | One current record per Key; reject stale object lifetimes. |
-| Queries | [Query](../Runtime/Queries/Query.cs), [Subscriptions](../Runtime/Queries/Subscriptions.cs) | Immutable selection descriptions and membership notifications. |
-| Views | [ViewManager](../Runtime/Views/ViewManager.cs) | Persist requests, resolve appearances, bind views and contain presentation failures. |
-| Projection | [SpatialRuntime](../Runtime/Unity/Spatial/SpatialRuntime.cs), [ReferenceFrame](../Runtime/Unity/Spatial/Frames/ReferenceFrame.cs) | One manager per active frame; local frame composition, one shared presentation target and parent-first final world writes. |
-| Pose input | [Spatial](../Runtime/Entities/Spatial/Spatial.cs), [PoseData](../Runtime/Entities/Spatial/Input/PoseData.cs), [PoseHistory](../Runtime/Entities/Spatial/Input/PoseHistory.cs) | Validate and retain independent raw channels, ordering and playback history. |
-| Pose presentation | [PosePresenter](../Runtime/Entities/Spatial/Presentation/PosePresenter.cs) | Compose buffered playback, bounded prediction, packet correction, filtering and live-setting transitions before projection. |
-| Motion presentation | [Extrapolation](../Runtime/Entities/Spatial/Prediction/Extrapolation.cs), [Smoothing](../Runtime/Entities/Spatial/Filtering/Smoothing.cs) | Bound prediction and independently filter position/rotation error. Strategies provide gap algorithms; state belongs to each root. |
-| Presentation state | [PacketSmoother](../Runtime/Entities/Spatial/Filtering/PacketSmoother.cs), [PresentationTuning](../Runtime/Entities/Spatial/Presentation/PresentationTuning.cs), [PresentationSuppression](../Runtime/Entities/Spatial/Presentation/PresentationSuppression.cs) | Packet correction, live-setting transitions and owned renderer/collider suppression. |
-| Unity setup | [RealmSetup](../Runtime/Unity/Authoring/RealmSetup.cs), [AnchorSetup](../Runtime/Unity/Authoring/AnchorSetup.cs) | Own scene-configured Realms and attach their detectors/initializers. |
+| Area                | Owner                                                                                                                                                                                                                                                           | Responsibility                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Coordination        | [Realm](../Runtime/Realm.cs)                                                                                                                                                                                                                                    | Public facade, update order, mutation/failure boundaries and dispatch.                                                            |
+| Detection           | [Anchor](../Runtime/Tracking/Anchor.cs), [PresenceDetector](../Runtime/Tracking/PresenceDetector.cs)                                                                                                                                                            | Attach, start, update, stop and replace application detectors.                                                                    |
+| Entity lifetime     | [Population](../Runtime/Tracking/Population/Population.cs)                                                                                                                                                                                                      | Root creation, initializers, trait reads, availability, expiry, handover and cleanup.                                             |
+| Identity            | [IdentityMap](../Runtime/Tracking/Population/IdentityMap.cs), [Record](../Runtime/Tracking/Population/Record.cs)                                                                                                                                                | One current record per Key; reject stale object lifetimes.                                                                        |
+| Queries             | [Query](../Runtime/Queries/Query.cs), [Subscriptions](../Runtime/Queries/Subscriptions.cs)                                                                                                                                                                      | Immutable selection descriptions and membership notifications.                                                                    |
+| Views               | [ViewManager](../Runtime/Views/ViewManager.cs)                                                                                                                                                                                                                  | Persist requests, resolve appearances, bind views and contain presentation failures.                                              |
+| Projection          | [SpatialRuntime](../Runtime/Unity/Spatial/SpatialRuntime.cs), [ReferenceFrame](../Runtime/Unity/Spatial/Frames/ReferenceFrame.cs)                                                                                                                               | One manager per active frame; local frame composition, one shared presentation target and parent-first final world writes.        |
+| Pose input          | [Spatial](../Runtime/Entities/Spatial/Spatial.cs), [PoseData](../Runtime/Entities/Spatial/Input/PoseData.cs), [PoseHistory](../Runtime/Entities/Spatial/Input/PoseHistory.cs)                                                                                   | Validate and retain independent raw channels, ordering and playback history.                                                      |
+| Pose presentation   | [PosePresenter](../Runtime/Entities/Spatial/Presentation/PosePresenter.cs)                                                                                                                                                                                      | Compose buffered playback, bounded prediction, packet correction, filtering and live-setting transitions before projection.       |
+| Motion presentation | [Extrapolation](../Runtime/Entities/Spatial/Prediction/Extrapolation.cs), [Smoothing](../Runtime/Entities/Spatial/Filtering/Smoothing.cs)                                                                                                                       | Bound prediction and independently filter position/rotation error. Strategies provide gap algorithms; state belongs to each root. |
+| Presentation state  | [PacketSmoother](../Runtime/Entities/Spatial/Filtering/PacketSmoother.cs), [PresentationTuning](../Runtime/Entities/Spatial/Presentation/PresentationTuning.cs), [PresentationSuppression](../Runtime/Entities/Spatial/Presentation/PresentationSuppression.cs) | Packet correction, live-setting transitions and owned renderer/collider suppression.                                              |
+| Unity setup         | [RealmSetup](../Runtime/Unity/Authoring/RealmSetup.cs), [AnchorSetup](../Runtime/Unity/Authoring/AnchorSetup.cs)                                                                                                                                                | Own scene-configured Realms and attach their detectors/initializers.                                                              |
 
 Runtime has no Editor, sample or SDK assembly dependency. Editor tooling references Runtime. Samples are application assemblies. Public runtime types share the `Emas` namespace; editor APIs use `Emas.Editor`. Package code targets C# 8.
 
@@ -46,12 +46,12 @@ assigns each source file to its actual owner and lists its offered types and int
 `Entities`, `Tracking`, `Queries` and `Views` organize Core responsibilities; these folders do not create
 additional module permissions.
 
-| Module | Source ownership | Responsibility and offered API |
-| --- | --- | --- |
-| Core | `Runtime/`, except the explicit owners below | Tracking, Ghost/trait processing, queries, views and Unity integration. Applications use `Realm`, `Anchor`, `Presence`, `Ghost`, traits and setup components. |
-| Spatial | `Runtime/Unity/Spatial/` | Independent frame registration, conversion and shared playback selection. Offers `SpatialRuntime`, `ReferenceFrame`, `FrameRegistration`, `SpatialTiming`, source/playback ports and copied projection descriptors. |
-| Time | `Runtime/Unity/Time/` | Monotonic/UTC time through `ITimeSource` and `UnityTimeSource`. |
-| SharedValues | `Runtime/Entities/Coordinates/` and `Runtime/Entities/Time/` | Coordinate conventions, numeric/geographic values and timestamp values. Owns no tracking or spatial runtime handles. |
+| Module       | Source ownership                                             | Responsibility and offered API                                                                                                                                                                                      |
+| ------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core         | `Runtime/`, except the explicit owners below                 | Tracking, Ghost/trait processing, queries, views and Unity integration. Applications use `Realm`, `Anchor`, `Presence`, `Ghost`, traits and setup components.                                                       |
+| Spatial      | `Runtime/Unity/Spatial/`                                     | Independent frame registration, conversion and shared playback selection. Offers `SpatialRuntime`, `ReferenceFrame`, `FrameRegistration`, `SpatialTiming`, source/playback ports and copied projection descriptors. |
+| Time         | `Runtime/Unity/Time/`                                        | Monotonic/UTC time through `ITimeSource` and `UnityTimeSource`.                                                                                                                                                     |
+| SharedValues | `Runtime/Entities/Coordinates/` and `Runtime/Entities/Time/` | Coordinate conventions, numeric/geographic values and timestamp values. Owns no tracking or spatial runtime handles.                                                                                                |
 
 ```mermaid
 flowchart LR
@@ -122,17 +122,17 @@ Range suppression affects views, renderers and colliders; tracking and queries c
 
 ## Failure and cleanup
 
-| Event | Result |
-| --- | --- |
-| Detector lifecycle or dispatch exception | Stop that attachment and remove its population; other detectors continue. Read detector `LastError` and `LastErrorContext`, then explicitly restart or replace. |
+| Event                                                                              | Result                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Detector lifecycle or dispatch exception                                           | Stop that attachment and remove its population; other detectors continue. Read detector `LastError` and `LastErrorContext`, then explicitly restart or replace.                                                                                                                                                                          |
 | Ghost initializer, trait reader/Apply, Ghost hook or custom presentation exception | Leave only that entity unavailable and inactive. Release partial bindings and retain its original error on Ghost and Presence. Healthy siblings continue in the same detector. Reports do not rerun failed callbacks. Correct the implementation and start a new attachment. A failed followed reference freezes at its last known pose. |
-| Successful restart/replacement | Reuse compatible roots and handles reported during startup handover; remove unreported identities after queued startup work and the next update complete. |
-| Failed restart/replacement | Remove the population; leave the failed detector attached for retry or removal. |
-| Failed initial attachment | Roll back newly created records and restore prepared identities to unowned/unavailable. Multi-detector attachment rolls back newly attached detectors in reverse order. |
-| Disappearance or inactivity timeout | Make the entity unavailable immediately. Positive grace retains an inactive root for recovery; zero removes it immediately. Trait reads do not refresh activity. |
-| View creation/refresh failure | Remove that view, log context and retain tracking. Retry with `Manifest` or a changed blueprint/Variant. |
-| Demanifest | Cancel the view request and remove only the visual child. |
-| Anchor/Realm removal or scene unload | Stop owned detectors and remove owned objects. Realm disposal also clears subscriptions, mappings and queued work. |
+| Successful restart/replacement                                                     | Reuse compatible roots and handles reported during startup handover; remove unreported identities after queued startup work and the next update complete.                                                                                                                                                                                |
+| Failed restart/replacement                                                         | Remove the population; leave the failed detector attached for retry or removal.                                                                                                                                                                                                                                                          |
+| Failed initial attachment                                                          | Roll back newly created records and restore prepared identities to unowned/unavailable. Multi-detector attachment rolls back newly attached detectors in reverse order.                                                                                                                                                                  |
+| Disappearance or inactivity timeout                                                | Make the entity unavailable immediately. Positive grace retains an inactive root for recovery; zero removes it immediately. Trait reads do not refresh activity.                                                                                                                                                                         |
+| View creation/refresh failure                                                      | Remove that view, log context and retain tracking. Retry with `Manifest` or a changed blueprint/Variant.                                                                                                                                                                                                                                 |
+| Demanifest                                                                         | Cancel the view request and remove only the visual child.                                                                                                                                                                                                                                                                                |
+| Anchor/Realm removal or scene unload                                               | Stop owned detectors and remove owned objects. Realm disposal also clears subscriptions, mappings and queued work.                                                                                                                                                                                                                       |
 
 Disposal is idempotent. Disposed-Realm reads are empty and `Update()` does nothing; further configuration/subscription mutations throw. Scoped subscriptions end without synthetic departures, while global observers receive departures for matches from a disposed Realm. Consumers dispose handles and clear their retained state.
 
@@ -156,20 +156,20 @@ Inspector edits use Unity serialization for Undo and prefab overrides. Delayed m
 Keep related public types and their implementation together. The main entry points remain `Runtime/Realm.cs`,
 `Runtime/Entities/Spatial/Spatial.cs` and `Runtime/Unity/Spatial/SpatialRuntime.cs`.
 
-| Directory | Responsibility |
-| --- | --- |
-| `Entities/Ghosts`, `Identity`, `Traits`, `Bindings` | Root lifecycle/access, entity identity, trait extension and source readers. |
-| `Entities/Coordinates`, `Time` | The SharedValues module's coordinate/math and timestamp contracts. |
-| `Entities/Spatial/Input` | Accepted pose/motion observations, geographic input caches and history. |
-| `Entities/Spatial/Filtering` | Observation filters and their smoothing/correction state. |
-| `Entities/Spatial/Prediction`, `Prediction/Strategies` | Per-root processing, prediction requests and motion algorithms. |
-| `Entities/Spatial/Presentation` | Presented poses, live-setting transitions and renderer/collider suppression. |
-| `Tracking/Population` | Tracked records, identity lookup and validated Kind definitions. |
-| `Views/Blueprints` | Blueprint authoring, appearance snapshots and mapping storage. |
-| `Unity/Authoring`, `Lifecycle` | Scene setup components, automatic default updates and deferred scene changes. |
-| `Unity/Composition`, `Composition/Spatial` | Core-owned phase wiring and tracking adapters implementing Spatial ports. |
+| Directory                                                 | Responsibility                                                                                                                                   |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Entities/Ghosts`, `Identity`, `Traits`, `Bindings`       | Root lifecycle/access, entity identity, trait extension and source readers.                                                                      |
+| `Entities/Coordinates`, `Time`                            | The SharedValues module's coordinate/math and timestamp contracts.                                                                               |
+| `Entities/Spatial/Input`                                  | Accepted pose/motion observations, geographic input caches and history.                                                                          |
+| `Entities/Spatial/Filtering`                              | Observation filters and their smoothing/correction state.                                                                                        |
+| `Entities/Spatial/Prediction`, `Prediction/Strategies`    | Per-root processing, prediction requests and motion algorithms.                                                                                  |
+| `Entities/Spatial/Presentation`                           | Presented poses, live-setting transitions and renderer/collider suppression.                                                                     |
+| `Tracking/Population`                                     | Tracked records, identity lookup and validated Kind definitions.                                                                                 |
+| `Views/Blueprints`                                        | Blueprint authoring, appearance snapshots and mapping storage.                                                                                   |
+| `Unity/Authoring`, `Lifecycle`                            | Scene setup components, automatic default updates and deferred scene changes.                                                                    |
+| `Unity/Composition`, `Composition/Spatial`                | Core-owned phase wiring and tracking adapters implementing Spatial ports.                                                                        |
 | `Unity/Spatial/Frames`, `Projection`, `Sources`, `Timing` | Independent frame registration/graph, copied conversions, source contracts and aligned timing. Playback strategies live under `Timing/Playback`. |
-| `Unity/Time` | The Time module's clock provider API and Unity adapter. |
+| `Unity/Time`                                              | The Time module's clock provider API and Unity adapter.                                                                                          |
 
 `Entities/Spatial` belongs to Core and processes one root's input. `Unity/Spatial` belongs to Spatial and composes
 frames through its designated contracts. Moving a file into either directory does not grant additional dependency

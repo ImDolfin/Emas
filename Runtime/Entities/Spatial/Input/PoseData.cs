@@ -5,16 +5,43 @@ namespace Emas
     // Stores raw channels independently of presentation; duplicate and older timed packets are idempotent.
     internal sealed class PoseData
     {
-        internal Double3 Position { get; private set; }
+        internal Double3 Position
+        {
+            get; private set;
+        }
         internal Quaternion Rotation { get; private set; } = Quaternion.identity;
-        internal bool HasPosition { get; private set; }
-        internal bool HasRotation { get; private set; }
-        internal Timestamp? PositionTime { get; private set; }
-        internal Timestamp? RotationTime { get; private set; }
-        internal double PositionReceivedTime { get; private set; }
-        internal double RotationReceivedTime { get; private set; }
-        internal long PositionVersion { get; private set; }
-        internal long RotationVersion { get; private set; }
+        internal bool HasPosition
+        {
+            get; private set;
+        }
+        internal bool HasRotation
+        {
+            get; private set;
+        }
+        internal Timestamp? PositionTime
+        {
+            get; private set;
+        }
+        internal Timestamp? RotationTime
+        {
+            get; private set;
+        }
+        internal double PositionReceivedTime
+        {
+            get; private set;
+        }
+        internal double RotationReceivedTime
+        {
+            get; private set;
+        }
+        internal long PositionVersion
+        {
+            get; private set;
+        }
+        internal long RotationVersion
+        {
+            get; private set;
+        }
 
         /// <summary>Accepts one source position while preserving independent SDK timestamp ordering.</summary>
         /// <param name="position">The finite source point.</param>
@@ -22,7 +49,8 @@ namespace Emas
         /// <param name="receivedTime">Monotonic receipt seconds.</param>
         /// <param name="representationChanged">Whether equal untimed coordinates have a new source interpretation.</param>
         /// <returns>False for older or duplicate timed input.</returns>
-        internal bool SetPosition(Double3 position, Timestamp? sampleTime, double receivedTime, bool representationChanged = false)
+        internal bool SetPosition(
+            Double3 position, Timestamp? sampleTime, double receivedTime, bool representationChanged = false)
         {
             SpatialMath.ValidatePosition(position, nameof(position));
             if (!Accepts(PositionTime, sampleTime))
@@ -53,7 +81,8 @@ namespace Emas
 
             // An unchanged untimed cache is not a new observation. Compare components exactly:
             // Unity's approximate quaternion equality can hide small, real attitude updates.
-            if (!HasRotation || !Rotation.Equals(rotation) || representationChanged || sampleTime.HasValue || RotationTime.HasValue)
+            if (!HasRotation
+                || !Rotation.Equals(rotation) || representationChanged || sampleTime.HasValue || RotationTime.HasValue)
             {
                 RotationReceivedTime = receivedTime;
                 RotationVersion++;

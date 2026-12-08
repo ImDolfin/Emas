@@ -4,16 +4,16 @@ Ghost remains the tracked root and the entry point for traits. Existing detector
 queries and requested views remain available. Spatial configuration now belongs to the spatial runtime and optional
 reference-frame components.
 
-| Area | Before | 0.4 |
-| --- | --- | --- |
-| Lifecycle | Tracking state without application stage hooks | `Ghost.Stage` and optional protected `OnPrepared`, `OnAvailable`, `OnUnavailable`, `OnRemoved` overrides |
-| Source reads | Each trait commonly resolves the SDK source separately | `Presence.Read` captures a typed packet; `Reader.Select` projects independent channels |
-| Projection | One Realm-coupled manager and reference | `SpatialRuntime` owns a manager for each active frame; Realm and Anchor hold optional definitions |
-| Timing | Frame clock settings and `Realm.InterpolationDelay` | `SpatialSetup.For(realm).Timing`; optional `BufferedInterpolation` playback |
-| Prediction request | A followed Ghost's `Extrapolation.PredictionTime` could drive peers | Explicit shared `SpatialTiming.PredictionTime`, independent of geometric source selection |
-| Root configuration | Root construction and visual refresh shared a snapshot | Validated Kind definitions are captured per root; appearance refresh keeps existing roots and bindings |
-| Typed queries | Resolve each root component after matching | Optional `query.Resolve<T>()` returns borrowed `(Ghost, Part)` pairs |
-| Dependencies | Assembly and folder conventions | Four declared Runtime modules with resolved dependency, access and cycle checks in normal validation |
+| Area               | Before                                                              | 0.4                                                                                                      |
+| ------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Lifecycle          | Tracking state without application stage hooks                      | `Ghost.Stage` and optional protected `OnPrepared`, `OnAvailable`, `OnUnavailable`, `OnRemoved` overrides |
+| Source reads       | Each trait commonly resolves the SDK source separately              | `Presence.Read` captures a typed packet; `Reader.Select` projects independent channels                   |
+| Projection         | One Realm-coupled manager and reference                             | `SpatialRuntime` owns a manager for each active frame; Realm and Anchor hold optional definitions        |
+| Timing             | Frame clock settings and `Realm.InterpolationDelay`                 | `SpatialSetup.For(realm).Timing`; optional `BufferedInterpolation` playback                              |
+| Prediction request | A followed Ghost's `Extrapolation.PredictionTime` could drive peers | Explicit shared `SpatialTiming.PredictionTime`, independent of geometric source selection                |
+| Root configuration | Root construction and visual refresh shared a snapshot              | Validated Kind definitions are captured per root; appearance refresh keeps existing roots and bindings   |
+| Typed queries      | Resolve each root component after matching                          | Optional `query.Resolve<T>()` returns borrowed `(Ghost, Part)` pairs                                     |
+| Dependencies       | Assembly and folder conventions                                     | Four declared Runtime modules with resolved dependency, access and cycle checks in normal validation     |
 
 ## Frames and timing
 

@@ -145,7 +145,10 @@ namespace Emas.Tests
             _assets.Clear();
         }
 
-        /// <summary>Registration validates actual root composition and leaves both previous snapshots usable when replacement authoring is invalid.</summary>
+        /// <summary>
+        /// Registration validates actual root composition and leaves both previous snapshots usable when replacement authoring
+        /// is invalid.
+        /// </summary>
         [Test]
         public void RegisterKind_ValidatesUniqueRootContractsAtomically()
         {
@@ -169,13 +172,16 @@ namespace Emas.Tests
             child.AddComponent<RegistrationValueTrait>();
             GameObject rejectedView = Asset(new GameObject("rejected view"));
             blueprint.Configure(TestKind, missing, null, rejectedView);
-            ArgumentException missingError = Assert.Throws<ArgumentException>(() => _realm.RegisterKind<Ghost>(blueprint, null, typeof(IRegistrationValue)));
+            ArgumentException missingError = Assert.Throws<ArgumentException>(
+                () => _realm.RegisterKind<Ghost>(blueprint, null, typeof(IRegistrationValue)));
             Assert.That(missingError.Message, Does.Contain(typeof(IRegistrationValue).FullName).And.Contain("0 matching"));
 
             OriginalGhost ambiguous = Root<OriginalGhost>("ambiguous root");
             ambiguous.gameObject.AddComponent<OtherValue>();
             blueprint.Configure(TestKind, ambiguous, null, rejectedView);
-            Assert.That(Assert.Throws<ArgumentException>(() => _realm.RegisterKind<OriginalGhost>(blueprint, null, typeof(IRegistrationValue))).Message,
+            Assert.That(
+                Assert.Throws<ArgumentException>(
+                    () => _realm.RegisterKind<OriginalGhost>(blueprint, null, typeof(IRegistrationValue))).Message,
                 Does.Contain("2 matching"));
             Assert.That(Assert.Throws<ArgumentException>(() => _realm.RegisterKind<ReplacementGhost>(blueprint)).Message,
                 Does.Contain(typeof(ReplacementGhost).FullName));
@@ -189,7 +195,10 @@ namespace Emas.Tests
             Assert.That(shown.gameObject.name, Is.EqualTo(originalView.name));
         }
 
-        /// <summary>Re-registration changes future roots while prepared, retained and handed-over roots keep their original typed binding plan.</summary>
+        /// <summary>
+        /// Re-registration changes future roots while prepared, retained and handed-over roots keep their original typed binding
+        /// plan.
+        /// </summary>
         [Test]
         public void ReRegistration_FreezesRootDefinitionsAndRefreshesAppearancesIndependently()
         {
@@ -263,7 +272,10 @@ namespace Emas.Tests
             Assert.That(retained.Root, Is.SameAs(retainedRoot));
         }
 
-        /// <summary>Prefab-free validation follows RequireComponent metadata without constructing roots and copies caller-owned requirements.</summary>
+        /// <summary>
+        /// Prefab-free validation follows RequireComponent metadata without constructing roots and copies caller-owned
+        /// requirements.
+        /// </summary>
         [Test]
         public void PrefabFreeDefinition_UsesDeclaredComponentsWithoutConstructingAProbe()
         {
@@ -283,7 +295,9 @@ namespace Emas.Tests
             Assert.That(_realm.Manifest(current), Is.Null);
         }
 
-        /// <summary>The separate initializer API remains useful and replaces only the binding plan captured by future roots.</summary>
+        /// <summary>
+        /// The separate initializer API remains useful and replaces only the binding plan captured by future roots.
+        /// </summary>
         [Test]
         public void RegisterPresenceInitializer_PreservesExistingAndPreparedRootDefinitions()
         {
@@ -308,7 +322,10 @@ namespace Emas.Tests
             Assert.That(newer.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(8));
         }
 
-        /// <summary>Scene requirements reject invalid known roots before source startup, then a valid Anchor override takes precedence over the Kind binder.</summary>
+        /// <summary>
+        /// Scene requirements reject invalid known roots before source startup, then a valid Anchor override takes precedence
+        /// over the Kind binder.
+        /// </summary>
         [Test]
         public void SceneRequirements_ValidateBeforeSourceStartupAndRetainLocalPrecedence()
         {

@@ -3,10 +3,13 @@ using UnityEngine;
 
 namespace Emas
 {
-    /// <summary>Optional Ghost trait that extrapolates pose using timestamped observations and optional SDK linear and angular motion.</summary>
+    /// <summary>
+    /// Optional Ghost trait that extrapolates pose using timestamped observations and optional SDK linear and angular motion.
+    /// </summary>
     /// <remarks>
     /// Place beside Spatial; no reader binding is required. Supply all pose and motion observations to Spatial.
-    /// They share the spatial runtime's selected source-clock presentation time. Missing rates can be estimated from timed poses.
+    /// They share the spatial runtime's selected source-clock presentation time. Missing rates can be estimated from timed
+    /// poses.
     /// Disabling this trait stops gap prediction; Spatial inputs remain available to Smoothing.
     /// </remarks>
     [DisallowMultipleComponent]
@@ -19,7 +22,8 @@ namespace Emas
         // Round one 144 Hz frame upward to a practical millisecond limit.
         private const float MinimumPredictionLimit = 0.007f;
 
-        [Tooltip("Gap extrapolation model. Change at runtime to compare methods without losing observations or supplied motion.")]
+        [Tooltip(
+            "Gap extrapolation model. Change at runtime to compare methods without losing observations or supplied motion.")]
         [SerializeReference]
         private IExtrapolationStrategy _strategy = new ConstantAccelerationExtrapolation();
 
@@ -36,7 +40,8 @@ namespace Emas
         /// clearing observations, supplied motion or smoothing. Strategies may be shared when immutable;
         /// packet correction duration edits also blend. Other in-place configuration changes
         /// require assigning a new instance to start that transition.
-        /// Serializable implementations persist with the component; ordinary implementations can be assigned at runtime.</remarks>
+        /// Serializable implementations persist with the component; ordinary implementations can be assigned at
+        /// runtime.</remarks>
         /// <exception cref="ArgumentNullException">The assigned strategy is null.</exception>
         public IExtrapolationStrategy Strategy
         {
@@ -53,7 +58,9 @@ namespace Emas
             set => _strategy = value ?? throw new ArgumentNullException(nameof(value));
         }
 
-        /// <summary>Gets or sets the maximum prediction gap after the latest accepted SDK observation; defaults to 0.15 seconds.</summary>
+        /// <summary>
+        /// Gets or sets the maximum prediction gap after the latest accepted SDK observation; defaults to 0.15 seconds.
+        /// </summary>
         /// <value>A finite horizon of at least 0.007 seconds (7 ms, rounded up from one 144 Hz frame).
         /// Nonnegative assignments below this minimum, including zero, clamp to 0.007 seconds.</value>
         /// <remarks>Observation filters remain independent when prediction is disabled. Returning an older filtered
@@ -78,7 +85,9 @@ namespace Emas
         internal override bool NeedsRefresh => false;
 
         /// <summary>Restarts filtered observation history and motion estimation while retaining SDK data and settings.</summary>
-        /// <remarks>Use <see cref="Spatial.ResetPresentation"/> after a teleport to restart playback and presentation as well.</remarks>
+        /// <remarks>
+        /// Use <see cref="Spatial.ResetPresentation"/> after a teleport to restart playback and presentation as well.
+        /// </remarks>
         public void Reset()
         {
             Spatial spatial = GetComponent<Spatial>();

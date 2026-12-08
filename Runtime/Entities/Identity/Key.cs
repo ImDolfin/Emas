@@ -36,7 +36,9 @@ namespace Emas
         /// <param name="anchorId">The anchor identifier.</param>
         /// <param name="kind">The ghost kind.</param>
         /// <param name="entityId">The source entity identifier.</param>
-        /// <remarks>This constructor does not validate identity completeness; tracking APIs require nonempty IDs and a valid kind.</remarks>
+        /// <remarks>
+        /// This constructor does not validate identity completeness; tracking APIs require nonempty IDs and a valid kind.
+        /// </remarks>
         public Key(string anchorId, Kind kind, string entityId)
         {
             AnchorId = anchorId ?? string.Empty;

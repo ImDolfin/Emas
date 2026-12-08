@@ -21,7 +21,10 @@ namespace Emas
         /// including across detector restart or replacement. Scene reparenting does not change the current owner.
         /// </remarks>
         /// <value>The anchor whose roots use this initializer, or null when unbound.</value>
-        public Anchor Anchor { get; private set; }
+        public Anchor Anchor
+        {
+            get; private set;
+        }
 
         /// <summary>Gets the bound Anchor's Realm, or null while unbound.</summary>
         /// <value>The realm owning <see cref="Anchor"/>, or null when no anchor is bound.</value>
@@ -61,7 +64,8 @@ namespace Emas
         {
             if (this == null)
             {
-                throw new InvalidOperationException("The Anchor's GhostInitializer was destroyed. Restart the Anchor after changing its configuration.");
+                throw new InvalidOperationException(
+                    "The Anchor's GhostInitializer was destroyed. Restart the Anchor after changing its configuration.");
             }
 
             Initialize(presence, ghost);

@@ -7,7 +7,8 @@ namespace Emas
     /// <remarks>Supplied linear acceleration takes priority, including zero. Missing acceleration uses recent SDK
     /// velocities or a quadratic position fit. Angular acceleration uses SDK rates or rotation arcs. Supplied zero
     /// angular velocity holds attitude. Fits use at most eight rates or nine orientations from a short window,
-    /// retaining the minimum samples needed at low source rates. Instances have no mutable entity state and may be shared.</remarks>
+    /// retaining the minimum samples needed at low source rates. Instances have no mutable entity state and may be
+    /// shared.</remarks>
     [Serializable]
     public sealed class ConstantAccelerationExtrapolation : IExtrapolationStrategy, IPredictionModel
     {
@@ -173,7 +174,9 @@ namespace Emas
         }
 
         /// <summary>Extends linear velocity with one half acceleration times squared duration.</summary>
-        /// <param name="context">Time-aligned SDK motion and retained timestamped observations. SDK acceleration overrides estimation.</param>
+        /// <param name="context">
+        /// Time-aligned SDK motion and retained timestamped observations. SDK acceleration overrides estimation.
+        /// </param>
         /// <param name="seconds">Finite, nonnegative extrapolation duration in seconds.</param>
         /// <returns>Source-space displacement from constant linear acceleration.</returns>
         /// <exception cref="ArgumentOutOfRangeException">Duration or resulting displacement is invalid.</exception>
@@ -192,7 +195,9 @@ namespace Emas
                 + motion.Acceleration.GetValueOrDefault() * (0.5d * seconds * seconds) : default(Double3);
         }
 
-        /// <summary>Integrates angular velocity and history-derived angular acceleration in the supplied body or world frame.</summary>
+        /// <summary>
+        /// Integrates angular velocity and history-derived angular acceleration in the supplied body or world frame.
+        /// </summary>
         /// <param name="context">Time-aligned angular motion and retained SDK rate or orientation observations.</param>
         /// <param name="seconds">Finite, nonnegative extrapolation duration in seconds.</param>
         /// <returns>A quaternion angular offset in the supplied vector's basis.</returns>
@@ -214,7 +219,9 @@ namespace Emas
         Double3 IPredictionModel.Velocity(ExtrapolationContext context, double seconds)
         {
             LinearMotion motion = LinearAt(context);
-            return motion.Velocity.HasValue ? motion.Velocity.Value + motion.Acceleration.GetValueOrDefault() * seconds : default(Double3);
+            return motion.Velocity.HasValue
+                ? motion.Velocity.Value + motion.Acceleration.GetValueOrDefault() * seconds
+                : default(Double3);
         }
 
         Double3 IPredictionModel.AngularVelocity(ExtrapolationContext context, double seconds)
@@ -308,7 +315,8 @@ namespace Emas
                 if (FitRates(context, Samples.Velocity, out _, out Double3 slope, out Timestamp newest))
                 {
                     acceleration = slope;
-                    if (context.LatestVelocityTime.HasValue && context.LatestVelocityTime.Value.CompareTo(context.ObservationTime.Value) <= 0)
+                    if (context.LatestVelocityTime.HasValue
+                        && context.LatestVelocityTime.Value.CompareTo(context.ObservationTime.Value) <= 0)
                     {
                         velocity += slope * context.ObservationTime.Value.ElapsedSince(newest);
                     }
@@ -338,7 +346,8 @@ namespace Emas
                     }
 
                     acceleration = slope;
-                    if (context.LatestAngularVelocityTime.HasValue && context.LatestAngularVelocityTime.Value.CompareTo(context.ObservationTime.Value) <= 0)
+                    if (context.LatestAngularVelocityTime.HasValue
+                        && context.LatestAngularVelocityTime.Value.CompareTo(context.ObservationTime.Value) <= 0)
                     {
                         velocity += slope * context.ObservationTime.Value.ElapsedSince(newest);
                     }
@@ -386,7 +395,8 @@ namespace Emas
             return count >= minimum && span >= HistoryFitSettings.MinimumIntervalSeconds;
         }
 
-        private static bool Read(in ExtrapolationContext context, Samples kind, int lookback, out Timestamp time, out Double3 value)
+        private static bool Read(
+            in ExtrapolationContext context, Samples kind, int lookback, out Timestamp time, out Double3 value)
         {
             switch (kind)
             {
@@ -549,8 +559,10 @@ namespace Emas
             // Collinear angular vectors commute, giving an exact single exponential for
             // ordinary accelerating bank/pitch/yaw. Constant-rate motion keeps the same fast path.
             double velocityScale = Math.Max(Math.Abs(velocity.X), Math.Max(Math.Abs(velocity.Y), Math.Abs(velocity.Z)));
-            double accelerationScale = Math.Max(Math.Abs(acceleration.X), Math.Max(Math.Abs(acceleration.Y), Math.Abs(acceleration.Z)));
-            if (velocityScale == 0 || accelerationScale == 0 || Parallel(velocity * (1d / velocityScale), acceleration * (1d / accelerationScale)))
+            double accelerationScale = Math.Max(
+                Math.Abs(acceleration.X), Math.Max(Math.Abs(acceleration.Y), Math.Abs(acceleration.Z)));
+            if (velocityScale == 0
+                || accelerationScale == 0 || Parallel(velocity * (1d / velocityScale), acceleration * (1d / accelerationScale)))
             {
                 return SpatialMath.AngularDisplacement(velocity * seconds + acceleration * (0.5d * seconds * seconds), 1d);
             }

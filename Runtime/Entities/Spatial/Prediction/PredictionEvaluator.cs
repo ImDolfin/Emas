@@ -32,7 +32,8 @@ namespace Emas
                 if (request.RotationContext.Rotation.HasValue)
                 {
                     rotation = request.ComposeRotation(model.Rotation(request.RotationContext, request.RotationSeconds));
-                    angularVelocity = request.ConvertAngularVelocity(model.AngularVelocity(request.RotationContext, request.RotationSeconds), rotation);
+                    angularVelocity = request.ConvertAngularVelocity(
+                        model.AngularVelocity(request.RotationContext, request.RotationSeconds), rotation);
                 }
             }
             catch (ArgumentOutOfRangeException)

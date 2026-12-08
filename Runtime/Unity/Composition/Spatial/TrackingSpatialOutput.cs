@@ -34,8 +34,11 @@ namespace Emas
         /// <param name="root">The locally owned tracking entry.</param>
         /// <param name="spatial">The authored spatial component.</param>
         /// <param name="resolve">The local attachment identity resolver.</param>
-        /// <param name="sceneParent">Resolves current parents without enabled spatial processing into copied world poses.</param>
-        internal TrackingSpatialOutput(TrackedRoot root, Spatial spatial, Func<Key, ISpatialSource> resolve, Func<Key, Pose?> sceneParent)
+        /// <param name="sceneParent">
+        /// Resolves current parents without enabled spatial processing into copied world poses.
+        /// </param>
+        internal TrackingSpatialOutput(
+            TrackedRoot root, Spatial spatial, Func<Key, ISpatialSource> resolve, Func<Key, Pose?> sceneParent)
         {
             _root = root;
             _spatial = spatial;

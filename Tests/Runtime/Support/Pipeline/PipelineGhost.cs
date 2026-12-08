@@ -11,7 +11,10 @@ namespace Emas.Tests
         internal Action Updating;
         internal int UpdateCount;
 
-        internal int Articulation { get; set; }
+        internal int Articulation
+        {
+            get; set;
+        }
 
         /// <summary>Runs consumer behavior in the realm's Ghost update phase.</summary>
         protected override void OnUpdate()

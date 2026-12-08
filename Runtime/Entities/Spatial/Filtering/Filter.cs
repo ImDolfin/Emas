@@ -117,7 +117,8 @@ namespace Emas
         /// <param name="input">The preceding filter's estimate, or accepted Spatial input for the first filter.</param>
         /// <param name="context">Local processing time and source coordinate conventions.</param>
         /// <returns>A finite source-state estimate with coherent pose, motion and SDK timestamps.</returns>
-        /// <remarks>Called for each new timestamp group, or once for a held-input update. Preserve unavailable channels unless your
+        /// <remarks>Called for each new timestamp group, or once for a held-input update. Preserve unavailable channels unless
+        /// your
         /// estimator supplies them. History fitting uses these outputs, independently of raw input storage.</remarks>
         protected abstract FilterState Process(FilterState input, FilterContext context);
 

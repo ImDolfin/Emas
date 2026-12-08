@@ -65,7 +65,8 @@ namespace Emas
                 if (!ReferenceEquals(outer, _owner._realm.ReferenceFrame)
                     || !ReferenceEquals(local, _anchor.ReferenceFrame)
                     || (_outerRegistration != null && !_outerRegistration.IsActive)
-                    || (_localRegistration != null && (!_localRegistration.IsActive || _localRegistration.Id != _context.FrameId)))
+                    || (_localRegistration != null
+                        && (!_localRegistration.IsActive || _localRegistration.Id != _context.FrameId)))
                 {
                     return false;
                 }
@@ -107,7 +108,8 @@ namespace Emas
 
         private sealed class SourcePort : ISpatialSource
         {
-            private static readonly TrackedRoot.Callback<(Entry Entry, SpatialResetReason Reason, double Time), bool> _resetCallback = Reset;
+            private static readonly TrackedRoot.Callback<(Entry Entry, SpatialResetReason Reason, double Time), bool>
+                _resetCallback = Reset;
             private readonly WeakReference<TrackingSpatialAdapter> _owner;
             private readonly Key _key;
 
@@ -312,7 +314,8 @@ namespace Emas
                 _currentAnchors.Add(anchor);
                 FrameRegistration registration;
                 _anchorFrames.TryGetValue(anchor, out registration);
-                if (registration != null && (!registration.IsActive || !ReferenceEquals(registration.Frame, anchor.ReferenceFrame)))
+                if (registration != null
+                    && (!registration.IsActive || !ReferenceEquals(registration.Frame, anchor.ReferenceFrame)))
                 {
                     registration.Dispose();
                     _anchorFrames.Remove(anchor);
@@ -469,7 +472,8 @@ namespace Emas
                         }
                     }
                     ISpatialSource source = Source(key);
-                    IDisposable registration = Runtime.RegisterInput(source, new TrackingSpatialOutput(root, spatial, Source, SceneParent));
+                    IDisposable registration = Runtime.RegisterInput(
+                        source, new TrackingSpatialOutput(root, spatial, Source, SceneParent));
                     _entries[key] = new Entry(root, spatial, registration, this, input);
                 }
                 buffer.Keys.Clear();
@@ -607,7 +611,8 @@ namespace Emas
                 _entries.Remove(key);
                 return null;
             }
-            IDisposable registration = Runtime.RegisterInput(Source(key), new TrackingSpatialOutput(entry.Root, current, Source, SceneParent));
+            IDisposable registration = Runtime.RegisterInput(
+                Source(key), new TrackingSpatialOutput(entry.Root, current, Source, SceneParent));
             Entry replacement = new Entry(entry.Root, current, registration, this, ContextFor(entry.Root.Root, current));
             _entries[key] = replacement;
             return replacement;

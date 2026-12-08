@@ -21,88 +21,168 @@ namespace Emas
 
         /// <summary>Gets the latest accepted source position.</summary>
         /// <value>Cartesian source distance units or ECEF metres; null before position input.</value>
-        public Double3? Position { get; }
+        public Double3? Position
+        {
+            get;
+        }
 
         /// <summary>Gets the latest accepted orientation.</summary>
         /// <value>A normalized quaternion represented by RotationSpace; null before orientation input.</value>
-        public Quaternion? Rotation { get; }
+        public Quaternion? Rotation
+        {
+            get;
+        }
 
         /// <summary>Gets the SDK-clock time represented by Position.</summary>
         /// <value>Shared SDK time, or null for an untimed or unavailable position.</value>
-        public Timestamp? PositionTime { get; }
+        public Timestamp? PositionTime
+        {
+            get;
+        }
 
         /// <summary>Gets the SDK-clock time represented by Rotation.</summary>
         /// <value>Shared SDK time, or null for an untimed or unavailable orientation.</value>
-        public Timestamp? RotationTime { get; }
+        public Timestamp? RotationTime
+        {
+            get;
+        }
 
         /// <summary>Gets the timestamp from which this channel is being extrapolated.</summary>
-        /// <value>PositionTime for linear extrapolation, RotationTime for angular extrapolation, or null for untimed input.</value>
-        public Timestamp? ObservationTime { get; }
+        /// <value>
+        /// PositionTime for linear extrapolation, RotationTime for angular extrapolation, or null for untimed input.
+        /// </value>
+        public Timestamp? ObservationTime
+        {
+            get;
+        }
 
         /// <summary>Gets position sampled at ObservationTime for body-frame and geographic calculations.</summary>
-        /// <value>A buffered position, the newest position when no later observation exists, or null when only future positions are available.</value>
-        public Double3? ObservationPosition { get; }
+        /// <value>
+        /// A buffered position, the newest position when no later observation exists, or null when only future positions are
+        /// available.
+        /// </value>
+        public Double3? ObservationPosition
+        {
+            get;
+        }
 
         /// <summary>Gets orientation sampled at ObservationTime for coupled body-frame models.</summary>
-        /// <value>An interpolated or held orientation in RotationSpace, or null when only future orientations are available.</value>
-        /// <remarks>Unlike Rotation, this property excludes future-only timed attitude. Untimed attitude is treated as current.</remarks>
-        public Quaternion? ObservationRotation { get; }
+        /// <value>
+        /// An interpolated or held orientation in RotationSpace, or null when only future orientations are available.
+        /// </value>
+        /// <remarks>
+        /// Unlike Rotation, this property excludes future-only timed attitude. Untimed attitude is treated as current.
+        /// </remarks>
+        public Quaternion? ObservationRotation
+        {
+            get;
+        }
 
         /// <summary>Gets velocity sampled at ObservationTime, or the available position-derived estimate.</summary>
         /// <value>Source distance units per second, or ECEF metres per second; null when unavailable.</value>
-        public Double3? Velocity { get; }
+        public Double3? Velocity
+        {
+            get;
+        }
 
         /// <summary>Gets SDK or filter-provided acceleration sampled at ObservationTime.</summary>
-        /// <value>Source distance units per second squared, or ECEF metres per second squared; null when no eligible input or filter estimate exists.</value>
-        /// <remarks>Strategies can estimate missing acceleration using the filtered history readers without changing this value.</remarks>
-        public Double3? Acceleration { get; }
+        /// <value>
+        /// Source distance units per second squared, or ECEF metres per second squared; null when no eligible input or filter
+        /// estimate exists.
+        /// </value>
+        /// <remarks>
+        /// Strategies can estimate missing acceleration using the filtered history readers without changing this value.
+        /// </remarks>
+        public Double3? Acceleration
+        {
+            get;
+        }
 
         /// <summary>Gets angular velocity sampled at ObservationTime, or an observed rotation-arc estimate.</summary>
         /// <value>Radians per second with Quaternion.AngleAxis signs; null when unavailable.</value>
         /// <remarks>Body rates use model right/up/forward axes. World rates use ECEF axes for EarthCentered
         /// rotation, otherwise local east/up/north axes. Emas converts the returned offset into RotationSpace.</remarks>
-        public Double3? AngularVelocity { get; }
+        public Double3? AngularVelocity
+        {
+            get;
+        }
 
-        /// <summary>Gets whether Velocity was estimated from timed positions rather than supplied by the SDK or a filter.</summary>
+        /// <summary>
+        /// Gets whether Velocity was estimated from timed positions rather than supplied by the SDK or a filter.
+        /// </summary>
         /// <value>True only when a position-derived velocity is available.</value>
-        public bool VelocityIsEstimated { get; }
+        public bool VelocityIsEstimated
+        {
+            get;
+        }
 
-        /// <summary>Gets whether AngularVelocity was estimated from timed rotations rather than supplied by the SDK or a filter.</summary>
+        /// <summary>
+        /// Gets whether AngularVelocity was estimated from timed rotations rather than supplied by the SDK or a filter.
+        /// </summary>
         /// <value>True only when an observed-arc rate is available.</value>
-        public bool AngularVelocityIsEstimated { get; }
+        public bool AngularVelocityIsEstimated
+        {
+            get;
+        }
 
         /// <summary>Gets whether angular velocity is expressed in world axes.</summary>
         /// <value>True for world rates composed before attitude; false for body rates composed after attitude.</value>
-        public bool AngularVelocityIsWorld { get; }
+        public bool AngularVelocityIsWorld
+        {
+            get;
+        }
 
         /// <summary>Gets the newest filtered velocity timestamp, independently of the sampling time.</summary>
         /// <value>The supplied channel's latest timestamp; null when no timed SDK velocity is retained.
         /// May be later than ObservationTime; Velocity still excludes future-only observations.</value>
-        public Timestamp? LatestVelocityTime { get; }
+        public Timestamp? LatestVelocityTime
+        {
+            get;
+        }
 
         /// <summary>Gets the newest filtered acceleration timestamp, independently of the sampling time.</summary>
         /// <value>The supplied channel's latest timestamp, or null for untimed or cleared acceleration.</value>
-        public Timestamp? LatestAccelerationTime { get; }
+        public Timestamp? LatestAccelerationTime
+        {
+            get;
+        }
 
         /// <summary>Gets the newest filtered angular-velocity timestamp, independently of the sampling time.</summary>
         /// <value>The supplied channel's latest timestamp, or null when no timed SDK angular velocity is retained.</value>
-        public Timestamp? LatestAngularVelocityTime { get; }
+        public Timestamp? LatestAngularVelocityTime
+        {
+            get;
+        }
 
         /// <summary>Gets the representation of the observed orientation.</summary>
         /// <value>Source axes, local east/up/north or body-to-ECEF.</value>
-        public RotationSpace RotationSpace { get; }
+        public RotationSpace RotationSpace
+        {
+            get;
+        }
 
         /// <summary>Gets this input's position reference space.</summary>
-        /// <value>Cartesian for shared source axes and units, or Geographic for ECEF positions and linear motion in metres.</value>
-        public ReferenceSpace Space { get; }
+        /// <value>
+        /// Cartesian for shared source axes and units, or Geographic for ECEF positions and linear motion in metres.
+        /// </value>
+        public ReferenceSpace Space
+        {
+            get;
+        }
 
         /// <summary>Gets the configured source-to-Unity coordinate convention.</summary>
         /// <value>Source axis directions used for Cartesian input and Source rotations.</value>
-        public CoordinateSystem SourceCoordinates { get; }
+        public CoordinateSystem SourceCoordinates
+        {
+            get;
+        }
 
         /// <summary>Gets the body-axis mapping for an EarthCentered orientation.</summary>
         /// <value>The accepted right-handed body mapping, or null for other rotation representations.</value>
-        public CoordinateSystem? EarthCenteredBodyAxes { get; }
+        public CoordinateSystem? EarthCenteredBodyAxes
+        {
+            get;
+        }
 
         /// <summary>Gets the tangent basis at this channel's sampled position.</summary>
         internal GeographicBasis GeographicBasis => _geography.Get(ObservationPosition.Value, _geographicInput);
@@ -110,7 +190,8 @@ namespace Emas
         internal ExtrapolationContext(PredictionInput spatial, CoordinateSystem sourceCoordinates, Timestamp? observationTime,
             Double3? velocity, Double3? acceleration, Double3? angularVelocity, bool velocityIsEstimated,
             bool angularVelocityIsEstimated, bool angularVelocityIsWorld, Timestamp? latestVelocityTime,
-            Timestamp? latestAccelerationTime, Timestamp? latestAngularVelocityTime, PredictionCache predictions, long predictionContext)
+            Timestamp? latestAccelerationTime,
+            Timestamp? latestAngularVelocityTime, PredictionCache predictions, long predictionContext)
         {
             _history = spatial.History;
             _predictions = predictions;
@@ -146,7 +227,8 @@ namespace Emas
         /// <param name="position">Cartesian source coordinates or ECEF metres, or default when unavailable.</param>
         /// <returns>True when a sample is in the current estimation window at or before ObservationTime.</returns>
         /// <remarks>Use on the main thread during the strategy call. This reads the entity's live bounded history;
-        /// do not retain it as a snapshot. Untimed contexts have no cutoff. No interpolation, allocation or mutation occurs.</remarks>
+        /// do not retain it as a snapshot. Untimed contexts have no cutoff. No interpolation, allocation or mutation
+        /// occurs.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">Lookback is negative.</exception>
         public bool TryGetPositionSample(int lookback, out Timestamp time, out Double3 position)
         {
@@ -196,7 +278,8 @@ namespace Emas
         /// <returns>True when a rate is in the current estimation window at or before ObservationTime.</returns>
         /// <remarks>Use only during the strategy call on the main thread. World SDK samples remain ECEF even when
         /// AngularVelocity has been converted to local tangent axes. Frame changes clear the channel's history.
-        /// Untimed contexts have no cutoff. This bounded live view allocates no memory and excludes rates estimated only inside a strategy.</remarks>
+        /// Untimed contexts have no cutoff. This bounded live view allocates no memory and excludes rates estimated only inside
+        /// a strategy.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">Lookback is negative.</exception>
         public bool TryGetAngularVelocitySample(int lookback, out Timestamp time, out Double3 angularVelocity)
         {
@@ -238,12 +321,14 @@ namespace Emas
                 return spatial.Position;
             }
 
-            if (!spatial.History.OldestPositionTime.HasValue || time.Value.CompareTo(spatial.History.OldestPositionTime.Value) < 0)
+            if (!spatial.History.OldestPositionTime.HasValue
+                || time.Value.CompareTo(spatial.History.OldestPositionTime.Value) < 0)
             {
                 return null;
             }
 
-            spatial.History.SamplePosition(time.Value.ElapsedSince(spatial.History.NewestPositionTime.Value), out Double3 position);
+            spatial.History.SamplePosition(
+                time.Value.ElapsedSince(spatial.History.NewestPositionTime.Value), out Double3 position);
             return position;
         }
 
@@ -268,12 +353,14 @@ namespace Emas
                 return spatial.Rotation;
             }
 
-            if (!spatial.History.OldestRotationTime.HasValue || time.Value.CompareTo(spatial.History.OldestRotationTime.Value) < 0)
+            if (!spatial.History.OldestRotationTime.HasValue
+                || time.Value.CompareTo(spatial.History.OldestRotationTime.Value) < 0)
             {
                 return null;
             }
 
-            spatial.History.SampleRotation(time.Value.ElapsedSince(spatial.History.NewestRotationTime.Value), out Quaternion rotation);
+            spatial.History.SampleRotation(
+                time.Value.ElapsedSince(spatial.History.NewestRotationTime.Value), out Quaternion rotation);
             return rotation;
         }
     }

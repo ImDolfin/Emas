@@ -9,7 +9,9 @@ namespace Emas
         /// <summary>Invoke the binding's explicit channel-clear callback.</summary>
         Clear,
 
-        /// <summary>Release the root's readers and retain it unavailable until a new detector publication reinitializes it.</summary>
+        /// <summary>
+        /// Release the root's readers and retain it unavailable until a new detector publication reinitializes it.
+        /// </summary>
         Unavailable
     }
 }

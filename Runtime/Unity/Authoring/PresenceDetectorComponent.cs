@@ -95,7 +95,9 @@ namespace Emas
         }
 
         /// <summary>Gets the attached Anchor's Realm, or null while detached.</summary>
-        /// <remarks>Available before OnStart and through OnStop; scene reparenting retains the current attachment until reattachment.</remarks>
+        /// <remarks>
+        /// Available before OnStart and through OnStop; scene reparenting retains the current attachment until reattachment.
+        /// </remarks>
         /// <value>The realm that owns the current detector attachment, or null while detached.</value>
         public Realm Realm
         {
@@ -137,13 +139,17 @@ namespace Emas
         }
 
         /// <summary>Processes one Realm update before traits read their mapped inputs.</summary>
-        /// <remarks>Runs on Unity's main thread. An exception stops this detector and removes its population; other detectors continue.</remarks>
+        /// <remarks>
+        /// Runs on Unity's main thread. An exception stops this detector and removes its population; other detectors continue.
+        /// </remarks>
         protected virtual void OnUpdate()
         {
         }
 
         /// <summary>Releases subscriptions once per started attachment, including failed startup.</summary>
-        /// <remarks>Detach SDK callbacks here, including any captured dispatcher. Application-owned SDK clients remain application-owned.</remarks>
+        /// <remarks>
+        /// Detach SDK callbacks here, including any captured dispatcher. Application-owned SDK clients remain application-owned.
+        /// </remarks>
         protected virtual void OnStop()
         {
         }
@@ -157,11 +163,14 @@ namespace Emas
         /// <param name="source">The weakly retained SDK object or proxy; null preserves the current source.</param>
         /// <returns>The stable realm-owned presence handle for this identity.</returns>
         /// <remarks>
-        /// Complete the publication on Unity's main thread. New roots become available after successful startup or the next realm update.
+        /// Complete the publication on Unity's main thread. New roots become available after successful startup or the next
+        /// realm update.
         /// Source and capability changes rerun initialization; label and variant changes alone do not.
         /// </remarks>
         /// <exception cref="ArgumentException">The identity is invalid or a capability is null or not an interface.</exception>
-        /// <exception cref="InvalidOperationException">The detector is inactive, the identity has another owner, or its root type is incompatible.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The detector is inactive, the identity has another owner, or its root type is incompatible.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The owning anchor or realm has been disposed.</exception>
         protected Presence Detect(string entityId, Kind kind, string name = null, Variant? variant = null,
             IEnumerable<Type> capabilities = null, object source = null)
@@ -169,7 +178,9 @@ namespace Emas
             return Bridge.DetectEntity(entityId, kind, name, variant, capabilities, source);
         }
 
-        /// <summary>Marks an owned presence unavailable and removes it after the configured disappearance grace period.</summary>
+        /// <summary>
+        /// Marks an owned presence unavailable and removes it after the configured disappearance grace period.
+        /// </summary>
         /// <param name="kind">The kind of the disappeared entity.</param>
         /// <param name="entityId">The SDK entity identifier within this anchor and kind.</param>
         /// <remarks>Unknown identities and inactive registrations are ignored. Call on Unity's main thread.</remarks>
@@ -183,7 +194,8 @@ namespace Emas
         /// <param name="action">The work to execute on Unity's main thread; null is ignored.</param>
         /// <remarks>
         /// Call on Unity's main thread; this does not marshal background work. Inactive attachments ignore queued work.
-        /// The realm runs at most 256 queued actions per update. Use <see cref="CaptureDispatcher"/> for callbacks retained by an SDK.
+        /// The realm runs at most 256 queued actions per update. Use <see cref="CaptureDispatcher"/> for callbacks retained by
+        /// an SDK.
         /// </remarks>
         protected void Dispatch(Action action)
         {
@@ -192,7 +204,10 @@ namespace Emas
 
         /// <summary>Captures a dispatcher that accepts work only for the current detector attachment.</summary>
         /// <returns>A callback that queues work while this attachment is active and ignores calls after it ends.</returns>
-        /// <remarks>Capture during <see cref="OnStart"/> and invoke only on Unity's main thread; release external subscriptions in <see cref="OnStop"/>.</remarks>
+        /// <remarks>
+        /// Capture during <see cref="OnStart"/> and invoke only on Unity's main thread; release external subscriptions in
+        /// <see cref="OnStop"/>.
+        /// </remarks>
         /// <exception cref="InvalidOperationException">The detector is not active on an anchor.</exception>
         /// <exception cref="ObjectDisposedException">The owning anchor or realm has been disposed.</exception>
         protected Action<Action> CaptureDispatcher()

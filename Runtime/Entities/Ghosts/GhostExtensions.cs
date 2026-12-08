@@ -7,7 +7,9 @@ namespace Emas
     /// <summary>Provides convenience methods for reading ghost contracts.</summary>
     public static class GhostExtensions
     {
-        /// <summary>Gets a required root component contract or fails with the Ghost identity and component diagnostics.</summary>
+        /// <summary>
+        /// Gets a required root component contract or fails with the Ghost identity and component diagnostics.
+        /// </summary>
         /// <typeparam name="T">The required interface or root component class.</typeparam>
         /// <param name="ghost">The ghost to read.</param>
         /// <returns>The single matching root component.</returns>
@@ -59,7 +61,8 @@ namespace Emas
                 }
             }
 
-            string context = prefix + ": found " + matches.Count + " matching root components on GameObject '" + root.name + "'. ";
+            string context = prefix + ": found " + matches.Count
+                + " matching root components on GameObject '" + root.name + "'. ";
             // Explain which component to add for a missing match, or list the components causing duplicate matches.
             if (matches.Count == 0)
             {

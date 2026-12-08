@@ -18,13 +18,13 @@ Samples use Built-in Standard materials. For URP or HDRP, follow the [sample mat
 
 ## The five roles
 
-| Role | What it does |
-| --- | --- |
-| `Realm` | Owns tracking, updates, queries and presentation. |
-| `PresenceDetector` | Reports SDK arrivals, identity metadata and departures. |
-| `Ghost` | The entity's stable root, holding traits and behavior independently of visuals. |
-| `Trait<TData>` | Reads a mapped value and applies it to the root. |
-| `View` | An optional visual child selected by the entity's Kind and Variant. |
+| Role               | What it does                                                                    |
+| ------------------ | ------------------------------------------------------------------------------- |
+| `Realm`            | Owns tracking, updates, queries and presentation.                               |
+| `PresenceDetector` | Reports SDK arrivals, identity metadata and departures.                         |
+| `Ghost`            | The entity's stable root, holding traits and behavior independently of visuals. |
+| `Trait<TData>`     | Reads a mapped value and applies it to the root.                                |
+| `View`             | An optional visual child selected by the entity's Kind and Variant.             |
 
 A `Presence` is the stable tracking handle. Its `Key` combines Anchor ID, Kind and entity ID within a Realm. An Anchor groups detector attachments and identities.
 
@@ -69,16 +69,16 @@ Add `Spatial` to a Ghost and attach optional `ReferenceFrameSetup` components to
 
 Optional filters such as `PacketCorrection` and `Smoothing` process observations before `Extrapolation` predicts gaps. Shared `SpatialTiming` selects the target; each entity's **Prediction limit** caps its gap. Configure traits under **Ghost > Traits** and drag their **≡ grips** to order filters. Raw input remains unchanged.
 
-| Extrapolation strategy | Use |
-| --- | --- |
-| `ConstantAccelerationExtrapolation` | Default: velocity with optional linear acceleration. |
-| `ConstantVelocityExtrapolation` | Continue linear and angular velocity. |
-| `SingerExtrapolation` | Gradually decay observed acceleration during a gap. |
-| `CoordinatedTurnExtrapolation` | Rotating-body aircraft motion; optional Filter traits preprocess observations. |
-| `ConstantTurnAccelerationExtrapolation` | Continue turning while speed changes; estimate missing body acceleration from history. |
-| `ConstantTurnClimbAccelerationExtrapolation` | Accelerate through a horizontal turn while holding vertical climb rate constant. |
-| `SplineExtrapolation` | Continue cubic Bézier motion fitted to timestamped pose or velocity history. |
-| `NoExtrapolation` | Hold observations during gaps; retain buffered interpolation. |
+| Extrapolation strategy                       | Use                                                                                    |
+| -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `ConstantAccelerationExtrapolation`          | Default: velocity with optional linear acceleration.                                   |
+| `ConstantVelocityExtrapolation`              | Continue linear and angular velocity.                                                  |
+| `SingerExtrapolation`                        | Gradually decay observed acceleration during a gap.                                    |
+| `CoordinatedTurnExtrapolation`               | Rotating-body aircraft motion; optional Filter traits preprocess observations.         |
+| `ConstantTurnAccelerationExtrapolation`      | Continue turning while speed changes; estimate missing body acceleration from history. |
+| `ConstantTurnClimbAccelerationExtrapolation` | Accelerate through a horizontal turn while holding vertical climb rate constant.       |
+| `SplineExtrapolation`                        | Continue cubic Bézier motion fitted to timestamped pose or velocity history.           |
+| `NoExtrapolation`                            | Hold observations during gaps; retain buffered interpolation.                          |
 
 For example, inside an initializer where `ghost` has an authored Extrapolation trait:
 
@@ -145,11 +145,11 @@ Add it through the Ghost Inspector or `ghost.gameObject.AddComponent<PositionOff
 
 See [Migrating to 0.4](Documentation~/Migration04.md) for updated binding, reference-frame and timing APIs.
 
-| Sample | Demonstrates |
-| --- | --- |
-| [Quick start](Samples~/Minimal/README.md) | One marker, three small integration classes and authored prefabs. |
-| [Example](Samples~/Example/README.md) | Cars, reusable traits, queries and SDK replacement. |
-| [Relative world](Samples~/RelativeWorld/README.md) | WGS84 input, a moving reference, buffering and noisy motion. |
+| Sample                                                     | Demonstrates                                                            |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| [Quick start](Samples~/Minimal/README.md)                  | One marker, three small integration classes and authored prefabs.       |
+| [Example](Samples~/Example/README.md)                      | Cars, reusable traits, queries and SDK replacement.                     |
+| [Relative world](Samples~/RelativeWorld/README.md)         | WGS84 input, a moving reference, buffering and noisy motion.            |
 | [Aircraft formation](Samples~/AircraftFormation/README.md) | Aircraft turns, independent observation streams and flight instruments. |
 
 [Getting started](Documentation~/GettingStarted.md) · [API reference](Documentation~/API.md) · [Architecture](Documentation~/Architecture.md) · [Integration guidelines](Documentation~/Guidelines.md) · [Changelog](CHANGELOG.md)

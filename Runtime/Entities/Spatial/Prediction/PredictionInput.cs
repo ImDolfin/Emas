@@ -453,7 +453,8 @@ namespace Emas
                 _positionVersion++;
                 if (state.Position.HasValue && state.PositionTime.HasValue)
                 {
-                    if (_history.NewestPositionTime.HasValue && state.PositionTime.Value.CompareTo(_history.NewestPositionTime.Value) < 0)
+                    if (_history.NewestPositionTime.HasValue
+                        && state.PositionTime.Value.CompareTo(_history.NewestPositionTime.Value) < 0)
                     {
                         // A retimed estimate restarts its channel instead of mixing future history into it.
                         _history.ClearPosition();
@@ -472,7 +473,8 @@ namespace Emas
                 _rotationVersion++;
                 if (state.Rotation.HasValue && state.RotationTime.HasValue)
                 {
-                    if (_history.NewestRotationTime.HasValue && state.RotationTime.Value.CompareTo(_history.NewestRotationTime.Value) < 0)
+                    if (_history.NewestRotationTime.HasValue
+                        && state.RotationTime.Value.CompareTo(_history.NewestRotationTime.Value) < 0)
                     {
                         _history.ClearRotation();
                     }
@@ -502,7 +504,9 @@ namespace Emas
             }
 
             bool found = false;
-            for (int lookback = 0; _spatial.History.ReadPosition(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
+            for (int lookback = 0;
+                _spatial.History.ReadPosition(lookback, null, out Timestamp sampleTime, out Double3 sample);
+                lookback++)
             {
                 if (_seen[PositionChannel].HasValue && sampleTime.CompareTo(_seen[PositionChannel].Value) <= 0)
                 {
@@ -530,7 +534,9 @@ namespace Emas
             }
 
             bool found = false;
-            for (int lookback = 0; _spatial.History.ReadRotation(lookback, null, out Timestamp sampleTime, out Quaternion sample); lookback++)
+            for (int lookback = 0;
+                _spatial.History.ReadRotation(lookback, null, out Timestamp sampleTime, out Quaternion sample);
+                lookback++)
             {
                 if (_seen[RotationChannel].HasValue && sampleTime.CompareTo(_seen[RotationChannel].Value) <= 0)
                 {
@@ -558,7 +564,9 @@ namespace Emas
             }
 
             bool found = false;
-            for (int lookback = 0; _spatial.History.ReadVelocity(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
+            for (int lookback = 0;
+                _spatial.History.ReadVelocity(lookback, null, out Timestamp sampleTime, out Double3 sample);
+                lookback++)
             {
                 if (_seen[VelocityChannel].HasValue && sampleTime.CompareTo(_seen[VelocityChannel].Value) <= 0)
                 {
@@ -586,7 +594,9 @@ namespace Emas
             }
 
             bool found = false;
-            for (int lookback = 0; _spatial.History.ReadAcceleration(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
+            for (int lookback = 0;
+                _spatial.History.ReadAcceleration(lookback, null, out Timestamp sampleTime, out Double3 sample);
+                lookback++)
             {
                 if (_seen[AccelerationChannel].HasValue && sampleTime.CompareTo(_seen[AccelerationChannel].Value) <= 0)
                 {
@@ -614,7 +624,9 @@ namespace Emas
             }
 
             bool found = false;
-            for (int lookback = 0; _spatial.History.ReadAngularVelocity(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
+            for (int lookback = 0;
+                _spatial.History.ReadAngularVelocity(lookback, null, out Timestamp sampleTime, out Double3 sample);
+                lookback++)
             {
                 if (_seen[AngularVelocityChannel].HasValue && sampleTime.CompareTo(_seen[AngularVelocityChannel].Value) <= 0)
                 {

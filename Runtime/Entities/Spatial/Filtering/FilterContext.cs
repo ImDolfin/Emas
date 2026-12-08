@@ -9,27 +9,45 @@ namespace Emas
         private readonly GeographicInput _geographicInput;
         /// <summary>Gets the local processing time.</summary>
         /// <value>The injected provider's monotonic seconds, separate from the SDK sample clock.</value>
-        public double Time { get; }
+        public double Time
+        {
+            get;
+        }
 
         /// <summary>Gets elapsed processing time for this filter.</summary>
         /// <value>Nonnegative unscaled seconds; zero on the first evaluation after reset.</value>
-        public double DeltaTime { get; }
+        public double DeltaTime
+        {
+            get;
+        }
 
         /// <summary>Gets the Cartesian source coordinate convention.</summary>
         /// <value>This input's source-to-Unity axis mapping.</value>
-        public CoordinateSystem SourceCoordinates { get; }
+        public CoordinateSystem SourceCoordinates
+        {
+            get;
+        }
 
         /// <summary>Gets the orientation representation.</summary>
         /// <value>Source axes, geographic east/up/north, or body-to-ECEF.</value>
-        public RotationSpace RotationSpace { get; }
+        public RotationSpace RotationSpace
+        {
+            get;
+        }
 
         /// <summary>Gets the position reference space.</summary>
         /// <value>Cartesian source coordinates or geographic ECEF metres.</value>
-        public ReferenceSpace Space { get; }
+        public ReferenceSpace Space
+        {
+            get;
+        }
 
         /// <summary>Gets the body-axis convention for ECEF attitudes.</summary>
         /// <value>The accepted right-handed mapping, or null for other representations.</value>
-        public CoordinateSystem? EarthCenteredBodyAxes { get; }
+        public CoordinateSystem? EarthCenteredBodyAxes
+        {
+            get;
+        }
 
         /// <summary>Copies the input's rotation and time conventions before filtering.</summary>
         /// <param name="spatial">The locally owned observation source.</param>
@@ -92,7 +110,9 @@ namespace Emas
                 return SourceCoordinates.ToUnityAngularVelocity(rate);
             }
 
-            return RotationSpace == RotationSpace.EarthCentered ? EarthCenteredBodyAxes.Value.ToUnityAngularVelocity(rate) : rate;
+            return RotationSpace == RotationSpace.EarthCentered
+                ? EarthCenteredBodyAxes.Value.ToUnityAngularVelocity(rate)
+                : rate;
         }
 
         private GeographicBasis BasisAt(Double3 position)

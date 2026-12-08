@@ -87,12 +87,15 @@ namespace Emas
             FilterState output = input;
             try
             {
-                bool positionChanged = !EqualityComparer<Double3?>.Default.Equals(input.Position, _input.Position) || !EqualityComparer<Timestamp?>.Default.Equals(input.PositionTime, _input.PositionTime);
-                bool rotationChanged = !EqualityComparer<Quaternion?>.Default.Equals(input.Rotation, _input.Rotation) || !EqualityComparer<Timestamp?>.Default.Equals(input.RotationTime, _input.RotationTime);
+                bool positionChanged = !EqualityComparer<Double3?>.Default.Equals(input.Position, _input.Position)
+                    || !EqualityComparer<Timestamp?>.Default.Equals(input.PositionTime, _input.PositionTime);
+                bool rotationChanged = !EqualityComparer<Quaternion?>.Default.Equals(input.Rotation, _input.Rotation)
+                    || !EqualityComparer<Timestamp?>.Default.Equals(input.RotationTime, _input.RotationTime);
                 if (input.Position.HasValue)
                 {
                     double step = input.PositionTime.HasValue && _input.PositionTime.HasValue
-                        ? input.PositionTime.Value.ElapsedSince(_input.PositionTime.Value) : positionChanged ? context.Time - _positionChangedAt : 0;
+                        ? input.PositionTime.Value.ElapsedSince(_input.PositionTime.Value)
+                        : positionChanged ? context.Time - _positionChangedAt : 0;
                     Double3 velocity = PositionMotion(input, positionChanged, step);
                     output.Position = Position(input.Position.Value, velocity, _positionVersion + (positionChanged ? 1 : 0),
                         Math.Max(0d, step), context.Time, duration);
@@ -106,7 +109,8 @@ namespace Emas
                 if (input.Rotation.HasValue)
                 {
                     double step = input.RotationTime.HasValue && _input.RotationTime.HasValue
-                        ? input.RotationTime.Value.ElapsedSince(_input.RotationTime.Value) : rotationChanged ? context.Time - _rotationChangedAt : 0;
+                        ? input.RotationTime.Value.ElapsedSince(_input.RotationTime.Value)
+                        : rotationChanged ? context.Time - _rotationChangedAt : 0;
                     Double3 rate = RotationMotion(input, context, rotationChanged, step);
                     output.Rotation = Rotation(input.Rotation.Value, rate, _rotationVersion + (rotationChanged ? 1 : 0),
                         Math.Max(0d, step), context.Time, duration);
@@ -257,7 +261,8 @@ namespace Emas
             {
                 Quaternion continuedTarget = SpatialMath.AngularDisplacement(_targetAngularVelocity, elapsed) * _targetRotation;
                 Quaternion continued = correction * continuedTarget;
-                Double3 continuedRate = RotationCorrectionRate(u, duration) + SpatialMath.Rotate(correction, _targetAngularVelocity);
+                Double3 continuedRate = RotationCorrectionRate(u, duration)
+                    + SpatialMath.Rotate(correction, _targetAngularVelocity);
                 _rotationOffset = SpatialMath.NormalizeRotation(continued * Quaternion.Inverse(target), nameof(target));
                 // For Q = E*T, world angular velocity is omega_E + E*omega_T. Evaluate the old
                 // correction's current rotation rate so frequent packets still let its error fade away.

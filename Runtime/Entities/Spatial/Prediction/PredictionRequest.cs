@@ -10,27 +10,45 @@ namespace Emas
     {
         /// <summary>Gets observations aligned to the position's creation time.</summary>
         /// <value>Position, motion, bounded history and coordinate conventions for linear prediction.</value>
-        public ExtrapolationContext PositionContext { get; }
+        public ExtrapolationContext PositionContext
+        {
+            get;
+        }
 
         /// <summary>Gets observations aligned to the orientation's creation time.</summary>
         /// <value>Pose, motion, bounded history and coordinate conventions for angular prediction.</value>
-        public ExtrapolationContext RotationContext { get; }
+        public ExtrapolationContext RotationContext
+        {
+            get;
+        }
 
         /// <summary>Gets the sampled absolute position to predict from.</summary>
         /// <value>Cartesian source units or ECEF metres; retain it when PositionContext.Position is null.</value>
-        public Double3 Position { get; }
+        public Double3 Position
+        {
+            get;
+        }
 
         /// <summary>Gets the sampled absolute orientation to predict from.</summary>
         /// <value>A normalized quaternion in RotationContext.RotationSpace.</value>
-        public Quaternion Rotation { get; }
+        public Quaternion Rotation
+        {
+            get;
+        }
 
         /// <summary>Gets the forward interval for position.</summary>
         /// <value>Finite, nonnegative seconds, including filter-age compensation and the capped SDK packet gap.</value>
-        public double PositionSeconds { get; }
+        public double PositionSeconds
+        {
+            get;
+        }
 
         /// <summary>Gets the forward interval for orientation.</summary>
         /// <value>Finite, nonnegative seconds, already capped independently of position.</value>
-        public double RotationSeconds { get; }
+        public double RotationSeconds
+        {
+            get;
+        }
 
         /// <summary>Creates a request from independently timed channels and an interpolated base pose.</summary>
         /// <param name="positionContext">Observations aligned to position creation.</param>
@@ -60,16 +78,21 @@ namespace Emas
 
         /// <summary>Composes model offsets into a full prediction using the request's coordinate conventions.</summary>
         /// <param name="displacement">Position offset in source units or ECEF metres.</param>
-        /// <param name="rotationOffset">Angular offset in model right/up/forward axes, or world axes when AngularVelocityIsWorld is true.</param>
+        /// <param name="rotationOffset">
+        /// Angular offset in model right/up/forward axes, or world axes when AngularVelocityIsWorld is true.
+        /// </param>
         /// <param name="velocity">Predicted source-space position derivative per second.</param>
-        /// <param name="angularVelocity">Predicted angular derivative in the same basis as rotationOffset, in radians per second.</param>
+        /// <param name="angularVelocity">
+        /// Predicted angular derivative in the same basis as rotationOffset, in radians per second.
+        /// </param>
         /// <returns>An absolute predicted pose, with angular velocity converted to its quaternion's world axes.</returns>
         /// <exception cref="System.ArgumentOutOfRangeException">An offset, motion or resulting pose is invalid.</exception>
         public Prediction CreatePrediction(Double3 displacement, Quaternion rotationOffset,
             Double3 velocity = default(Double3), Double3 angularVelocity = default(Double3))
         {
             Quaternion rotation = ComposeRotation(rotationOffset);
-            return new Prediction(Position + displacement, rotation, velocity, ConvertAngularVelocity(angularVelocity, rotation));
+            return new Prediction(
+                Position + displacement, rotation, velocity, ConvertAngularVelocity(angularVelocity, rotation));
         }
 
         internal Double3 ConvertAngularVelocity(Double3 angularVelocity, Quaternion rotation)
@@ -109,7 +132,11 @@ namespace Emas
         internal Quaternion ComposeRotation(Quaternion offset)
         {
             offset = ConvertRotation(offset);
-            return SpatialMath.NormalizeRotation(RotationContext.AngularVelocityIsWorld ? offset * Rotation : Rotation * offset, nameof(offset));
+            return SpatialMath.NormalizeRotation(
+                RotationContext.AngularVelocityIsWorld
+                    ? offset * Rotation
+                    : Rotation * offset,
+                nameof(offset));
         }
     }
 }

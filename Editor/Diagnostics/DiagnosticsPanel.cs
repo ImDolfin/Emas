@@ -27,7 +27,9 @@ namespace Emas.Editor
             {
                 _selected = null;
                 _expandedErrors.Clear();
-                EditorGUILayout.HelpBox("No live Realms. Enable a configured Realm Setup in Play Mode, or create a Realm from code.", MessageType.Info);
+                EditorGUILayout.HelpBox(
+                    "No live Realms. Enable a configured Realm Setup in Play Mode, or create a Realm from code.",
+                    MessageType.Info);
                 return;
             }
 
@@ -40,7 +42,9 @@ namespace Emas.Editor
                 PoseTool.Instance.DrawControls(_selected, true);
                 if (failed > 0)
                 {
-                    EditorGUILayout.HelpBox("Detector failures need attention. Open diagnostics for context and details.", MessageType.Warning);
+                    EditorGUILayout.HelpBox(
+                        "Detector failures need attention. Open diagnostics for context and details.",
+                        MessageType.Warning);
                 }
 
                 if (GUILayout.Button("Open Emas diagnostics"))
@@ -92,7 +96,10 @@ namespace Emas.Editor
                 }
             }
 
-            selected = EditorGUILayout.Popup(new GUIContent("Realm", "Live Realms only. Inspecting never starts tracking."), selected, names);
+            selected = EditorGUILayout.Popup(
+                new GUIContent("Realm", "Live Realms only. Inspecting never starts tracking."),
+                selected,
+                names);
             _selected = realms[selected];
         }
 
@@ -120,8 +127,12 @@ namespace Emas.Editor
                 }
             }
 
-            EditorGUILayout.LabelField(anchors.Count + " anchors | " + _selected.Query().Count + " available entities", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(active + " active detectors | " + stopped + " stopped | " + failed + " errors", EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField(
+                anchors.Count + " anchors | " + _selected.Query().Count + " available entities",
+                EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(
+                active + " active detectors | " + stopped + " stopped | " + failed + " errors",
+                EditorStyles.wordWrappedMiniLabel);
             return failed;
         }
 
@@ -178,7 +189,11 @@ namespace Emas.Editor
 
             if (!any)
             {
-                EditorGUILayout.HelpBox(anchors.Count == 0 ? "This Realm has no Anchors." : "No Anchors or detectors match the filter.", MessageType.Info);
+                EditorGUILayout.HelpBox(
+                    anchors.Count == 0
+                        ? "This Realm has no Anchors."
+                        : "No Anchors or detectors match the filter.",
+                    MessageType.Info);
             }
 
             EditorGUILayout.EndScrollView();
@@ -201,10 +216,18 @@ namespace Emas.Editor
                     }
                 }
 
-                InspectorLayout.ReadOnly("Status", detector.LastError != null ? "Failed" : detector.IsActive ? "Active" : "Stopped (attached)");
+                InspectorLayout.ReadOnly(
+                    "Status",
+                    detector.LastError != null ? "Failed" : detector.IsActive ? "Active" : "Stopped (attached)");
                 InspectorLayout.ReadOnly("Available / owned", available + " / " + ghosts.Count);
-                InspectorLayout.ReadOnly("Inactivity timeout (s)", detector.InactivityTimeout.HasValue ? detector.InactivityTimeout.Value.TotalSeconds.ToString("G") : "Off");
-                InspectorLayout.ReadOnly("Disappearance grace (s)", detector.DisappearanceGracePeriod.TotalSeconds.ToString("G"));
+                InspectorLayout.ReadOnly(
+                    "Inactivity timeout (s)",
+                    detector.InactivityTimeout.HasValue
+                        ? detector.InactivityTimeout.Value.TotalSeconds.ToString("G")
+                        : "Off");
+                InspectorLayout.ReadOnly(
+                    "Disappearance grace (s)",
+                    detector.DisappearanceGracePeriod.TotalSeconds.ToString("G"));
                 if (detector.LastError != null)
                 {
                     errors.Add(detector);
@@ -226,7 +249,8 @@ namespace Emas.Editor
 
         private bool Matches(string value)
         {
-            return string.IsNullOrEmpty(_filter) || (value != null && value.IndexOf(_filter, StringComparison.OrdinalIgnoreCase) >= 0);
+            return string.IsNullOrEmpty(_filter)
+                || (value != null && value.IndexOf(_filter, StringComparison.OrdinalIgnoreCase) >= 0);
         }
     }
 }

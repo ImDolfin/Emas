@@ -29,12 +29,16 @@ namespace Emas.Editor
             InspectorLayout.Header("Realm", "One entity world. Configure Kind mappings here; attach detectors on its Anchors.");
             using (new EditorGUI.DisabledScope(running))
             {
-                using (InspectorLayout.Section("Entities", "One mapping per Kind, shared by every Anchor. Leave empty for entities without views or a custom prefab."))
+                using (InspectorLayout.Section(
+                    "Entities",
+                    "One mapping per Kind, shared by every Anchor. Leave empty for entities without views or a custom prefab."))
                 {
                     InspectorLayout.Field(serializedObject, BlueprintsProperty, "Kind mappings");
                 }
 
-                using (InspectorLayout.Section("Playback", "One timestamped position and orientation timeline for every entity and the followed reference."))
+                using (InspectorLayout.Section(
+                    "Playback",
+                    "One timestamped position and orientation timeline for every entity and the followed reference."))
                 {
                     InspectorLayout.Field(serializedObject, BufferedPlaybackProperty, "Buffered playback");
                     using (new EditorGUI.DisabledScope(!InspectorLayout.IsOn(
@@ -80,7 +84,9 @@ namespace Emas.Editor
 
         private void DrawPresentation()
         {
-            using (InspectorLayout.Section("Presentation", "Shared processing policy. Reference-frame components own placement and visibility."))
+            using (InspectorLayout.Section(
+                "Presentation",
+                "Shared processing policy. Reference-frame components own placement and visibility."))
             {
                 InspectorLayout.Field(serializedObject, AutomaticViewsProperty, "Automatic views");
                 InspectorLayout.Field(serializedObject, LimitPoseProcessingProperty, "Limit processing distance");
@@ -96,7 +102,9 @@ namespace Emas.Editor
         private static void DrawRuntime(RealmSetup setup)
         {
             Realm realm = setup.Realm;
-            using (InspectorLayout.Section("Live realm: " + setup.name, "Read-only. Presentation controls apply on the next update; reference-frame components register independently."))
+            using (InspectorLayout.Section(
+                "Live realm: " + setup.name,
+                "Read-only. Presentation controls apply on the next update; reference-frame components register independently."))
             {
                 InspectorLayout.ReadOnly("Anchors", realm.Anchors.Count.ToString());
                 InspectorLayout.ReadOnly("Available entities", realm.Query().Count.ToString());

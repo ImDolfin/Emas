@@ -34,7 +34,8 @@ namespace Emas
         internal bool HasPosition => _hasPosition;
         internal bool HasRotation => _hasRotation;
 
-        internal void Prepare(Spatial spatial, in SpatialEvaluation clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes)
+        internal void Prepare(
+            Spatial spatial, in SpatialEvaluation clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes)
         {
             Extrapolation extrapolation = spatial.Extrapolation;
             MotionProcessor processor = extrapolation != null || spatial.HasFilters ? spatial.Processor : null;
@@ -58,7 +59,8 @@ namespace Emas
                 double target = clock.PredictionTimestamp(timestamp);
                 if (spatial.PositionTime.HasValue && (interpolationDelay > 0 || clock.HasManualPrediction))
                 {
-                    spatial.History.SamplePosition(clock.OffsetFrom(spatial.PositionTime.Value, target, interpolationDelay), out position);
+                    spatial.History.SamplePosition(
+                        clock.OffsetFrom(spatial.PositionTime.Value, target, interpolationDelay), out position);
                 }
 
                 if (spatial.RotationTime.HasValue)
@@ -75,10 +77,18 @@ namespace Emas
 
             bool hasPosition = processor != null ? processor.Input.HasPosition : spatial.HasInputPosition;
             bool hasRotation = processor != null ? processor.Input.HasRotation : spatial.HasInputRotation;
-            Timestamp? positionTime = !spatial.HasInputPosition && processor != null ? processor.Input.PositionTime : spatial.PositionTime;
-            Timestamp? rotationTime = !spatial.HasInputRotation && processor != null ? processor.Input.RotationTime : spatial.RotationTime;
-            double positionReceivedTime = processor != null ? processor.Input.PositionReceivedTime : spatial.PositionReceivedTime;
-            double rotationReceivedTime = processor != null ? processor.Input.RotationReceivedTime : spatial.RotationReceivedTime;
+            Timestamp? positionTime = !spatial.HasInputPosition && processor != null
+                ? processor.Input.PositionTime
+                : spatial.PositionTime;
+            Timestamp? rotationTime = !spatial.HasInputRotation && processor != null
+                ? processor.Input.RotationTime
+                : spatial.RotationTime;
+            double positionReceivedTime = processor != null
+                ? processor.Input.PositionReceivedTime
+                : spatial.PositionReceivedTime;
+            double rotationReceivedTime = processor != null
+                ? processor.Input.RotationReceivedTime
+                : spatial.RotationReceivedTime;
             PresentationPose current = new PresentationPose(prediction.Position, prediction.Rotation);
             PresentationPose previous = _filtered;
             double elapsed = _timestamp.HasValue ? Math.Max(0d, timestamp - _timestamp.Value) : 0;

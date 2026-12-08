@@ -59,7 +59,9 @@ namespace Emas
         private readonly List<Func<IGhost, bool>> _parts;
 
         /// <summary>Gets the number of current matches.</summary>
-        /// <value>The freshly evaluated number of matching available ghosts; zero when a scoped query's Realm is disposed.</value>
+        /// <value>
+        /// The freshly evaluated number of matching available ghosts; zero when a scoped query's Realm is disposed.
+        /// </value>
         public int Count
         {
             get
@@ -101,7 +103,9 @@ namespace Emas
         {
         }
 
-        private Query(Realm realm, string partialName, string exactName, string anchorId, Kind? kind, Variant? variant, List<Func<IGhost, bool>> parts)
+        private Query(
+            Realm realm, string partialName, string exactName, string anchorId,
+            Kind? kind, Variant? variant, List<Func<IGhost, bool>> parts)
         {
             _realm = realm;
             _partialName = partialName;
@@ -113,7 +117,10 @@ namespace Emas
         }
 
         /// <summary>Creates a query across every live realm, including realms created later.</summary>
-        /// <param name="partialName">The optional case-insensitive display-name substring; null leaves names unrestricted. This does not filter entity IDs.</param>
+        /// <param name="partialName">
+        /// The optional case-insensitive display-name substring; null leaves names unrestricted. This does not filter entity
+        /// IDs.
+        /// </param>
         /// <returns>A query that evaluates all live realms.</returns>
         /// <remarks>
         /// This does not create Realm.Default. Dispose subscriptions when their consumer stops.
@@ -162,7 +169,9 @@ namespace Emas
 
         /// <summary>Pairs each matching Ghost with its unique requested root contract.</summary>
         /// <typeparam name="T">The interface or root MonoBehaviour class resolved through IGhost.TryGet.</typeparam>
-        /// <returns>A live enumerable of borrowed Ghost and component references; roots without one unique match are excluded.</returns>
+        /// <returns>
+        /// A live enumerable of borrowed Ghost and component references; roots without one unique match are excluded.
+        /// </returns>
         /// <remarks>
         /// Preserves this query's filters without changing it. Disabled root components count; children and views do not.
         /// Each GetEnumerator call captures membership and component references on Unity's main thread. Data remains live,
@@ -185,7 +194,10 @@ namespace Emas
         }
 
         /// <summary>Restricts the query to one visual variant.</summary>
-        /// <param name="variant">The case-sensitive appearance identifier; Variant.None matches unspecified appearances and does not clear this selector.</param>
+        /// <param name="variant">
+        /// The case-sensitive appearance identifier; Variant.None matches unspecified appearances and does not clear this
+        /// selector.
+        /// </param>
         /// <returns>A new query with this variant selector and all other filters retained.</returns>
         public Query WithVariant(Variant variant)
         {
@@ -195,7 +207,9 @@ namespace Emas
         /// <summary>Returns exactly one current match.</summary>
         /// <returns>The single matching ghost.</returns>
         /// <exception cref="InvalidOperationException">Thrown when the result is not exactly one ghost.</exception>
-        /// <remarks>Evaluates current matches on every call. A disposed scoped Realm has zero matches and also causes this exception.</remarks>
+        /// <remarks>
+        /// Evaluates current matches on every call. A disposed scoped Realm has zero matches and also causes this exception.
+        /// </remarks>
         public IGhost Single()
         {
             IGhost first;
@@ -261,10 +275,14 @@ namespace Emas
         }
 
         /// <summary>Subscribes to ghosts that become matches.</summary>
-        /// <param name="callback">The callback invoked once per matching membership period, including current matches; this is not a per-frame data callback.</param>
+        /// <param name="callback">
+        /// The callback invoked once per matching membership period, including current matches; this is not a per-frame data
+        /// callback.
+        /// </param>
         /// <returns>A subscription that stops future callbacks when disposed.</returns>
         /// <remarks>
-        /// Current matches may notify synchronously. Each ghost notifies once while it remains a match; recovery can notify again.
+        /// Current matches may notify synchronously. Each ghost notifies once while it remains a match; recovery can notify
+        /// again.
         /// Dispose the returned subscription when the consumer stops. Callback exceptions are logged and isolated.
         /// Within each realm, initial notifications are deferred while that realm is processing a source callback,
         /// finalizing changes or notifying another subscription.
@@ -288,7 +306,9 @@ namespace Emas
 
         /// <summary>Observes ghosts entering and leaving this query's results.</summary>
         /// <param name="onEnter">Receives each available ghost when it begins matching, including current matches.</param>
-        /// <param name="onLeave">Receives the identity when a previously reported ghost is removed, becomes unavailable or stops matching.</param>
+        /// <param name="onLeave">
+        /// Receives the identity when a previously reported ghost is removed, becomes unavailable or stops matching.
+        /// </param>
         /// <returns>A subscription that cancels both callbacks when disposed.</returns>
         /// <remarks>
         /// Initial entries follow OnAvailable scheduling. Departures precede entries at notification, including loss and
@@ -352,8 +372,13 @@ namespace Emas
         }
 
         /// <summary>Enumerates a snapshot of the available ghosts matching at the time enumeration is requested.</summary>
-        /// <returns>An enumerator over copied membership; the referenced ghosts retain live data and their own tracking lifetimes.</returns>
-        /// <remarks>Request enumeration on Unity's main thread. Re-enumerating this Query reevaluates current membership; keeping an enumerator or LINQ materialization does not freeze Ghost data.</remarks>
+        /// <returns>
+        /// An enumerator over copied membership; the referenced ghosts retain live data and their own tracking lifetimes.
+        /// </returns>
+        /// <remarks>
+        /// Request enumeration on Unity's main thread. Re-enumerating this Query reevaluates current membership; keeping an
+        /// enumerator or LINQ materialization does not freeze Ghost data.
+        /// </remarks>
         public IEnumerator<IGhost> GetEnumerator()
         {
             return Evaluate().GetEnumerator();
@@ -372,7 +397,8 @@ namespace Emas
             }
 
             // Check the simple metadata first, before searching the root's components.
-            if (_partialName != null && (ghost.Name == null || ghost.Name.IndexOf(_partialName, StringComparison.OrdinalIgnoreCase) < 0))
+            if (_partialName != null
+                && (ghost.Name == null || ghost.Name.IndexOf(_partialName, StringComparison.OrdinalIgnoreCase) < 0))
             {
                 return false;
             }
@@ -451,7 +477,9 @@ namespace Emas
             return result;
         }
 
-        private Query Copy(string partialName, string exactName, string anchorId, Kind? kind, Variant? variant, List<Func<IGhost, bool>> parts)
+        private Query Copy(
+            string partialName, string exactName, string anchorId,
+            Kind? kind, Variant? variant, List<Func<IGhost, bool>> parts)
         {
             return new Query(_realm, partialName, exactName, anchorId, kind, variant, new List<Func<IGhost, bool>>(parts));
         }
