@@ -27,10 +27,12 @@ Change the material or mesh in `MarkerView.prefab` to customize the cube. Edit t
 
 The remaining scripts show only the data integration:
 
-- `MarkerSource` derives from `PresenceDetectorComponent` and detects the permanent marker once in `OnStart`.
-- `MarkerInitializer` derives from `GhostInitializer` and binds the Ghost's position trait.
-- `MarkerPositionTrait` reads a mapped `Vector3` each realm update and applies it to the root.
+Read these three scripts in order:
+
+1. [MarkerSource](MarkerSource.cs) reports the permanent marker once in `OnStart` and supplies its simulated position.
+2. [MarkerInitializer](MarkerInitializer.cs) creates a typed reader and binds it to the authored position trait.
+3. [MarkerPositionTrait](MarkerPositionTrait.cs) applies each mapped `Vector3` in Anchor-local coordinates.
 
 Replace the simulated position reader in `MarkerSource` with a reader of your SDK proxy. This marker is always present; call `Disappear` with the kind and stable ID when a real entity departs. Call Emas on Unity's main thread.
 
-The detector supplies its `MarkerSource` component as the weak `Presence.Source`. The initializer resolves that component inside the position reader, illustrating support for Unity source objects without retaining them through the Ghost.
+The detector supplies its `MarkerSource` component as the weak `Presence.Source`. `Presence.Read` resolves that component for each read without retaining it through the Ghost. `MissingData.Retain` keeps the last pose while that weak source is unavailable. The initializer only connects data; the position trait owns its application.

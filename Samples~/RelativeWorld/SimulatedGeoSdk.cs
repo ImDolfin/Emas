@@ -5,17 +5,25 @@ using UnityEngine;
 
 namespace Emas.RelativeWorld
 {
-    /// <summary>Simulates a car driving north past stationary roadside parking.</summary>
-    /// <remarks>Capture and delivery share a simulated clock, but packets retain their original observation times.
-    /// Consumers see only complete delivered snapshots; waiting for a packet never removes the previous population.</remarks>
+    /// <summary>Captures and delivers mock geodetic readings for the cars, bird and feet.</summary>
+    /// <remarks>The last delivered snapshot stays available while packets are in transit.</remarks>
     internal sealed class SimulatedGeoSdk
     {
         private sealed class Packet
         {
+            /// <summary>The SDK time when the observations were captured, in seconds.</summary>
             internal readonly double CaptureTime;
+
+            /// <summary>The SDK time when the packet becomes available, in seconds.</summary>
             internal readonly double DeliveryTime;
+
+            /// <summary>The readings keyed by entity ID at capture time.</summary>
             internal readonly Dictionary<string, GeoPoseReading> Readings;
 
+            /// <summary>Schedules a captured snapshot for delivery.</summary>
+            /// <param name="captureTime">The observation time in seconds.</param>
+            /// <param name="deliveryTime">The delivery time in seconds.</param>
+            /// <param name="readings">The complete snapshot owned by this packet.</param>
             internal Packet(double captureTime, double deliveryTime, Dictionary<string, GeoPoseReading> readings)
             {
                 CaptureTime = captureTime;
@@ -26,39 +34,71 @@ namespace Emas.RelativeWorld
 
         private const double ParkingSpacingMeters = 80.0;
         private const double FirstParkingNorthMeters = 24.0;
+
         private const double OrbitRadiansPerSecond = Math.PI / 4.0;
+
         private const int MaximumCapturesPerAdvance = 8;
+
+        #region Simulation state
+
         private double _elapsed;
+
         private double _speedMetersPerSecond = 100.0;
         private double _speedSegmentTime;
         private double _speedSegmentNorth;
+
         private Dictionary<string, GeoPoseReading> _current = new Dictionary<string, GeoPoseReading>();
         private readonly Dictionary<string, GeoPoseReading> _releasedFeet = new Dictionary<string, GeoPoseReading>();
+
         private readonly List<Packet> _pending = new List<Packet>();
+
         private bool _birdFeetAttached = true;
+
+        #endregion
+
+        #region Packet timing and noise
+
         private bool _simulateJitterAndDelay;
         private double _captureInterval = 1.0 / 60.0;
+
         private double _delay;
         private double _delayJitter;
+
         private double _positionJitter;
         private double _yawJitter;
-        private double _nextCapture;
-        private double _lastDelivered = double.NegativeInfinity;
 
+        private double _nextCapture;
+        private double _lastDeliveredCaptureTime = double.NegativeInfinity;
+
+        #endregion
+
+        /// <summary>Gets the readings from the most recent delivered packet.</summary>
+        /// <value>One complete snapshot keyed by entity ID, empty before the first delivery.</value>
         internal IReadOnlyDictionary<string, GeoPoseReading> Current => _current;
 
+        /// <summary>Applies capture and transport settings while preserving distance travelled.</summary>
+        /// <param name="simulateJitterAndDelay">Whether to add noise and queue captures for delivery.</param>
+        /// <param name="speedKilometersPerHour">The finite, nonnegative northward speed in kilometres per hour.</param>
+        /// <param name="packetsPerSecond">The capture rate, clamped to 1–120 Hz.</param>
+        /// <param name="delay">Base delivery delay in seconds, clamped to 0–0.5.</param>
+        /// <param name="delayJitter">Delivery delay variation in seconds, clamped to 0–0.5.</param>
+        /// <param name="positionJitter">Maximum horizontal error in metres, clamped to 0–2.</param>
+        /// <param name="yawJitter">Maximum heading error in degrees, clamped to 0–5.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The speed is negative or non-finite.</exception>
         internal void Configure(bool simulateJitterAndDelay, float speedKilometersPerHour, float packetsPerSecond, float delay,
             float delayJitter, float positionJitter, float yawJitter)
         {
             if (float.IsNaN(speedKilometersPerHour) || float.IsInfinity(speedKilometersPerHour) || speedKilometersPerHour < 0f)
             {
-                throw new ArgumentOutOfRangeException(nameof(speedKilometersPerHour), "The speed must be finite and nonnegative.");
+                throw new ArgumentOutOfRangeException(
+                    nameof(speedKilometersPerHour), "The speed must be finite and nonnegative.");
             }
+
             double speed = speedKilometersPerHour / 3.6;
+
             if (_speedMetersPerSecond != speed)
             {
-                // Continue from the distance already travelled so changing speed does not move the past path.
-                // Keep poses and velocities in existing packets. Skip earlier times that were not captured.
+                // Start a new path segment. Pending packets keep the old pose and velocity.
                 _speedSegmentNorth = NorthAt(_elapsed);
                 _speedSegmentTime = _elapsed;
                 _speedMetersPerSecond = speed;
@@ -66,6 +106,7 @@ namespace Emas.RelativeWorld
             }
 
             double interval = 1.0 / Mathf.Clamp(packetsPerSecond, 1f, 120f);
+
             // Start a changed sample rate or transport mode at the current SDK time.
             if (_simulateJitterAndDelay != simulateJitterAndDelay || _captureInterval != interval)
             {
@@ -73,7 +114,6 @@ namespace Emas.RelativeWorld
                 _nextCapture = _elapsed;
             }
 
-            // Limit transport and noise settings to valid ranges. Existing samples keep their captured values.
             _simulateJitterAndDelay = simulateJitterAndDelay;
             _captureInterval = interval;
             _delay = Mathf.Clamp(delay, 0f, 0.5f);
@@ -82,6 +122,8 @@ namespace Emas.RelativeWorld
             _yawJitter = Mathf.Clamp(yawJitter, 0f, 5f);
         }
 
+        /// <summary>Publishes an attachment change immediately and clears packets still in transit.</summary>
+        /// <param name="attached">Whether the feet follow the bird or stay at their release poses.</param>
         internal void SetBirdFeetAttached(bool attached)
         {
             if (_birdFeetAttached == attached)
@@ -89,37 +131,26 @@ namespace Emas.RelativeWorld
                 return;
             }
 
-            // Advance the mock clock by one microsecond for a control event. This makes the changed pose
-            // and zero release velocity newer than the previous packet, even while manual time is paused.
+            // Give the change a fresh timestamp even while manual time is paused.
             _elapsed += 0.000001;
 
             if (!attached)
             {
-                Dictionary<string, GeoPoseReading> captured = Capture(_elapsed);
-                _releasedFeet.Clear();
-                foreach (GeoPoseReading reading in captured.Values)
-                {
-                    if (reading.Kind == GeoSource.BirdFootKind)
-                    {
-                        // Release at the current SDK pose while keeping the same IDs and absolute motion values.
-                        _releasedFeet.Add(reading.Id, new GeoPoseReading(reading.Id, reading.Label, reading.Kind,
-                            reading.Variant, reading.LatitudeDegrees, reading.LongitudeDegrees, reading.AltitudeMeters,
-                            reading.YawDegrees, reading.PitchDegrees, reading.RollDegrees,
-                            eastNorthUpVelocity: default(Double3), sampleTime: reading.SampleTime,
-                            bodyAngularVelocity: default(Double3)));
-                    }
-                }
+                SaveReleasedFeet();
             }
 
             _birdFeetAttached = attached;
-            // Apply controls immediately, even before the first delayed packet arrives.
-            // Discard queued attachment samples so an old packet cannot undo a detach or reattach.
+
+            // Old packets carry the previous attachment state.
             _pending.Clear();
             _current = Capture(_elapsed);
-            _lastDelivered = _elapsed;
+            _lastDeliveredCaptureTime = _elapsed;
             _nextCapture = _elapsed + _captureInterval;
         }
 
+        /// <summary>Advances the SDK clock and publishes the latest snapshot due for delivery.</summary>
+        /// <param name="seconds">Additional elapsed time in seconds.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The step is negative or non-finite.</exception>
         internal void Advance(double seconds)
         {
             if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0.0)
@@ -128,11 +159,11 @@ namespace Emas.RelativeWorld
             }
 
             _elapsed += seconds;
-            // Keep the last delivered set of objects until a newer complete sample arrives.
+
             if (!_simulateJitterAndDelay)
             {
                 _current = Capture(_elapsed);
-                _lastDelivered = _elapsed;
+                _lastDeliveredCaptureTime = _elapsed;
                 return;
             }
 
@@ -144,6 +175,7 @@ namespace Emas.RelativeWorld
         {
             // Skip old capture times after a pause or large time jump to avoid a long catch-up loop.
             double due = Math.Floor((_elapsed - _nextCapture) / _captureInterval) + 1.0;
+
             if (due > MaximumCapturesPerAdvance)
             {
                 _nextCapture += (due - MaximumCapturesPerAdvance) * _captureInterval;
@@ -152,6 +184,8 @@ namespace Emas.RelativeWorld
             for (int index = 0; index < MaximumCapturesPerAdvance && _nextCapture <= _elapsed; index++)
             {
                 double captureTime = _nextCapture;
+
+                // Delivery time schedules availability. The reading keeps its capture time.
                 double delay = Math.Max(0.0, _delay + _delayJitter * Noise(captureTime * 61.0 + 11.0));
                 _pending.Add(new Packet(captureTime, captureTime + delay, Capture(captureTime)));
                 _nextCapture += _captureInterval;
@@ -162,15 +196,19 @@ namespace Emas.RelativeWorld
         {
             // Packets may arrive out of order. Choose the newest capture time, regardless of list order.
             Packet newest = null;
+
             for (int index = _pending.Count - 1; index >= 0; index--)
             {
                 Packet packet = _pending[index];
+
                 if (packet.DeliveryTime <= _elapsed)
                 {
-                    if (packet.CaptureTime > _lastDelivered && (newest == null || packet.CaptureTime > newest.CaptureTime))
+                    if (packet.CaptureTime > _lastDeliveredCaptureTime
+                        && (newest == null || packet.CaptureTime > newest.CaptureTime))
                     {
                         newest = packet;
                     }
+
                     _pending.RemoveAt(index);
                 }
             }
@@ -179,13 +217,13 @@ namespace Emas.RelativeWorld
             {
                 // Replace all delivered samples and object membership together so readers see one complete set.
                 _current = newest.Readings;
-                _lastDelivered = newest.CaptureTime;
+                _lastDeliveredCaptureTime = newest.CaptureTime;
             }
 
             // Varying delay can reorder packets. Ignore old samples so they cannot restore old objects or motion.
             for (int index = _pending.Count - 1; index >= 0; index--)
             {
-                if (_pending[index].CaptureTime <= _lastDelivered)
+                if (_pending[index].CaptureTime <= _lastDeliveredCaptureTime)
                 {
                     _pending.RemoveAt(index);
                 }
@@ -200,37 +238,67 @@ namespace Emas.RelativeWorld
             Add(captured, sampleTime, "origin", "Driving origin", GeoSource.Kind, new Variant("origin"),
                 1.5, north, 0.0, new Double3(0.0, _speedMetersPerSecond, 0.0));
 
-            double orbit = sampleTime * OrbitRadiansPerSecond;
-            const double birdRollDegrees = -20.0;
-            double rollRadians = birdRollDegrees * Math.PI / 180.0;
-            // Turning while banked produces both body pitch and yaw rates. Body rates
-            // therefore differ from Euler angle rates, even with zero pitch.
-            Double3 birdAngularVelocity = new Double3(0,
-                -OrbitRadiansPerSecond * Math.Sin(rollRadians), -OrbitRadiansPerSecond * Math.Cos(rollRadians));
-            // Heading increases clockwise. The bird's negative heading rate therefore gives a positive
-            // world ENU up-axis rate. Both rates are in radians per second.
-            GeoPoseReading bird = CreateReading(sampleTime, "bird", "Circling bird", GeoSource.BirdKind, new Variant("bird"),
-                1.5 + 4.0 * Math.Cos(orbit), north + 4.0 * Math.Sin(orbit),
-                -orbit * 180.0 / Math.PI, new Double3(-4.0 * OrbitRadiansPerSecond * Math.Sin(orbit),
-                    _speedMetersPerSecond + 4.0 * OrbitRadiansPerSecond * Math.Cos(orbit), 0.0), 3.2, birdRollDegrees, birdAngularVelocity,
-                eastNorthUpAngularVelocity: new Double3(0, 0, OrbitRadiansPerSecond));
-            // Report parts before their parent to show that attachment uses an ID and can wait for the parent.
+            GeoPoseReading bird = CaptureBird(sampleTime, north);
+
+            // Report the feet first to demonstrate attachment before parent discovery.
             AddFoot(captured, "bird-left-foot", "Bird left foot", bird, new Vector3(0.02f, -0.085f, 0.09f));
             AddFoot(captured, "bird-right-foot", "Bird right foot", bird, new Vector3(0.02f, 0.085f, 0.09f));
             captured.Add(bird.Id, bird);
 
-            // Read only nearby road objects. Each parking bay keeps the same ID and pose.
+            AddParkedCars(captured, sampleTime, north);
+
+            return captured;
+        }
+
+        private GeoPoseReading CaptureBird(double sampleTime, double north)
+        {
+            double orbit = sampleTime * OrbitRadiansPerSecond;
+            const double birdRollDegrees = -20.0;
+            double rollRadians = birdRollDegrees * Math.PI / 180.0;
+
+            // A banked turn rotates around both the bird's pitch and yaw axes.
+            Double3 bodyRates = new Double3(0,
+                -OrbitRadiansPerSecond * Math.Sin(rollRadians), -OrbitRadiansPerSecond * Math.Cos(rollRadians));
+
+            // Decreasing clockwise heading gives positive rotation around ENU up.
+            Double3 worldRates = new Double3(0, 0, OrbitRadiansPerSecond);
+            Double3 velocity = new Double3(-4.0 * OrbitRadiansPerSecond * Math.Sin(orbit),
+                _speedMetersPerSecond + 4.0 * OrbitRadiansPerSecond * Math.Cos(orbit), 0.0);
+
+            return CreateReading(sampleTime, "bird", "Circling bird", GeoSource.BirdKind, new Variant("bird"),
+                1.5 + 4.0 * Math.Cos(orbit), north + 4.0 * Math.Sin(orbit), -orbit * 180.0 / Math.PI,
+                velocity, 3.2, birdRollDegrees, bodyRates, worldRates);
+        }
+
+        private void AddParkedCars(Dictionary<string, GeoPoseReading> captured, double sampleTime, double north)
+        {
+            // Select nearby bays. Each index always produces the same ID and base pose.
             long first = Math.Max(0L, (long)Math.Ceiling((north - 22.0 - FirstParkingNorthMeters) / ParkingSpacingMeters));
             long last = (long)Math.Floor((north + 38.0 - FirstParkingNorthMeters) / ParkingSpacingMeters);
+
             for (long index = first; index <= last; index++)
             {
                 bool left = index % 2 == 0;
-                Add(captured, sampleTime, "parked-" + index.ToString(CultureInfo.InvariantCulture), left ? "Parked left" : "Parked right",
-                    GeoSource.Kind, new Variant("target"), left ? -4.5 : 4.5,
+                string id = "parked-" + index.ToString(CultureInfo.InvariantCulture);
+                Add(captured, sampleTime, id, left ? "Parked left" : "Parked right", GeoSource.Kind,
+                    new Variant("target"), left ? -4.5 : 4.5,
                     FirstParkingNorthMeters + index * ParkingSpacingMeters, left ? 180.0 : 0.0, default(Double3));
             }
+        }
 
-            return captured;
+        private void SaveReleasedFeet()
+        {
+            // Capture before changing attachment state to save the feet's current absolute poses.
+            Dictionary<string, GeoPoseReading> captured = Capture(_elapsed);
+            _releasedFeet.Clear();
+
+            foreach (GeoPoseReading reading in captured.Values)
+            {
+                if (reading.Kind == GeoSource.BirdFootKind)
+                {
+                    _releasedFeet.Add(reading.Id, StationaryFoot(reading, reading.SampleTime));
+                }
+            }
         }
 
         private double NorthAt(double sampleTime)
@@ -250,23 +318,39 @@ namespace Emas.RelativeWorld
             if (!_birdFeetAttached)
             {
                 // Keep released feet at their release pose, but give each stationary sample a new timestamp.
-                GeoPoseReading released = _releasedFeet[id];
-                captured.Add(id, new GeoPoseReading(id, label, GeoSource.BirdFootKind, released.Variant,
-                    released.LatitudeDegrees, released.LongitudeDegrees, released.AltitudeMeters,
-                    released.YawDegrees, released.PitchDegrees, released.RollDegrees,
-                    eastNorthUpVelocity: default(Double3), sampleTime: bird.SampleTime,
-                    bodyAngularVelocity: default(Double3)));
+                captured.Add(id, StationaryFoot(_releasedFeet[id], bird.SampleTime));
                 return;
             }
 
-            // Supply matching absolute poses and attachment data so Emas already has the pose needed on release.
-            Vector3 local = new Vector3(bodyOffset.y, -bodyOffset.z, bodyOffset.x);
+            // Supply the absolute pose alongside the attachment so Emas can cache both.
+            GeoPosition position = AttachedFootPosition(bird, bodyOffset);
+            captured.Add(id, new GeoPoseReading(id, label, GeoSource.BirdFootKind, new Variant("foot"),
+                position.LatitudeDegrees, position.LongitudeDegrees, position.HeightMeters,
+                bird.YawDegrees, bird.PitchDegrees, bird.RollDegrees, bird.Id, bird.Kind, bodyOffset,
+                eastNorthUpVelocity: bird.EastNorthUpVelocity, sampleTime: bird.SampleTime,
+                bodyAngularVelocity: bird.BodyAngularVelocity, eastNorthUpAngularVelocity: bird.EastNorthUpAngularVelocity));
+        }
+
+        private static GeoPoseReading StationaryFoot(GeoPoseReading pose, Timestamp? sampleTime)
+        {
+            return new GeoPoseReading(pose.Id, pose.Label, pose.Kind, pose.Variant,
+                pose.LatitudeDegrees, pose.LongitudeDegrees, pose.AltitudeMeters,
+                pose.YawDegrees, pose.PitchDegrees, pose.RollDegrees,
+                eastNorthUpVelocity: default(Double3), sampleTime: sampleTime, bodyAngularVelocity: default(Double3));
+        }
+
+        private static GeoPosition AttachedFootPosition(GeoPoseReading bird, Vector3 bodyOffset)
+        {
+            Vector3 local = GeoPoseReading.ToUnityLocalOffset(bodyOffset);
+
+            // Convert heading, nose-up pitch and right-wing-down roll to Unity rotations.
             Quaternion attitude = Quaternion.AngleAxis((float)(bird.YawDegrees % 360.0), Vector3.up)
                 * Quaternion.AngleAxis(-(float)(bird.PitchDegrees % 360.0), Vector3.right)
                 * Quaternion.AngleAxis(-(float)(bird.RollDegrees % 360.0), Vector3.forward);
             Vector3 tangent = attitude * local; // East, up, north at the bird's WGS84 position.
+
+            // Rotate the tangent offset into Earth-centered axes at the bird's latitude and longitude.
             double latitude = bird.LatitudeDegrees * Math.PI / 180.0;
-            // Convert the local offset into ECEF, then find each foot's latitude, longitude and altitude.
             double longitude = bird.LongitudeDegrees * Math.PI / 180.0;
             double sinLatitude = Math.Sin(latitude);
             double cosLatitude = Math.Cos(latitude);
@@ -276,14 +360,8 @@ namespace Emas.RelativeWorld
                 -sinLongitude * tangent.x + cosLatitude * cosLongitude * tangent.y - sinLatitude * cosLongitude * tangent.z,
                 cosLongitude * tangent.x + cosLatitude * sinLongitude * tangent.y - sinLatitude * sinLongitude * tangent.z,
                 sinLatitude * tangent.y + cosLatitude * tangent.z);
-            GeoPosition position = GeoPosition.FromEarthCentered(
-                new GeoPosition(bird.LatitudeDegrees, bird.LongitudeDegrees, bird.AltitudeMeters).ToEarthCentered() + offset);
-            // Give attached parts their parent's velocity. Attachment handling adds motion from the parent's rotation.
-            captured.Add(id, new GeoPoseReading(id, label, GeoSource.BirdFootKind, new Variant("foot"),
-                position.LatitudeDegrees, position.LongitudeDegrees, position.HeightMeters,
-                bird.YawDegrees, bird.PitchDegrees, bird.RollDegrees, bird.Id, bird.Kind, bodyOffset,
-                eastNorthUpVelocity: bird.EastNorthUpVelocity, sampleTime: bird.SampleTime,
-                bodyAngularVelocity: bird.BodyAngularVelocity, eastNorthUpAngularVelocity: bird.EastNorthUpAngularVelocity));
+
+            return GeoPosition.FromEarthCentered(bird.Position.ToEarthCentered() + offset);
         }
 
         private GeoPoseReading CreateReading(double sampleTime, string id, string label, Kind kind, Variant variant,
@@ -303,6 +381,7 @@ namespace Emas.RelativeWorld
             const double flattening = 1.0 / 298.257223563;
             const double eccentricitySquared = flattening * (2.0 - flattening);
             const double radiansPerDegree = Math.PI / 180.0;
+
             // Use Earth's curvature to estimate short road offsets in the mock SDK. Emas handles projection separately.
             double sinStart = Math.Sin(startLatitude * radiansPerDegree);
             double meridianRadius = semiMajorAxis * (1.0 - eccentricitySquared)
@@ -313,15 +392,18 @@ namespace Emas.RelativeWorld
             double longitude = startLongitude + east / ((radius + roadHeight)
                 * Math.Cos(latitude * radiansPerDegree)) / radiansPerDegree;
             double altitude = roadHeight + up;
+
             return new GeoPoseReading(id, label, kind, variant, latitude, longitude, altitude, yaw, 0.0, roll,
                 eastNorthUpVelocity: velocity, sampleTime: Timestamp.FromSeconds(sampleTime),
-                bodyAngularVelocity: bodyAngularVelocity ?? default(Double3), eastNorthUpAngularVelocity: eastNorthUpAngularVelocity);
+                bodyAngularVelocity: bodyAngularVelocity ?? default(Double3),
+                eastNorthUpAngularVelocity: eastNorthUpAngularVelocity);
         }
 
         private void ApplyObservationNoise(double sampleTime, string id, ref double east, ref double north, ref double yaw)
         {
             // Use the ID and capture time to repeat the same random values without changing Unity's random state.
             double phase = sampleTime * 61.0;
+
             for (int index = 0; index < id.Length; index++)
             {
                 phase += id[index] * (index + 1);
@@ -336,6 +418,7 @@ namespace Emas.RelativeWorld
         private static double Noise(double phase)
         {
             double value = Math.Sin(phase * 12.9898 + 78.233) * 43758.5453;
+
             return 2.0 * (value - Math.Floor(value)) - 1.0;
         }
     }

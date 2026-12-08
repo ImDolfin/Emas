@@ -9,6 +9,11 @@ Import through Package Manager before opening a scene.
 | **Relative world** (`RelativeWorld/`) | `RelativeWorld.unity` | Authored `Spatial` roots and blueprint variant rows, `Double3` positions, parked-car query membership and bird-distance lookup around a driving reference |
 | **Aircraft formation** (`AircraftFormation/`) | `AircraftFormation.unity` | A Mach 1 cockpit reference, two equal-speed wingmen, combined angular maneuvers, independent capture/delivery timing, noise and live angular instruments |
 
+Start with [Quick start](Minimal/README.md) for the detector → initializer → trait flow. Then read
+[Emas sample](Example/README.md) for SDK replacement and queries. The [Relative world](RelativeWorld/README.md)
+and [Aircraft formation](AircraftFormation/README.md) guides separate their Emas integration from the simulated SDK
+and display helpers; those supporting scripts are not required application boilerplate.
+
 Imported samples appear beneath `Assets/Samples/Emas/<version>/`, in a folder matching their displayed sample name.
 
 ## Render pipeline setup

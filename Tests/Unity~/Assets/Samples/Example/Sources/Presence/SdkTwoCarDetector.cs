@@ -1,11 +1,9 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace Emas.Sample
 {
     /// <summary>Detects the same permanent car population in SDK Two.</summary>
-
     public sealed class SdkTwoCarDetector : PresenceDetector
     {
         private readonly SdkTwoVehicleFeed _feed;
@@ -54,10 +52,13 @@ namespace Emas.Sample
             switch (modelCode)
             {
                 case 0:
+
                     return CarVariants.SmallCar;
                 case 1:
+
                     return CarVariants.LargeCar;
                 default:
+
                     return CarVariants.Truck;
             }
         }

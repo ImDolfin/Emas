@@ -5,19 +5,23 @@ using UnityEngine;
 namespace Emas.Sample
 {
     /// <summary>Acts as SDK One's polling client and produces its proxy shape.</summary>
-
     public sealed class SdkOneVehicleFeed
     {
-        private readonly Dictionary<string, SdkOneVehicleProxy> _current = new Dictionary<string, SdkOneVehicleProxy>();
+        private readonly Dictionary<string, SdkOneVehicleProxy> _current =
+            new Dictionary<string, SdkOneVehicleProxy>();
 
-        /// <summary>Gets the live read-only dictionary updated by ReadVehicles, keyed by stable entity ID.</summary>
+        /// <summary>
+        /// Gets the live read-only dictionary updated by ReadVehicles, keyed by stable entity ID.
+        /// </summary>
         /// <value>A live population view whose proxy entries are replaced on each call to <see cref="ReadVehicles"/>.</value>
         public IReadOnlyDictionary<string, SdkOneVehicleProxy> Current => _current;
 
         /// <summary>Reads the current SDK One vehicle population.</summary>
         /// <param name="elapsedSeconds">Elapsed source time, in seconds.</param>
         /// <returns>The current SDK One proxies.</returns>
-        /// <remarks>Refreshes the live dictionary immediately. Enumerate the returned values before calling this method again.</remarks>
+        /// <remarks>
+        /// Refreshes the dictionary immediately. Enumerate its values before calling this method again.
+        /// </remarks>
         public IEnumerable<SdkOneVehicleProxy> ReadVehicles(float elapsedSeconds)
         {
             // Update each car under the same key so readers get its latest SDK data.

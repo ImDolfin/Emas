@@ -7,7 +7,12 @@ namespace Emas.Sample
     {
         /// <summary>Gets the last supplied position in the owning Anchor's local Unity coordinate frame.</summary>
         /// <value>The mapped source position, or the zero vector before the first reading.</value>
-        public Vector3 Position { get; private set; }
+        public Vector3 Position
+        {
+            get;
+
+            private set;
+        }
 
         /// <summary>Replaces the stored position; ApplyPosition moves the root from this contract in LateUpdate.</summary>
         /// <param name="value">Position in the owning anchor's local Unity axes.</param>

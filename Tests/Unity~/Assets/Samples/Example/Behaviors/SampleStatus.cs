@@ -10,16 +10,20 @@ namespace Emas.Sample
         [Tooltip("Tracking setup supplying the Realm observed by this display.")]
         [SerializeField]
         private RealmSetup _setup;
+
         [Tooltip("Anchor containing the cars counted by this display.")]
         [SerializeField]
         private AnchorSetup _carAnchor;
+
         [Tooltip("Car source controlled by the sample's restart and SDK replacement buttons.")]
         [SerializeField]
         private CarSource _carSource;
 
         private readonly HashSet<Key> _cars = new HashSet<Key>();
+
         private Realm _observedRealm;
         private IDisposable _carSubscription;
+
         private Query _carQuery;
         private Query _smallCarQuery;
 
@@ -47,14 +51,23 @@ namespace Emas.Sample
             // Restarting creates a new Realm. Dispose the old subscription before subscribing to the new Realm.
             StopObserving();
             _observedRealm = realm;
-            if (realm != null)
+
+            if (realm == null)
             {
-                _carQuery = realm.Query().InAnchor(_carAnchor.Id).OfKind(SampleKinds.Car)
-                    .With<I3DPosition>().With<IArticulate>();
-                // Filters return new queries, so adding a variant filter leaves the original car query unchanged.
-                _smallCarQuery = _carQuery.WithVariant(CarVariants.SmallCar);
-                _carSubscription = _carQuery.Observe(ghost => _cars.Add(ghost.Key), key => _cars.Remove(key));
+                return;
             }
+
+            _carQuery = realm.Query()
+                .InAnchor(_carAnchor.Id)
+                .OfKind(SampleKinds.Car)
+                .With<I3DPosition>()
+                .With<IArticulate>();
+
+            // Filters return new queries, so adding a variant filter leaves the original car query unchanged.
+            _smallCarQuery = _carQuery.WithVariant(CarVariants.SmallCar);
+
+            // Subscribe after saving state because existing matches may be reported immediately.
+            _carSubscription = _carQuery.Observe(ghost => _cars.Add(ghost.Key), key => _cars.Remove(key));
         }
 
         private void OnDisable()
@@ -85,6 +98,7 @@ namespace Emas.Sample
             foreach (IGhost ghost in _carQuery)
             {
                 I3DPosition position;
+
                 if (ghost.TryGet<I3DPosition>(out position))
                 {
                     Debug.Log(ghost.Key + ": " + position.Position, this);
@@ -109,6 +123,7 @@ namespace Emas.Sample
         {
             IGhost smallCar = FirstSmallCar;
             I3DPosition position;
+
             return smallCar != null && smallCar.TryGet<I3DPosition>(out position)
                 ? smallCar.Name + " at " + position.Position : "Waiting for a small car";
         }

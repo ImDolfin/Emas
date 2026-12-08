@@ -1,11 +1,8 @@
-using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace Emas.Sample
 {
     /// <summary>Captures one SDK Two vehicle observation with vector position and normalized steering.</summary>
-
     public sealed class SdkTwoVehicleProxy
     {
         /// <summary>Gets the numeric source identifier.</summary>

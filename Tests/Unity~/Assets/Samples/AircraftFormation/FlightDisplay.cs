@@ -6,31 +6,43 @@ namespace Emas.AircraftFormation
     public sealed class FlightDisplay : MonoBehaviour
     {
         [Tooltip("Tracking setup whose reference frame supplies the displayed flight data.")]
-        [SerializeField] private RealmSetup _setup;
+        [SerializeField]
+        private RealmSetup _setup;
+
         [Tooltip("Simulated SDK source used to compare observed and projected motion.")]
-        [SerializeField] private FlightSource _source;
+        [SerializeField]
+        private FlightSource _source;
+
         [Tooltip("Cockpit camera used to measure wingman bearings.")]
-        [SerializeField] private Camera _camera;
+        [SerializeField]
+        private Camera _camera;
+
         private Quaternion _previousRotation;
         private double _previousTime;
         private bool _hasPrevious;
+
         private float _angularSpeed;
 
         private void LateUpdate()
         {
             ReferenceFrame frame = _setup != null ? _setup.Realm?.ReferenceFrame : null;
             ProjectionContext context;
-            if (frame == null || !SpatialSetup.For(_setup.Realm).TryGetFrameContext(frame, out context) || !context.Source.IsAvailable)
+
+            if (frame == null || !SpatialSetup.For(_setup.Realm).TryGetFrameContext(frame, out context)
+                || !context.Source.IsAvailable)
             {
                 _hasPrevious = false;
                 return;
             }
+
             double now = Time.realtimeSinceStartupAsDouble;
+
             // Measure the displayed rotation over real time so the rate includes buffering and filters.
             if (_hasPrevious && now > _previousTime)
             {
                 _angularSpeed = Quaternion.Angle(_previousRotation, context.Source.Rotation) / (float)(now - _previousTime);
             }
+
             _previousRotation = context.Source.Rotation;
             _previousTime = now;
             _hasPrevious = true;
@@ -42,45 +54,78 @@ namespace Emas.AircraftFormation
             {
                 return;
             }
+
             Realm realm = _setup.Realm;
             ProjectionContext context = default(ProjectionContext);
             bool available = realm != null && SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out context)
                 && context.Source.IsAvailable;
+
             if (available)
             {
                 DrawHorizon(context.Source.Rotation);
             }
+
             GUI.Box(new Rect(12, 12, 450, 260), GUIContent.none);
-            // Use the same source and Realm for these controls, readouts and Scene targets.
+            DrawReadout(realm, available, context);
+            DrawReticle();
+        }
+
+        private void DrawReadout(Realm realm, bool available, ProjectionContext context)
+        {
             GUILayout.BeginArea(new Rect(24, 20, 426, 245));
             GUILayout.Label("MACH 1  /  AIRCRAFT FORMATION");
             GUILayout.Label("343 m/s (1,234.8 km/h)  |  SDK " + _source.ElapsedSeconds.ToString("F1") + " s");
+
             if (!available)
             {
                 GUILayout.Label("Waiting for independently delayed aircraft observations...");
             }
             else
             {
-                Vector3 angles = context.Source.Rotation.eulerAngles;
-                GUILayout.Label("Presented camera angular speed: " + _angularSpeed.ToString("F2") + " deg/s");
-                GUILayout.Label("Yaw " + Signed(angles.y).ToString("F1") + "   Pitch " + (-Signed(angles.x)).ToString("F1")
-                    + "   Bank " + (-Signed(angles.z)).ToString("F1") + " deg");
+                DrawAttitude(context.Source.Rotation);
                 ShowAircraft(realm, "reference");
                 ShowAircraft(realm, "left");
                 ShowAircraft(realm, "right");
             }
-            if (GUILayout.Button(_source.SimulateJitterAndDelay ? "Use clean, simultaneous observations" : "Use independent noisy, delayed observations"))
+
+            DrawControls(realm);
+            GUILayout.EndArea();
+        }
+
+        private void DrawAttitude(Quaternion rotation)
+        {
+            Vector3 angles = rotation.eulerAngles;
+            GUILayout.Label("Presented camera angular speed: " + _angularSpeed.ToString("F2") + " deg/s");
+            GUILayout.Label("Yaw " + Signed(angles.y).ToString("F1") + "   Pitch " + (-Signed(angles.x)).ToString("F1")
+                + "   Bank " + (-Signed(angles.z)).ToString("F1") + " deg");
+        }
+
+        private void DrawControls(Realm realm)
+        {
+            string button = _source.SimulateJitterAndDelay
+                ? "Use clean, simultaneous observations"
+                : "Use independent noisy, delayed observations";
+
+            if (GUILayout.Button(button))
             {
                 _source.SimulateJitterAndDelay = !_source.SimulateJitterAndDelay;
             }
-            BufferedInterpolation playback = realm != null ? SpatialSetup.For(realm).Timing.Playback as BufferedInterpolation : null;
-            if (realm != null && GUILayout.Button("Shared buffer: " + ((playback != null ? playback.Delay : 0) * 1000).ToString("F0") + " ms  (toggle 0 / 150)"))
+
+            BufferedInterpolation playback = realm != null
+                ? SpatialSetup.For(realm).Timing.Playback as BufferedInterpolation
+                : null;
+            string bufferLabel = "Shared buffer: " + ((playback != null ? playback.Delay : 0) * 1000).ToString("F0")
+                + " ms  (toggle 0 / 150)";
+
+            if (realm != null && GUILayout.Button(bufferLabel))
             {
                 SpatialSetup.For(realm).Timing.Playback = playback != null ? null : new BufferedInterpolation(0.15f);
             }
-            GUILayout.EndArea();
+        }
 
-            // Draw the sight separately, then restore shared GUI settings for other scripts.
+        private static void DrawReticle()
+        {
+            // Restore the shared GUI color after drawing the cockpit sight.
             GUI.color = new Color(0.4f, 1, 0.75f);
             GUI.DrawTexture(new Rect(Screen.width * 0.5f - 12, Screen.height * 0.5f, 24, 1), Texture2D.whiteTexture);
             GUI.DrawTexture(new Rect(Screen.width * 0.5f, Screen.height * 0.5f - 12, 1, 24), Texture2D.whiteTexture);
@@ -94,11 +139,13 @@ namespace Emas.AircraftFormation
                 GUILayout.Label(id + ": waiting for packet");
                 return;
             }
+
             Ghost ghost = (Ghost)entity;
             Spatial spatial = ghost.GetRequired<Spatial>();
             double age = spatial.PositionTime.HasValue
                 ? _source.ElapsedSeconds - spatial.PositionTime.Value.ElapsedSince(new Timestamp(0, 0)) : 0;
             string text = id + " capture age " + (age * 1000).ToString("F0") + " ms";
+
             if (id != "reference" && spatial.IsInRange)
             {
                 // Measure direction from the camera so it includes reference motion and the playback delay.
@@ -107,6 +154,7 @@ namespace Emas.AircraftFormation
                 float elevation = Mathf.Atan2(local.y, new Vector2(local.x, local.z).magnitude) * Mathf.Rad2Deg;
                 text += "   bearing " + azimuth.ToString("F1") + " / " + elevation.ToString("F1") + " deg";
             }
+
             GUILayout.Label(text);
         }
 
@@ -126,6 +174,7 @@ namespace Emas.AircraftFormation
             Vector2 start = new Vector2(0, leftY);
             Vector2 end = new Vector2(Screen.width, rightY);
             Matrix4x4 previous = GUI.matrix;
+
             // Rotate the strip onto the horizon, then restore rotation for the rest of the overlay.
             GUI.color = new Color(0.4f, 1, 0.75f, 0.6f);
             GUIUtility.RotateAroundPivot(Mathf.Atan2(end.y - start.y, end.x - start.x) * Mathf.Rad2Deg, start);

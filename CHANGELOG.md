@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Simplify sample integration, simulation and display code. Add focused comments, README reading paths and clear field
+  groups with attributes above declarations.
 - Reuse coherent input packets, motion-fitting windows and matching channel contexts during filtered prediction.
 - Reduce warmed spatial update allocations and prediction overhead. Reuse phase snapshots, source captures and tangent bases, avoid boxed nullable comparisons, and reduce repeated numeric validation, angular integration and callback state copies. Preserve live frame edits and component replacement.
 - Organize Runtime, Editor inspectors and package tests into descriptive feature subdirectories. Keep Unity script GUIDs, public APIs and module dependency rules unchanged; update source links and module ownership paths.

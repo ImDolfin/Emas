@@ -6,7 +6,7 @@ namespace Emas.AircraftFormation
     [RequireComponent(typeof(Spatial))]
     public sealed class FlightPoseTrait : Trait<FlightReading>
     {
-        /// <summary>Stores captured pose and SDK motion at the original observation time, before shared reference projection.</summary>
+        /// <summary>Stores captured pose and SDK motion at its original time, before shared reference projection.</summary>
         /// <param name="data">One immutable reading in Cartesian metres and Unity quaternion axes.</param>
         public override void Apply(FlightReading data)
         {

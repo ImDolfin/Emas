@@ -20,8 +20,10 @@ namespace Emas.Sample
         {
             PositionTrait position = root.GetRequired<PositionTrait>();
             ArticulationTrait articulation = root.GetRequired<ArticulationTrait>();
+
             // Capture one value packet per read pass without retaining either SDK's mutable proxy.
             Reader<(Vector3 Position, float Steering)> packet;
+
             if (presence.Source is SdkTwoVehicleFeed)
             {
                 packet = presence.Read<SdkTwoVehicleFeed, (Vector3 Position, float Steering)>(ReadSdkTwo);
@@ -38,18 +40,21 @@ namespace Emas.Sample
         private static ReadResult<(Vector3 Position, float Steering)> ReadSdkOne(SdkOneVehicleFeed source, Key key)
         {
             SdkOneVehicleProxy proxy;
+
             if (!source.Current.TryGetValue(key.EntityId, out proxy))
             {
                 return ReadResult<(Vector3 Position, float Steering)>.Unavailable;
             }
 
             Vector3 position = new Vector3(proxy.PositionX, proxy.PositionY, proxy.PositionZ);
+
             return ReadResult<(Vector3 Position, float Steering)>.FromValue((position, proxy.Steering));
         }
 
         private static ReadResult<(Vector3 Position, float Steering)> ReadSdkTwo(SdkTwoVehicleFeed source, Key key)
         {
             SdkTwoVehicleProxy proxy;
+
             if (!source.Current.TryGetValue(key.EntityId, out proxy))
             {
                 return ReadResult<(Vector3 Position, float Steering)>.Unavailable;

@@ -1,11 +1,6 @@
-using System;
-using System.Collections.Generic;
-using UnityEngine;
-
 namespace Emas.Sample
 {
     /// <summary>Named appearances defined by the application assembly.</summary>
-
     public static class CarVariants
     {
         /// <summary>Identifies the small car appearance.</summary>

@@ -2,6 +2,10 @@
 
 These assets use Built-in Standard materials. Convert imported materials for [URP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@14.0/manual/features/rp-converter.html) or [HDRP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@14.0/manual/Render-Pipeline-Wizard.html#project-migration-quick-links) before running this sample.
 
+## Read the code
+
+Start with `FlightSource`: its detector lifecycle owns the SDK clock, manual stepping, capture schedules, seeded noise and packet delivery. `FlightMotion` defines the shared path; `FlightReading` carries each captured observation; `FlightPoseTrait` stores it with its capture timestamp. `FlightInitializer` connects each detected aircraft to its reader, and `FlightDisplay` shows the presented frame and capture ages.
+
 Open `AircraftFormation.unity` and press Play. The camera sits at the reference aircraft's origin, looking forward. Two independently tracked aircraft fly ahead: orange on the left, cyan on the right. All three follow the same repeatable, multi-frequency heading, pitch and bank maneuvers at **343 m/s (1,234.8 km/h)**. This sample uses that fixed speed as its Mach 1 reference; it does not model atmospheric sound speed or aircraft dynamics.
 
 The camera remains at Unity `(0, 0, 0)` with identity rotation. **Tracking / Reference Frame** targets the colocated Realm and follows `aircraft-formation / flight.aircraft / reference`, cancelling its full presented attitude. The resulting wingman motion, green level-horizon line and fixed central reticle let you evaluate the camera's angular motion in the aircraft frame. The overlay reports presented angular speed in degrees per real second, yaw/pitch/bank, each aircraft's capture age, and wingman azimuth/elevation in degrees. Capture age is SDK elapsed time minus the latest delivered observation time; it is distinct from buffered presentation latency. Angular speed is a frame-to-frame magnitude and includes measurement jitter.

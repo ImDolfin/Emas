@@ -8,21 +8,20 @@ namespace Emas.RelativeWorld
     {
         /// <summary>Attaches by parent identity, including before discovery, or resumes cached absolute placement.</summary>
         /// <param name="value">A non-null SDK snapshot, including optional parent identity and local body offset.</param>
-        /// <remarks>The parent is resolved in the same Anchor as this Ghost. Detaching resumes the independently supplied absolute pose.</remarks>
+        /// <remarks>The parent shares this Ghost's Anchor. Detaching resumes the supplied absolute pose.</remarks>
         public override void Apply(GeoPoseReading value)
         {
             Spatial spatial = Ghost.GetRequired<Spatial>();
+
             if (value.ParentId == null)
             {
                 spatial.Detach();
+                return;
             }
-            else
-            {
-                // Convert forward/right/down into Unity local axes. Emas finds the parent later using its ID.
-                Key parent = new Key(Ghost.Key.AnchorId, value.ParentKind, value.ParentId);
-                Vector3 offset = value.BodyOffset;
-                spatial.Attach(parent, new Vector3(offset.y, -offset.z, offset.x));
-            }
+
+            // Emas resolves the full parent Key once the parent becomes available.
+            Key parent = new Key(Ghost.Key.AnchorId, value.ParentKind, value.ParentId);
+            spatial.Attach(parent, GeoPoseReading.ToUnityLocalOffset(value.BodyOffset));
         }
     }
 }

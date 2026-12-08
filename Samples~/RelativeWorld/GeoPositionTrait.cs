@@ -11,8 +11,7 @@ namespace Emas.RelativeWorld
         /// <remarks>Re-reading a held timestamp leaves Spatial's existing observation unchanged.</remarks>
         public override void Apply(GeoPoseReading value)
         {
-            Ghost.GetRequired<Spatial>().SetGeographicPosition(
-                new GeoPosition(value.LatitudeDegrees, value.LongitudeDegrees, value.AltitudeMeters), value.SampleTime);
+            Ghost.GetRequired<Spatial>().SetGeographicPosition(value.Position, value.SampleTime);
         }
     }
 }
