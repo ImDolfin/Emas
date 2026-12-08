@@ -279,7 +279,7 @@ Negative sample-to-target intervals are labelled **buffered**; intervals beyond 
 
 `ManeuverTimeConstant` is a positive duration in seconds, default 1. Acceleration follows `a(t) = a(0)*exp(-t/tau)`; after tau, about 37% remains. Smaller tau approaches constant velocity; larger tau approaches constant acceleration. Velocity is integrated, not damped toward zero. Missing acceleration gives constant velocity.
 
-This is a deterministic mean trajectory, with no estimator or process noise. It does not enable packet correction. Assign a new instance to blend a setting change; editing an existing instance takes effect directly. [Implementation](../Runtime/Entities/SingerExtrapolation.cs).
+This is a deterministic mean trajectory, with no estimator or process noise. It does not enable packet correction. Assign a new instance to blend a setting change; editing an existing instance takes effect directly. [Implementation](../Runtime/Entities/Spatial/Prediction/Strategies/SingerExtrapolation.cs).
 
 ### Spline prediction
 
@@ -295,7 +295,7 @@ Supplied SDK velocities take priority over pose-derived motion. Their own timest
 
 Pose-derived rotation fits quaternion-log offsets around the newest orientation, then maps the predicted offset back to a unit quaternion. Source, geographic and ECEF orientations retain their body-axis conventions. The fit stops at a shortest-arc branch jump instead of treating angle wrapping as acceleration. Supplied angular rates use their own histories and the selected body/world composition. Changing axes use bounded quaternion integration; collinear rates integrate directly. Supplied zero angular velocity holds orientation.
 
-Select **Spline** in the strategy selector, or assign it through code. There are no extra settings or built-in packet corrections. The existing projected time, prediction cap and optional Smoothing trait still apply. Cubic continuation suits short gaps with smoothly changing motion; noisy samples or abrupt stops can produce overshoot over longer gaps. [Implementation](../Runtime/Entities/SplineExtrapolation.cs).
+Select **Spline** in the strategy selector, or assign it through code. There are no extra settings or built-in packet corrections. The existing projected time, prediction cap and optional Smoothing trait still apply. Cubic continuation suits short gaps with smoothly changing motion; noisy samples or abrupt stops can produce overshoot over longer gaps. [Implementation](../Runtime/Entities/Spatial/Prediction/Strategies/SplineExtrapolation.cs).
 
 ### Aircraft body-frame dead reckoning and coordinated turns
 
@@ -307,7 +307,7 @@ When SDK velocity is missing, the strategy reconstructs the current velocity fro
 
 Acceleration must be **gravity-free inertial acceleration**. The model derives `aBody = inverse(R)*aWorld - cross(omegaBody,vBody)`, avoiding duplicate centripetal acceleration. Missing acceleration means constant body velocity; supplied inertial zero is different.
 
-Supplied/estimated rates, including zero, override the optional bank fallback. Otherwise it estimates steady coordinated turn rate `Gravity*tan(bank)/horizontalSpeed`. This assumes negligible sideslip/wind and uses ground speed. It declines near-zero speed, nearly vertical heading and bank magnitudes of 85 degrees or more. Gravity must match the distance unit; the default 9.80665 assumes metres. [Implementation](../Runtime/Entities/CoordinatedTurnExtrapolation.cs).
+Supplied/estimated rates, including zero, override the optional bank fallback. Otherwise it estimates steady coordinated turn rate `Gravity*tan(bank)/horizontalSpeed`. This assumes negligible sideslip/wind and uses ground speed. It declines near-zero speed, nearly vertical heading and bank magnitudes of 85 degrees or more. Gravity must match the distance unit; the default 9.80665 assumes metres. [Implementation](../Runtime/Entities/Spatial/Prediction/Strategies/CoordinatedTurnExtrapolation.cs).
 
 Packet correction is authored separately through the PacketCorrection filter. It is available to all strategies.
 
@@ -325,7 +325,7 @@ Fits use up to eight samples in 0.25 seconds, retaining the minimum needed for s
 
 Sparse or ill-conditioned history falls back to Coordinated Turn. Missing attitude uses Constant Acceleration's world-space prediction. Acceleration alone cannot invent velocity. Presentation and clock resets discard old fits, while immutable strategy instances may be shared. The existing projected time, prediction cap and optional Smoothing trait apply.
 
-CTA retains the optional bank-derived turn fallback. PacketCorrection is a separate filter. Gravity remains available through code and serialization, hidden in the Inspector. [Implementation](../Runtime/Entities/ConstantTurnAccelerationExtrapolation.cs).
+CTA retains the optional bank-derived turn fallback. PacketCorrection is a separate filter. Gravity remains available through code and serialization, hidden in the Inspector. [Implementation](../Runtime/Entities/Spatial/Prediction/Strategies/ConstantTurnAccelerationExtrapolation.cs).
 
 ### Constant Turn, Climb and Acceleration (CTCA)
 
@@ -341,7 +341,7 @@ Horizontal turn rate uses the heading change implied by available angular motion
 
 Attitude retains full body/world angular prediction. When angular motion is unavailable, inferred course motion can advance yaw while retaining the observed bank and pitch. Roll and pitch do not rotate the separate climb velocity into lateral motion. Fits use at most eight eligible observations from a short window, with bounded course refinement. Sparse input lowers the estimate order; acceleration alone cannot invent velocity. Current SDK motion, estimator resets, shared projected time and prediction caps retain their existing contracts.
 
-PacketCorrection and Smoothing run before this strategy when authored on the Ghost. Gravity stays available through code and serialization, hidden in the Inspector. [Implementation](../Runtime/Entities/ConstantTurnClimbAccelerationExtrapolation.cs).
+PacketCorrection and Smoothing run before this strategy when authored on the Ghost. Gravity stays available through code and serialization, hidden in the Inspector. [Implementation](../Runtime/Entities/Spatial/Prediction/Strategies/ConstantTurnClimbAccelerationExtrapolation.cs).
 
 ## Supply SDK motion
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Organize Runtime, Editor inspectors and package tests into descriptive feature subdirectories. Keep Unity script GUIDs, public APIs and module dependency rules unchanged; update source links and module ownership paths.
+
 ## 0.4.0
 
 - Enforce declared Core, Spatial, Time and SharedValues module contracts using Unity's resolved compiler inputs, copied-value checks and assembly ownership rules. Add metadata validation and positive/negative boundary controls to normal local and CI verification; report Editor and Player coverage separately.

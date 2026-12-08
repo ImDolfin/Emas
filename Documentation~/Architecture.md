@@ -26,16 +26,16 @@ A `ManifestationBlueprint` maps one Kind to a root prefab, named view variants a
 | --- | --- | --- |
 | Coordination | [Realm](../Runtime/Realm.cs) | Public facade, update order, mutation/failure boundaries and dispatch. |
 | Detection | [Anchor](../Runtime/Tracking/Anchor.cs), [PresenceDetector](../Runtime/Tracking/PresenceDetector.cs) | Attach, start, update, stop and replace application detectors. |
-| Entity lifetime | [Population](../Runtime/Tracking/Population.cs) | Root creation, initializers, trait reads, availability, expiry, handover and cleanup. |
-| Identity | [IdentityMap](../Runtime/Tracking/IdentityMap.cs), [Record](../Runtime/Tracking/Record.cs) | One current record per Key; reject stale object lifetimes. |
+| Entity lifetime | [Population](../Runtime/Tracking/Population/Population.cs) | Root creation, initializers, trait reads, availability, expiry, handover and cleanup. |
+| Identity | [IdentityMap](../Runtime/Tracking/Population/IdentityMap.cs), [Record](../Runtime/Tracking/Population/Record.cs) | One current record per Key; reject stale object lifetimes. |
 | Queries | [Query](../Runtime/Queries/Query.cs), [Subscriptions](../Runtime/Queries/Subscriptions.cs) | Immutable selection descriptions and membership notifications. |
 | Views | [ViewManager](../Runtime/Views/ViewManager.cs) | Persist requests, resolve appearances, bind views and contain presentation failures. |
-| Projection | [SpatialRuntime](../Runtime/Unity/Spatial/SpatialRuntime.cs), [ReferenceFrame](../Runtime/Unity/Spatial/ReferenceFrame.cs) | One manager per active frame; local frame composition, one shared presentation target and parent-first final world writes. |
-| Pose input | [Spatial](../Runtime/Entities/Spatial.cs), [PoseData](../Runtime/Unity/PoseData.cs), [PoseHistory](../Runtime/Unity/PoseHistory.cs) | Validate and retain independent raw channels, ordering and playback history. |
-| Pose presentation | [PosePresenter](../Runtime/Unity/PosePresenter.cs) | Compose buffered playback, bounded prediction, packet correction, filtering and live-setting transitions before projection. |
-| Motion presentation | [Extrapolation](../Runtime/Entities/Extrapolation.cs), [Smoothing](../Runtime/Entities/Smoothing.cs) | Bound prediction and independently filter position/rotation error. Strategies provide gap algorithms; state belongs to each root. |
-| Presentation state | [PacketSmoother](../Runtime/Unity/PacketSmoother.cs), [PresentationTuning](../Runtime/Unity/PresentationTuning.cs), [PresentationSuppression](../Runtime/Unity/PresentationSuppression.cs) | Packet correction, live-setting transitions and owned renderer/collider suppression. |
-| Unity setup | [RealmSetup](../Runtime/Unity/RealmSetup.cs), [AnchorSetup](../Runtime/Unity/AnchorSetup.cs) | Own scene-configured Realms and attach their detectors/initializers. |
+| Projection | [SpatialRuntime](../Runtime/Unity/Spatial/SpatialRuntime.cs), [ReferenceFrame](../Runtime/Unity/Spatial/Frames/ReferenceFrame.cs) | One manager per active frame; local frame composition, one shared presentation target and parent-first final world writes. |
+| Pose input | [Spatial](../Runtime/Entities/Spatial/Spatial.cs), [PoseData](../Runtime/Entities/Spatial/Input/PoseData.cs), [PoseHistory](../Runtime/Entities/Spatial/Input/PoseHistory.cs) | Validate and retain independent raw channels, ordering and playback history. |
+| Pose presentation | [PosePresenter](../Runtime/Entities/Spatial/Presentation/PosePresenter.cs) | Compose buffered playback, bounded prediction, packet correction, filtering and live-setting transitions before projection. |
+| Motion presentation | [Extrapolation](../Runtime/Entities/Spatial/Prediction/Extrapolation.cs), [Smoothing](../Runtime/Entities/Spatial/Filtering/Smoothing.cs) | Bound prediction and independently filter position/rotation error. Strategies provide gap algorithms; state belongs to each root. |
+| Presentation state | [PacketSmoother](../Runtime/Entities/Spatial/Filtering/PacketSmoother.cs), [PresentationTuning](../Runtime/Entities/Spatial/Presentation/PresentationTuning.cs), [PresentationSuppression](../Runtime/Entities/Spatial/Presentation/PresentationSuppression.cs) | Packet correction, live-setting transitions and owned renderer/collider suppression. |
+| Unity setup | [RealmSetup](../Runtime/Unity/Authoring/RealmSetup.cs), [AnchorSetup](../Runtime/Unity/Authoring/AnchorSetup.cs) | Own scene-configured Realms and attach their detectors/initializers. |
 
 Runtime has no Editor, sample or SDK assembly dependency. Editor tooling references Runtime. Samples are application assemblies. Public runtime types share the `Emas` namespace; editor APIs use `Emas.Editor`. Package code targets C# 8.
 
@@ -51,7 +51,7 @@ additional module permissions.
 | Core | `Runtime/`, except the explicit owners below | Tracking, Ghost/trait processing, queries, views and Unity integration. Applications use `Realm`, `Anchor`, `Presence`, `Ghost`, traits and setup components. |
 | Spatial | `Runtime/Unity/Spatial/` | Independent frame registration, conversion and shared playback selection. Offers `SpatialRuntime`, `ReferenceFrame`, `FrameRegistration`, `SpatialTiming`, source/playback ports and copied projection descriptors. |
 | Time | `Runtime/Unity/Time/` | Monotonic/UTC time through `ITimeSource` and `UnityTimeSource`. |
-| SharedValues | Exact files declared in the manifest | `Axis`, `CoordinateSystem`, `Double3`, `GeoPosition`, `RotationSpace`, `Timestamp`, `ReferenceSpace`, `TimestampClock` and focused geographic/math helpers. Owns no tracking or spatial runtime handles. |
+| SharedValues | `Runtime/Entities/Coordinates/` and `Runtime/Entities/Time/` | Coordinate conventions, numeric/geographic values and timestamp values. Owns no tracking or spatial runtime handles. |
 
 ```mermaid
 flowchart LR
@@ -153,4 +153,29 @@ Inspector edits use Unity serialization for Undo and prefab overrides. Delayed m
 
 ## Repository layout
 
-`Runtime/Entities`, `Tracking`, `Queries`, `Views` and `Unity` group the responsibilities above. `Editor/` contains inspectors and diagnostics. Package tests mirror runtime responsibilities; `Tests/Unity~` is the runnable validation project. `Samples~/` contains four independent examples. See [Validation](Validation.md) for coverage and execution.
+Keep related public types and their implementation together. The main entry points remain `Runtime/Realm.cs`,
+`Runtime/Entities/Spatial/Spatial.cs` and `Runtime/Unity/Spatial/SpatialRuntime.cs`.
+
+| Directory | Responsibility |
+| --- | --- |
+| `Entities/Ghosts`, `Identity`, `Traits`, `Bindings` | Root lifecycle/access, entity identity, trait extension and source readers. |
+| `Entities/Coordinates`, `Time` | The SharedValues module's coordinate/math and timestamp contracts. |
+| `Entities/Spatial/Input` | Accepted pose/motion observations, geographic input caches and history. |
+| `Entities/Spatial/Filtering` | Observation filters and their smoothing/correction state. |
+| `Entities/Spatial/Prediction`, `Prediction/Strategies` | Per-root processing, prediction requests and motion algorithms. |
+| `Entities/Spatial/Presentation` | Presented poses, live-setting transitions and renderer/collider suppression. |
+| `Tracking/Population` | Tracked records, identity lookup and validated Kind definitions. |
+| `Views/Blueprints` | Blueprint authoring, appearance snapshots and mapping storage. |
+| `Unity/Authoring`, `Lifecycle` | Scene setup components, automatic default updates and deferred scene changes. |
+| `Unity/Composition`, `Composition/Spatial` | Core-owned phase wiring and tracking adapters implementing Spatial ports. |
+| `Unity/Spatial/Frames`, `Projection`, `Sources`, `Timing` | Independent frame registration/graph, copied conversions, source contracts and aligned timing. Playback strategies live under `Timing/Playback`. |
+| `Unity/Time` | The Time module's clock provider API and Unity adapter. |
+
+`Entities/Spatial` belongs to Core and processes one root's input. `Unity/Spatial` belongs to Spatial and composes
+frames through its designated contracts. Moving a file into either directory does not grant additional dependency
+permission; [modules.json](../Tools~/Architecture/modules.json) declares ownership and permitted access.
+
+Editor inspectors are grouped under `Inspectors/Authoring`, `Ghosts` and `Spatial`; diagnostics retain their own
+feature directory. Package tests mirror the Runtime responsibilities. Shared test helpers use descriptive groups
+under `Tests/Runtime/Support`. `Tests/Unity~` remains the runnable validation project and `Samples~/` contains the
+four examples. See [Validation](Validation.md) for test setup and contract coverage.

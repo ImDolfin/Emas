@@ -60,19 +60,8 @@
     },
     {
       "name": "SharedValues",
-      "roots": [],
-      "files": [
-        "Runtime/Entities/Axis.cs",
-        "Runtime/Entities/CoordinateSystem.cs",
-        "Runtime/Entities/Double3.cs",
-        "Runtime/Entities/GeoPosition.cs",
-        "Runtime/Entities/RotationSpace.cs",
-        "Runtime/Entities/Timestamp.cs",
-        "Runtime/Tracking/ReferenceSpace.cs",
-        "Runtime/Tracking/TimestampClock.cs",
-        "Runtime/Unity/GeographicBasis.cs",
-        "Runtime/Unity/SpatialMath.cs"
-      ],
+      "roots": ["Runtime/Entities/Coordinates", "Runtime/Entities/Time"],
+      "files": [],
       "allows": [],
       "exports": [
         "Emas.Axis",
