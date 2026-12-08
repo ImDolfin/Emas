@@ -258,9 +258,12 @@ namespace Emas.Tests
 
         /// <summary>Changing angular axes integrate in body or world order instead of using a single averaged rotation vector.</summary>
         /// <param name="world">True to supply ECEF world rates; false to supply model body rates.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void AngularAcceleration_IntegratesChangingAxesInTheSelectedFrame(bool world)
+        /// <param name="small">True to check the small-angle noncommuting path against numerical integration.</param>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void AngularAcceleration_IntegratesChangingAxesInTheSelectedFrame(bool world, bool small)
         {
             GeoPosition origin = new GeoPosition(52, 13, 1000);
             ReferenceFrame frame = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
@@ -269,8 +272,8 @@ namespace Emas.Tests
             Quaternion observed = Quaternion.Euler(20, 30, 40);
             spatial.SetEarthCenteredPosition(origin.ToEarthCentered(), Stamp(0.2d));
             spatial.SetEarthCenteredRotation(observed, CoordinateSystem.NorthEastDown, Stamp(0.2d));
-            Double3 endpointRate = new Double3(2, 1, 1.5);
-            Double3 acceleration = new Double3(8, -4, 6);
+            Double3 endpointRate = small ? new Double3(0.1, 0.05, 0.075) : new Double3(2, 1, 1.5);
+            Double3 acceleration = small ? new Double3(8e-6, -4e-6, 6e-6) : new Double3(8, -4, 6);
             foreach (double time in new[] { 0d, 0.05d, 0.1d, 0.15d, 0.2d })
             {
                 Double3 rate = endpointRate + acceleration * (time - 0.2d);
@@ -291,6 +294,12 @@ namespace Emas.Tests
             Quaternion increment = world
                 ? new Quaternion(0.5959129153f, 0.0307934963f, 0.5080088183f, 0.6211816147f)
                 : new Quaternion(0.6545440819f, 0.0307934963f, 0.4298339296f, 0.6211816147f);
+            if (small)
+            {
+                increment = world
+                    ? new Quaternion(0.01999790173f, 0.00999863170f, 0.01499842963f, 0.9996375135f)
+                    : new Quaternion(0.01999790493f, 0.00999863170f, 0.01499842536f, 0.9996375135f);
+            }
             ReferenceFrame bodyAxes = new ReferenceFrame { Position = default(Double3), Coordinates = CoordinateSystem.NorthEastDown };
             Quaternion raw = world ? increment * observed : observed * ProjectionTestValues.Manual(bodyAxes).ToSimulationRotation(increment);
             Quaternion expected = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(raw, CoordinateSystem.NorthEastDown);

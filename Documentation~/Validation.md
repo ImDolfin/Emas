@@ -115,3 +115,7 @@ trajectories when playback precedes the oldest retained sample.
 Keep coverage focused on distinct contracts and meaningful failure/recovery boundaries. Strengthen existing scenarios when possible. Avoid private helpers, trivial constants, redundant permutations and removed implementation behavior. Imported-sample consistency checks are required.
 
 Observation-filter coverage checks component ordering, custom protected Process extensions, separate filtered fitting history, pose-only filter age compensation, angular frame changes with independent timestamps, invalid-estimate recovery and attached/distant bypasses. Packet-correction coverage checks inferred motion with timed batches and untimed streams at the automatic target, supplied zero-rate priority, isolated pose corrections and estimator reset. Prefab serialization covers the independent PacketCorrection duration.
+
+Player allocation coverage checks warmed fresh and held geographic observations with bound traits, smoothing and active prediction. It calibrates the `GC.Alloc` recorder with an empty operation and a known allocation before requiring zero events. Editor allocation counts are outside this contract. The estimated-turn correction test uses an injected 90 Hz clock and retains its angular error limits.
+
+Packet-filter coverage retains channel order and values across complete packets, queued batches and SDK writes from filter callbacks.

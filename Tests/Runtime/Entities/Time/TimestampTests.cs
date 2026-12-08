@@ -25,6 +25,8 @@ namespace Emas.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => Timestamp.FromSeconds(double.PositiveInfinity));
             Assert.That(new Timestamp(long.MaxValue, 0).ElapsedSince(new Timestamp(long.MinValue, 0)),
                 Is.GreaterThan(0), "Extremely separated clocks do not overflow integer subtraction.");
+            Assert.That(new Timestamp(long.MinValue, 999999999U).CompareTo(new Timestamp(long.MaxValue, 0)), Is.LessThan(0));
+            Assert.That(new Timestamp(long.MaxValue, 0).CompareTo(new Timestamp(long.MinValue, 999999999U)), Is.GreaterThan(0));
         }
     }
 }

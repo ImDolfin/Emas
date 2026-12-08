@@ -33,14 +33,6 @@ namespace Emas
         /// <value>The revision checked again immediately before writing.</value>
         internal long SourceVersion { get; }
 
-        /// <summary>Gets the composed raw-observation position.</summary>
-        /// <value>The cached observed pose used by passive diagnostics.</value>
-        internal Double3 ObservedPosition { get; }
-
-        /// <summary>Gets the composed raw-observation orientation.</summary>
-        /// <value>The passive observed attitude at the captured reference.</value>
-        internal Quaternion ObservedRotation { get; }
-
         /// <summary>Creates a completed presentation result.</summary>
         /// <param name="position">The composed world position.</param>
         /// <param name="rotation">The composed world orientation.</param>
@@ -48,11 +40,9 @@ namespace Emas
         /// <param name="hasRotation">Whether orientation is available.</param>
         /// <param name="visible">Whether the pose is presentable.</param>
         /// <param name="sourceVersion">The sampled ownership revision.</param>
-        /// <param name="observedPosition">The separately composed raw observation.</param>
-        /// <param name="observedRotation">The separately composed raw attitude, or the final attitude.</param>
         /// <param name="observationVisible">Whether the observation permits retaining presentation history.</param>
         internal SpatialResult(Double3 position, Quaternion rotation, bool hasPosition, bool hasRotation,
-            bool visible, long sourceVersion, Double3 observedPosition, Quaternion? observedRotation = null, bool observationVisible = true)
+            bool visible, long sourceVersion, bool observationVisible = true)
         {
             Position = position;
             Rotation = rotation;
@@ -61,8 +51,6 @@ namespace Emas
             Visible = visible;
             ObservationVisible = observationVisible;
             SourceVersion = sourceVersion;
-            ObservedPosition = observedPosition;
-            ObservedRotation = observedRotation ?? rotation;
         }
     }
 }

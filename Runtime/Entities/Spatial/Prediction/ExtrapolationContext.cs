@@ -16,6 +16,8 @@ namespace Emas
         private readonly PoseHistory _history;
         private readonly PredictionCache _predictions;
         private readonly long _predictionContext;
+        private readonly GeographicPoint _geography;
+        private readonly GeographicInput _geographicInput;
 
         /// <summary>Gets the latest accepted source position.</summary>
         /// <value>Cartesian source distance units or ECEF metres; null before position input.</value>
@@ -103,7 +105,7 @@ namespace Emas
         public CoordinateSystem? EarthCenteredBodyAxes { get; }
 
         /// <summary>Gets the tangent basis at this channel's sampled position.</summary>
-        internal GeographicBasis GeographicBasis => new GeographicBasis(GeoPosition.FromEarthCentered(ObservationPosition.Value));
+        internal GeographicBasis GeographicBasis => _geography.Get(ObservationPosition.Value, _geographicInput);
 
         internal ExtrapolationContext(PredictionInput spatial, CoordinateSystem sourceCoordinates, Timestamp? observationTime,
             Double3? velocity, Double3? acceleration, Double3? angularVelocity, bool velocityIsEstimated,
@@ -120,6 +122,8 @@ namespace Emas
             RotationTime = spatial.RotationTime;
             ObservationTime = observationTime;
             ObservationPosition = SamplePosition(spatial, observationTime);
+            _geography = spatial.Spatial.GeographyFor(ObservationPosition.GetValueOrDefault());
+            _geographicInput = spatial.Spatial.Geographic;
             ObservationRotation = SampleRotation(spatial, observationTime);
             Velocity = velocity;
             Acceleration = acceleration;

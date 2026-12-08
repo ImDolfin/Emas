@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Emas
@@ -30,16 +31,27 @@ namespace Emas
             return NormalizeRotation(yaw * pitch * roll, "rotation");
         }
 
+        /// <summary>Checks an ordered finite double without converting it to its bit representation.</summary>
+        /// <param name="value">The value to check.</param>
+        /// <returns>False for NaN and either infinity; true for every finite double.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool IsFinite(double value)
         {
-            return !double.IsNaN(value) && !double.IsInfinity(value);
+            // Ordered comparisons reject NaN and both infinities without Mono's bit-conversion helpers.
+            return value > double.NegativeInfinity && value < double.PositiveInfinity;
         }
 
+        /// <summary>Checks that all float vector coordinates are finite.</summary>
+        /// <param name="value">The vector to check.</param>
+        /// <returns>True when all three coordinates are finite.</returns>
         internal static bool IsFinite(Vector3 value)
         {
             return IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
         }
 
+        /// <summary>Checks that all double vector coordinates are finite.</summary>
+        /// <param name="value">The vector to check, including deserialized input.</param>
+        /// <returns>True when all three coordinates are finite.</returns>
         internal static bool IsFinite(Double3 value)
         {
             return IsFinite(value.X) && IsFinite(value.Y) && IsFinite(value.Z);
@@ -100,22 +112,36 @@ namespace Emas
 
         internal static Quaternion AngularDisplacement(Double3 angularVelocity, double seconds)
         {
-            double largest = Math.Max(Math.Abs(angularVelocity.X), Math.Max(Math.Abs(angularVelocity.Y), Math.Abs(angularVelocity.Z)));
+            return AngularDisplacement(angularVelocity.X, angularVelocity.Y, angularVelocity.Z, seconds);
+        }
+
+        /// <summary>Integrates a finite angular-rate vector without constructing temporary validated vectors.</summary>
+        /// <param name="x">The X rate in radians per second.</param>
+        /// <param name="y">The Y rate in radians per second.</param>
+        /// <param name="z">The Z rate in radians per second.</param>
+        /// <param name="seconds">The integration interval in seconds.</param>
+        /// <returns>The equivalent axis-angle quaternion.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">The angular displacement is not finite.</exception>
+        internal static Quaternion AngularDisplacement(double x, double y, double z, double seconds)
+        {
+            double largest = Math.Max(Math.Abs(x), Math.Max(Math.Abs(y), Math.Abs(z)));
             if (largest == 0 || seconds == 0)
             {
                 return Quaternion.identity;
             }
 
             // Scaling before taking the norm avoids squaring extreme but finite SDK rates.
-            Double3 scaled = new Double3(angularVelocity.X / largest, angularVelocity.Y / largest, angularVelocity.Z / largest);
-            double length = Math.Sqrt(scaled.X * scaled.X + scaled.Y * scaled.Y + scaled.Z * scaled.Z);
+            double scaledX = x / largest;
+            double scaledY = y / largest;
+            double scaledZ = z / largest;
+            double length = Math.Sqrt(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
             double radians = largest * seconds * length;
             if (!IsFinite(radians))
             {
-                throw new ArgumentOutOfRangeException(nameof(angularVelocity), "The angular displacement must be finite.");
+                throw new ArgumentOutOfRangeException("angularVelocity", "The angular displacement must be finite.");
             }
 
-            Vector3 axis = new Vector3((float)(scaled.X / length), (float)(scaled.Y / length), (float)(scaled.Z / length));
+            Vector3 axis = new Vector3((float)(scaledX / length), (float)(scaledY / length), (float)(scaledZ / length));
             return Quaternion.AngleAxis((float)((radians % (2d * Math.PI)) * 180d / Math.PI), axis);
         }
 

@@ -182,6 +182,22 @@ namespace Emas.Tests
             public Timestamp UtcTime => new Timestamp(1800000100, 0);
         }
 
+        private sealed class SimulatedTimeSource : ITimeSource
+        {
+            /// <summary>Gets or sets the simulated elapsed time in seconds.</summary>
+            public double ElapsedTime { get; set; }
+
+            /// <summary>Gets UTC paired with the simulated elapsed time.</summary>
+            public Timestamp UtcTime
+            {
+                get
+                {
+                    Timestamp elapsed = Timestamp.FromSeconds(ElapsedTime);
+                    return new Timestamp(1800000000 + elapsed.Seconds, elapsed.Nanoseconds);
+                }
+            }
+        }
+
         private static readonly Kind SpatialKind = new Kind("spatial.entity");
         private readonly List<UnityEngine.Object> _assets = new List<UnityEngine.Object>();
         private Realm _realm;
@@ -3299,50 +3315,54 @@ namespace Emas.Tests
         }
 
         /// <summary>Pose-derived angular motion converges during steady turns while attitude corrections still pass through the half-life filter.</summary>
-        /// <returns>An iterator that supplies delayed Unix poses without SDK angular rates.</returns>
-        [UnityTest]
-        public IEnumerator Smoothing_EstimatedAngularMotionRetainsCorrectionFiltering()
+        [Test]
+        public void Smoothing_EstimatedAngularMotionRetainsCorrectionFiltering()
         {
-            Spatial reference = _source.Publish("estimated turn").gameObject.AddComponent<Spatial>();
-            Extrapolation prediction = reference.gameObject.AddComponent<Extrapolation>();
-            prediction.MaximumExtrapolation = 0.3f;
-            Smoothing smoothing = reference.gameObject.AddComponent<Smoothing>();
-            smoothing.RotationHalfLife = 0.2f;
-            _realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(_realm, reference.GetComponent<Ghost>().Key) };
-            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
-            double started = Time.realtimeSinceStartupAsDouble;
-            DateTime utcStarted = DateTime.UtcNow;
-            double worstSteadyError = 0;
-            double correction = 0;
-            double elapsed;
-            do
+            SimulatedTimeSource clock = new SimulatedTimeSource();
+            Timestamp epoch = clock.UtcTime;
+            using (Realm realm = new Realm(clock))
             {
-                elapsed = Time.realtimeSinceStartupAsDouble - started;
-                double captured = elapsed - 0.06d;
-                Timestamp stamp = UnixTime(utcStarted.AddSeconds(captured));
-                reference.SetCartesianPosition(default(Double3), stamp);
-                reference.SetSourceRotation(Quaternion.AngleAxis((float)(90d * captured + (elapsed > 1.3d ? 5 : 0)), Vector3.forward), stamp);
-                _realm.Update();
-                double projected = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
-                double angle = Quaternion.Angle(ProjectionTestValues.Source(_realm).Rotation, Quaternion.AngleAxis((float)(90d * projected), Vector3.forward));
-                if (elapsed > 1.1d && elapsed < 1.3d)
+                TestSource source = new TestSource();
+                realm.GetOrCreateAnchor("estimated-turn", source);
+                Spatial reference = source.Publish("estimated turn").gameObject.AddComponent<Spatial>();
+                Extrapolation prediction = reference.gameObject.AddComponent<Extrapolation>();
+                prediction.MaximumExtrapolation = 0.3f;
+                Smoothing smoothing = reference.gameObject.AddComponent<Smoothing>();
+                smoothing.RotationHalfLife = 0.2f;
+                realm.ReferenceFrame = new ReferenceFrame { Source = SpatialSetup.Source(realm, reference.GetComponent<Ghost>().Key) };
+                SpatialSetup.For(realm).Timing.ClockReference = realm.ReferenceFrame.Source;
+                double worstSteadyError = 0;
+                double correction = 0;
+                // Fixed 90 Hz packets keep the correction assertion independent of Player frame scheduling.
+                for (int step = 0; step < 144; step++)
                 {
-                    worstSteadyError = Math.Max(worstSteadyError, angle);
+                    double elapsed = step / 90d;
+                    double captured = elapsed - 0.06d;
+                    clock.ElapsedTime = captured;
+                    Timestamp stamp = clock.UtcTime;
+                    clock.ElapsedTime = elapsed;
+                    reference.SetCartesianPosition(default(Double3), stamp);
+                    reference.SetSourceRotation(Quaternion.AngleAxis((float)(90d * captured + (elapsed > 1.3d ? 5 : 0)), Vector3.forward), stamp);
+                    realm.Update();
+                    double projected = SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(epoch);
+                    double angle = Quaternion.Angle(ProjectionTestValues.Source(realm).Rotation, Quaternion.AngleAxis((float)(90d * projected), Vector3.forward));
+                    if (elapsed > 1.1d && elapsed < 1.3d)
+                    {
+                        worstSteadyError = Math.Max(worstSteadyError, angle);
+                    }
+                    if (elapsed > 1.36d)
+                    {
+                        correction = angle;
+                        break;
+                    }
                 }
-                if (elapsed > 1.36d)
-                {
-                    correction = angle;
-                    break;
-                }
-                yield return new WaitForSecondsRealtime(1f / 90f);
-            }
-            while (elapsed < 1.6d);
 
-            TestContext.WriteLine("Estimated Unix turn; zero manual lead: steady error=" + worstSteadyError
-                + " deg; accepted 5-degree correction after 60 ms=" + correction + " deg");
-            Assert.That(worstSteadyError, Is.LessThan(0.35d));
-            Assert.That(correction, Is.GreaterThan(0.1d).And.LessThan(4.5d),
-                "Estimating rates from noisy poses must not bypass angular correction filtering.");
+                TestContext.WriteLine("Estimated Unix turn; zero manual lead: steady error=" + worstSteadyError
+                    + " deg; accepted 5-degree correction after 60 ms=" + correction + " deg");
+                Assert.That(worstSteadyError, Is.LessThan(0.35d));
+                Assert.That(correction, Is.GreaterThan(0.1d).And.LessThan(4.5d),
+                    "Estimating rates from noisy poses must not bypass angular correction filtering.");
+            }
         }
 
         /// <summary>All moving strategies apply requested forward time during a constant bank with uniform packet latency, count known age once, and respect buffering, caps and disabling.</summary>

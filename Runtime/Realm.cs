@@ -12,6 +12,14 @@ namespace Emas
     /// </remarks>
     public sealed class Realm : IDisposable
     {
+        private sealed class PhaseBuffer
+        {
+            /// <summary>Stores roots for one synchronous phase notification.</summary>
+            internal readonly List<TrackedRoot> Roots = new List<TrackedRoot>();
+            /// <summary>Stores the callbacks present when the notification started.</summary>
+            internal readonly List<Action<RealmPhaseContext>> Callbacks = new List<Action<RealmPhaseContext>>();
+        }
+
         private sealed class PhaseSubscription : IDisposable
         {
             private Realm _owner;
@@ -64,6 +72,7 @@ namespace Emas
         private readonly ViewManager _views;
         private readonly ITimeSource _timeSource;
         private readonly List<Action<RealmPhaseContext>> _phases = new List<Action<RealmPhaseContext>>();
+        private readonly Stack<PhaseBuffer> _phaseBuffers = new Stack<PhaseBuffer>();
         private double _phaseElapsedTime;
         private Timestamp _phaseUtcTime;
         private ReferenceFrame _referenceFrame;
@@ -637,6 +646,17 @@ namespace Emas
             }
         }
 
+        /// <summary>Copies live Anchor membership into a locally owned reusable buffer.</summary>
+        /// <param name="destination">The buffer to clear and fill on Unity's main thread.</param>
+        internal void CopyAnchors(List<Anchor> destination)
+        {
+            destination.Clear();
+            if (!_disposed)
+            {
+                destination.AddRange(_anchors.Values);
+            }
+        }
+
         /// <summary>Registers a local composition callback at ordered completion boundaries.</summary>
         /// <param name="callback">The completion callback.</param>
         /// <returns>A subscription that removes only this callback.</returns>
@@ -1107,16 +1127,27 @@ namespace Emas
                 _phaseElapsedTime = _timeSource.ElapsedTime;
                 _phaseUtcTime = _timeSource.UtcTime;
             }
-            List<TrackedRoot> roots = new List<TrackedRoot>(records.Count);
-            for (int index = 0; index < records.Count; index++)
+            // Nested notifications borrow a different buffer so callbacks retain their membership snapshot.
+            PhaseBuffer buffer = _phaseBuffers.Count > 0 ? _phaseBuffers.Pop() : new PhaseBuffer();
+            try
             {
-                roots.Add(new TrackedRoot(this, records[index]));
+                for (int index = 0; index < records.Count; index++)
+                {
+                    buffer.Roots.Add(new TrackedRoot(this, records[index]));
+                }
+                buffer.Callbacks.AddRange(_phases);
+                RealmPhaseContext context = new RealmPhaseContext(phase, buffer.Roots, _phaseElapsedTime,
+                    _phaseUtcTime, requested != null ? new TrackedRoot(this, requested) : default(TrackedRoot), useCaptured);
+                foreach (Action<RealmPhaseContext> callback in buffer.Callbacks)
+                {
+                    callback(context);
+                }
             }
-            RealmPhaseContext context = new RealmPhaseContext(phase, roots, _phaseElapsedTime,
-                _phaseUtcTime, requested != null ? new TrackedRoot(this, requested) : default(TrackedRoot), useCaptured);
-            foreach (Action<RealmPhaseContext> callback in _phases.ToArray())
+            finally
             {
-                callback(context);
+                buffer.Roots.Clear();
+                buffer.Callbacks.Clear();
+                _phaseBuffers.Push(buffer);
             }
         }
 

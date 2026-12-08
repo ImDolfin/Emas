@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Emas
@@ -32,21 +33,12 @@ namespace Emas
         /// <param name="y">The finite Y coordinate in the same units as X.</param>
         /// <param name="z">The finite Z coordinate in the same units as X.</param>
         /// <exception cref="ArgumentOutOfRangeException">A coordinate is NaN or infinite.</exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Double3(double x, double y, double z)
         {
-            if (!SpatialMath.IsFinite(x))
+            if (!SpatialMath.IsFinite(x) || !SpatialMath.IsFinite(y) || !SpatialMath.IsFinite(z))
             {
-                throw new ArgumentOutOfRangeException(nameof(x), "A coordinate must be finite.");
-            }
-
-            if (!SpatialMath.IsFinite(y))
-            {
-                throw new ArgumentOutOfRangeException(nameof(y), "A coordinate must be finite.");
-            }
-
-            if (!SpatialMath.IsFinite(z))
-            {
-                throw new ArgumentOutOfRangeException(nameof(z), "A coordinate must be finite.");
+                ThrowNonfiniteCoordinate(x, y, z);
             }
 
             _x = x;
@@ -170,6 +162,13 @@ namespace Emas
         public override string ToString()
         {
             return string.Format(CultureInfo.InvariantCulture, "({0:R}, {1:R}, {2:R})", _x, _y, _z);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowNonfiniteCoordinate(double x, double y, double z)
+        {
+            string parameter = !SpatialMath.IsFinite(x) ? nameof(x) : !SpatialMath.IsFinite(y) ? nameof(y) : nameof(z);
+            throw new ArgumentOutOfRangeException(parameter, "A coordinate must be finite.");
         }
     }
 }

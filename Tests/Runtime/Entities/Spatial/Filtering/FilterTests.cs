@@ -215,6 +215,10 @@ namespace Emas.Tests
         private sealed class Capture : Filter
         {
             internal readonly Dictionary<Timestamp, FilterState> Samples = new Dictionary<Timestamp, FilterState>();
+            /// <summary>Stores processing order, including repeated held-input calls.</summary>
+            internal readonly List<Timestamp> Times = new List<Timestamp>();
+            /// <summary>Runs a one-shot SDK-style callback during processing.</summary>
+            internal Action Processing;
 
             /// <summary>Records the observation estimates visible to the next filter.</summary>
             /// <param name="input">The preceding filter's corrected observations.</param>
@@ -225,7 +229,11 @@ namespace Emas.Tests
                 if (input.PositionTime.HasValue)
                 {
                     Samples[input.PositionTime.Value] = input;
+                    Times.Add(input.PositionTime.Value);
                 }
+                Action processing = Processing;
+                Processing = null;
+                processing?.Invoke();
                 return input;
             }
         }
@@ -525,6 +533,37 @@ namespace Emas.Tests
             Assert.That(firstOffset.Calls, Is.Zero);
             Assert.That(firstModel.Calls, Is.Zero);
             Assert.That(first.transform.position.x, Is.EqualTo(11).Within(0.0001f));
+        }
+
+        /// <summary>Complete packets, queued batches and SDK writes from filter callbacks retain observation order.
+        /// Held input still advances filters.</summary>
+        [Test]
+        public void Filters_ReplayPacketsPublishedDuringProcessingWithoutDroppingChannels()
+        {
+            Spatial spatial = Create("coherent packets", out _);
+            Capture capture = spatial.gameObject.AddComponent<Capture>();
+            for (int index = 0; index < 3; index++)
+            {
+                PublishCompletePacket(spatial, index);
+                _realm.Update();
+            }
+
+            // This packet arrives after input collection and must survive the next ordinary packet.
+            capture.Processing = () => PublishCompletePacket(spatial, 4);
+            PublishCompletePacket(spatial, 3);
+            _realm.Update();
+            PublishCompletePacket(spatial, 5);
+            _realm.Update();
+
+            PublishCompletePacket(spatial, 6);
+            PublishCompletePacket(spatial, 7);
+            _realm.Update();
+            AssertCompletePackets(capture, 8);
+
+            _realm.Update();
+            Assert.That(capture.Times.Count, Is.EqualTo(9));
+            Assert.That(capture.Times[8], Is.EqualTo(capture.Times[7]));
+            Assert.That(_source.LastError, Is.Null);
         }
 
         /// <summary>Live processing observes filters and prediction components added, disabled or replaced after earlier projections.</summary>
@@ -879,6 +918,35 @@ namespace Emas.Tests
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.2f;
             extrapolation.MaximumExtrapolation = 1;
             return spatial;
+        }
+
+        private static void PublishCompletePacket(Spatial spatial, int index)
+        {
+            Timestamp time = new Timestamp(1000, (uint)(index * 100000000));
+            spatial.SetCartesianPosition(new Double3(index, 0, 0), time);
+            spatial.SetSourceRotation(Quaternion.AngleAxis(index, Vector3.up), time);
+            spatial.SetCartesianVelocity(new Double3(index + 1, 0, 0), time);
+            spatial.SetCartesianAcceleration(new Double3(index * 0.1, 0, 0), time);
+            spatial.SetBodyAngularVelocity(new Double3(0, (index + 1) * 0.1, 0), CoordinateSystem.Unity, time);
+        }
+
+        private static void AssertCompletePackets(Capture capture, int count)
+        {
+            Assert.That(capture.Times.Count, Is.EqualTo(count));
+            for (int index = 0; index < count; index++)
+            {
+                Timestamp time = new Timestamp(1000, (uint)(index * 100000000));
+                Assert.That(capture.Times[index], Is.EqualTo(time));
+                FilterState sample = capture.Samples[time];
+                Assert.That(sample.Position.Value.X, Is.EqualTo(index));
+                Assert.That(sample.Velocity.Value.X, Is.EqualTo(index + 1));
+                Assert.That(sample.Acceleration.Value.X, Is.EqualTo(index * 0.1));
+                Assert.That(sample.AngularVelocity.Value.Y, Is.EqualTo((index + 1) * 0.1));
+                Assert.That(sample.RotationTime, Is.EqualTo(time));
+                Assert.That(sample.VelocityTime, Is.EqualTo(time));
+                Assert.That(sample.AccelerationTime, Is.EqualTo(time));
+                Assert.That(sample.AngularVelocityTime, Is.EqualTo(time));
+            }
         }
     }
 }

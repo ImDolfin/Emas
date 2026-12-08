@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using UnityEngine;
 
@@ -24,13 +25,25 @@ namespace Emas
 
         private readonly Spatial _spatial;
 
-        internal Prediction Trajectory { get; private set; }
+        internal Prediction Trajectory
+        {
+            get; private set;
+        }
 
-        internal double PositionOffset { get; private set; }
+        internal double PositionOffset
+        {
+            get; private set;
+        }
 
-        internal double RotationOffset { get; private set; }
+        internal double RotationOffset
+        {
+            get; private set;
+        }
 
-        internal PredictionInput Input { get; }
+        internal PredictionInput Input
+        {
+            get;
+        }
 
         private MotionData Motion => Input.Motion;
 
@@ -75,7 +88,7 @@ namespace Emas
             ObservePosition(Input);
         }
 
-        internal Prediction Predict(SpatialEvaluation clock, double timestamp, CoordinateSystem sourceAxes,
+        internal Prediction Predict(in SpatialEvaluation clock, double timestamp, CoordinateSystem sourceAxes,
             PresentationSettings settings, out Double3 observation)
         {
             PredictionInput spatial = Input;
@@ -123,8 +136,12 @@ namespace Emas
             // Returning from a filter's older estimate to that observation time must not spend the gap budget.
             double positionSeconds = spatial.HasPosition ? Math.Max(0d, Math.Min(positionOffset, limit + positionFilterAge)) : 0;
             double rotationSeconds = spatial.HasRotation ? Math.Max(0d, Math.Min(rotationOffset, limit + rotationFilterAge)) : 0;
-            ExtrapolationContext positionContext = CreateContext(spatial, sourceAxes, spatial.PositionTime);
-            ExtrapolationContext rotationContext = CreateContext(spatial, sourceAxes, spatial.RotationTime);
+            Timestamp? positionCreation = spatial.PositionTime;
+            Timestamp? rotationCreation = spatial.RotationTime;
+            ExtrapolationContext positionContext = CreateContext(spatial, sourceAxes, positionCreation);
+            ExtrapolationContext rotationContext = EqualityComparer<Timestamp?>.Default
+                .Equals(positionCreation, rotationCreation)
+                ? positionContext : CreateContext(spatial, sourceAxes, rotationCreation);
             PredictionRequest request = new PredictionRequest(positionContext, rotationContext, position, rotation, positionSeconds, rotationSeconds);
             Prediction prediction = new Prediction(position, rotation);
             if (limit > 0 && (spatial.HasPosition || spatial.HasRotation))
@@ -169,12 +186,12 @@ namespace Emas
                 && _context.SourceCoordinates.Right == sourceAxes.Right
                 && _context.SourceCoordinates.Up == sourceAxes.Up
                 && _context.SourceCoordinates.Forward == sourceAxes.Forward;
-            if (sameInputs && Nullable.Equals(_context.ObservationTime, observationTime))
+            if (sameInputs && EqualityComparer<Timestamp?>.Default.Equals(_context.ObservationTime, observationTime))
             {
                 return _context;
             }
 
-            if (sameInputs && _hasAlternateContext && Nullable.Equals(_alternateContext.ObservationTime, observationTime))
+            if (sameInputs && _hasAlternateContext && EqualityComparer<Timestamp?>.Default.Equals(_alternateContext.ObservationTime, observationTime))
             {
                 return _alternateContext;
             }

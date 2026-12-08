@@ -5,6 +5,14 @@ namespace Emas
     /// <summary>Provides guarded local access to tracking state without exporting a Record.</summary>
     internal readonly struct TrackedRoot
     {
+        /// <summary>Reads per-call state without copying large spatial values into a closure or delegate call.</summary>
+        /// <typeparam name="TState">The invocation state.</typeparam>
+        /// <typeparam name="TResult">The callback result.</typeparam>
+        /// <param name="root">The current tracked root.</param>
+        /// <param name="state">The state borrowed for this invocation.</param>
+        /// <returns>The callback result.</returns>
+        internal delegate TResult Callback<TState, TResult>(Ghost root, in TState state);
+
         private readonly Realm _realm;
         private readonly Record _record;
 
@@ -38,12 +46,15 @@ namespace Emas
         }
 
         /// <summary>Runs application processing under this entity's failure and ownership boundary.</summary>
+        /// <typeparam name="TState">The per-call state passed without capturing a delegate.</typeparam>
         /// <typeparam name="TResult">The copied result type.</typeparam>
+        /// <param name="state">The state used only by this invocation.</param>
         /// <param name="callback">The root callback to evaluate.</param>
         /// <param name="result">The callback result on success.</param>
         /// <param name="operation">The failure context.</param>
         /// <returns>True when the same ownership remains live after the callback.</returns>
-        internal bool TryInvoke<TResult>(Func<Ghost, TResult> callback, out TResult result, string operation)
+        internal bool TryInvoke<TState, TResult>(in TState state, Callback<TState, TResult> callback,
+            out TResult result, string operation)
         {
             result = default(TResult);
             if (!IsCurrent)
@@ -56,7 +67,7 @@ namespace Emas
             _realm.BeginEntityCallback();
             try
             {
-                result = callback(_record.Ghost);
+                result = callback(_record.Ghost, in state);
                 return IsCurrent && _record.Owner == owner && _record.RegistrationGeneration == generation
                     && _record.OwnershipVersion == ownership;
             }

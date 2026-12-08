@@ -1,13 +1,16 @@
 namespace Emas
 {
-    // A tangent basis is a pure function of an ECEF point. Cache it independently of
-    // observation timing, so packet resets never keep stale clock or filter state.
-    internal struct GeographicPoint
+    /// <summary>Caches a pure tangent basis independently of observation timing and processing state.</summary>
+    internal sealed class GeographicPoint
     {
         private bool _hasValue;
         private Double3 _position;
         private GeographicBasis _basis;
 
+        /// <summary>Gets the tangent basis for an ECEF point, reusing an accepted geographic input when possible.</summary>
+        /// <param name="position">The Earth-centered position in metres.</param>
+        /// <param name="input">The optional accepted geographic conversion cache.</param>
+        /// <returns>The tangent basis at the supplied position.</returns>
         internal GeographicBasis Get(Double3 position, GeographicInput input = null)
         {
             if (!_hasValue || _position != position)
@@ -24,6 +27,9 @@ namespace Emas
             return _basis;
         }
 
+        /// <summary>Retains the pure tangent conversion for one ECEF point.</summary>
+        /// <param name="position">The Earth-centered position in metres.</param>
+        /// <param name="basis">The tangent basis calculated for that point.</param>
         internal void Set(Double3 position, GeographicBasis basis)
         {
             _position = position;

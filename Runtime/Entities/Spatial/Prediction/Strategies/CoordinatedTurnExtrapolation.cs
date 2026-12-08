@@ -235,7 +235,7 @@ namespace Emas
             return Integrate(velocity, acceleration, rate, seconds);
         }
 
-        private static Double3 CalculateAngularVelocity(ExtrapolationContext context,
+        private static Double3 CalculateAngularVelocity(in ExtrapolationContext context,
             bool useBank, float gravity, bool estimateAcceleration)
         {
             if (context.AngularVelocity.HasValue)
@@ -266,7 +266,7 @@ namespace Emas
             return rate;
         }
 
-        private static Motion MotionAt(ExtrapolationContext context, bool useBank, float gravity, bool estimateAcceleration)
+        private static Motion MotionAt(in ExtrapolationContext context, bool useBank, float gravity, bool estimateAcceleration)
         {
             int options = (useBank ? 1 : 0) | (estimateAcceleration ? 2 : 0);
             if (!context.TryPrediction(typeof(CoordinatedTurnExtrapolation), options, gravity, out Motion motion))

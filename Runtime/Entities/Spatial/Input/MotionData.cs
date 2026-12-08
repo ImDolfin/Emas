@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Emas
 {
     // Spatial owns accepted SDK motion and history even without a prediction component.
@@ -46,7 +48,7 @@ namespace Emas
         internal void ApplyFilter(FilterState state)
         {
             bool velocityChanged = _hasVelocity != state.Velocity.HasValue || _velocity != state.Velocity.GetValueOrDefault()
-                || !System.Nullable.Equals(_velocityTime, state.VelocityTime);
+                || !EqualityComparer<Timestamp?>.Default.Equals(_velocityTime, state.VelocityTime);
             if (velocityChanged)
             {
                 _motionVersion++;
@@ -65,7 +67,7 @@ namespace Emas
             }
 
             bool accelerationChanged = _hasAcceleration != state.Acceleration.HasValue || _acceleration != state.Acceleration.GetValueOrDefault()
-                || !System.Nullable.Equals(_accelerationTime, state.AccelerationTime);
+                || !EqualityComparer<Timestamp?>.Default.Equals(_accelerationTime, state.AccelerationTime);
             if (accelerationChanged)
             {
                 _motionVersion++;
@@ -84,7 +86,7 @@ namespace Emas
             }
 
             bool angularVelocityChanged = _hasAngularVelocity != state.AngularVelocity.HasValue || _angularVelocity != state.AngularVelocity.GetValueOrDefault()
-                || !System.Nullable.Equals(_angularVelocityTime, state.AngularVelocityTime) || _angularVelocityIsWorld != state.AngularVelocityIsWorld;
+                || !EqualityComparer<Timestamp?>.Default.Equals(_angularVelocityTime, state.AngularVelocityTime) || _angularVelocityIsWorld != state.AngularVelocityIsWorld;
             if (angularVelocityChanged)
             {
                 if (_angularVelocityIsWorld != state.AngularVelocityIsWorld)

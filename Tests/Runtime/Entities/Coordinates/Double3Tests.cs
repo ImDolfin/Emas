@@ -32,6 +32,10 @@ namespace Emas.Tests
         [Test]
         public void Coordinates_RejectNonfiniteValuesAndArithmeticOverflow()
         {
+            Double3 finiteLimits = new Double3(double.MinValue, double.Epsilon, -0d);
+            Assert.That(finiteLimits.X, Is.EqualTo(double.MinValue));
+            Assert.That(finiteLimits.Y, Is.EqualTo(double.Epsilon));
+            Assert.That(BitConverter.DoubleToInt64Bits(finiteLimits.Z), Is.EqualTo(long.MinValue));
             Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(double.NaN, 0d, 0d));
             Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(0d, double.PositiveInfinity, 0d));
             Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(0d, 0d, double.NegativeInfinity));

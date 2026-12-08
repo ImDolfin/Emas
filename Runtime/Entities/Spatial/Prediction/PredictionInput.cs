@@ -39,6 +39,8 @@ namespace Emas
         private long _rotationVersion;
         private long _rawPositionVersion = -1;
         private long _rawRotationVersion = -1;
+        private long _packetHistoryVersion;
+        private Timestamp? _packetTime;
         private double? _positionReceivedTime;
         private double? _rotationReceivedTime;
 
@@ -78,6 +80,10 @@ namespace Emas
             _spatial = spatial;
         }
 
+        /// <summary>Updates the filtered input from accepted observations.</summary>
+        /// <param name="axes">The source coordinate axes.</param>
+        /// <param name="timestamp">The time of this update in monotonic seconds.</param>
+        /// <returns>Whether the active filter configuration changed.</returns>
         internal bool Refresh(CoordinateSystem axes, double timestamp)
         {
             _spatial.GetComponents(_filters);
@@ -117,31 +123,136 @@ namespace Emas
 
                 _initialized = false;
                 _source = default(FilterState);
+                _packetTime = null;
                 Array.Clear(_seen, 0, _seen.Length);
                 return changed;
             }
 
+            InitializeFiltering();
+            RefreshObservations(axes, timestamp, changed);
+            return changed;
+        }
+
+        internal GeographicBasis BasisAt(Double3 position)
+        {
+            return _spatial.BasisAt(position);
+        }
+
+        /// <summary>Discards accepted-input estimates and resets the filters.</summary>
+        internal void Reset()
+        {
+            _history?.Clear();
+            if (_history != null)
+            {
+                _motion = new MotionData(_history);
+            }
+
+            _state = default(FilterState);
+            _source = default(FilterState);
+            _initialized = false;
+            _packetTime = null;
+            Array.Clear(_seen, 0, _seen.Length);
+            _rawPositionVersion = -1;
+            _rawRotationVersion = -1;
+            _positionReceivedTime = null;
+            _rotationReceivedTime = null;
+
+            // Reset application estimators only after the accepted-input caches are consistent.
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
+            for (int index = 0; index < _filters.Count; index++)
+            {
+                Filter filter = _filters[index];
+                if (filter == null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    filter.ClearState();
+                }
+                catch (Exception exception)
+                {
+                    if (failure == null)
+                    {
+                        failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+                    }
+                }
+            }
+
+            failure?.Throw();
+        }
+
+        private void InitializeFiltering()
+        {
             if (_history == null)
             {
                 _history = new PoseHistory();
                 _motion = new MotionData(_history);
             }
 
-            if (!_initialized)
+            if (_initialized)
             {
-                // Replaying accepted batches preserves interpolation and derivative history.
-                // Samples with the same SDK timestamp enter the filters as one coherent state.
-                for (int index = 0; index < _filters.Count; index++)
-                {
-                    _filters[index].ClearState();
-                }
-
-                _initialized = true;
+                return;
             }
 
+            // Replaying accepted batches preserves interpolation and derivative history.
+            // Samples with the same SDK timestamp enter the filters as one coherent state.
+            for (int index = 0; index < _filters.Count; index++)
+            {
+                _filters[index].ClearState();
+            }
+
+            _initialized = true;
+        }
+
+        private void RefreshObservations(CoordinateSystem axes, double timestamp, bool changed)
+        {
             MotionData rawMotion = _spatial.HasMotionData ? _spatial.Motion : null;
-            bool angularWorld = _spatial.HasInputAngularVelocity && rawMotion.AngularVelocityIsWorld;
-            if (_source.AngularVelocityIsWorld != angularWorld)
+            bool hasAngularVelocity = _spatial.HasInputAngularVelocity;
+            bool angularFrameChanged = UpdateAngularFrame(hasAngularVelocity && rawMotion.AngularVelocityIsWorld);
+
+            long historyVersion = _spatial.History.Version;
+            Timestamp? packetTime = GetCompletePacketTime(rawMotion, hasAngularVelocity);
+            bool canUsePacket = !changed && !angularFrameChanged && _packetTime.HasValue && packetTime.HasValue;
+            // Each newer timed channel accounts for one history write. Extra writes require replay.
+            bool freshPacket = canUsePacket
+                && historyVersion == _packetHistoryVersion + _seen.Length
+                && packetTime.Value.CompareTo(_packetTime.Value) > 0;
+            bool heldPacket = canUsePacket && historyVersion == _packetHistoryVersion
+                && packetTime.Value.Equals(_packetTime.Value);
+
+            _packetTime = null;
+            if (freshPacket)
+            {
+                CollectCompletePacket(rawMotion, packetTime.Value);
+                // Replay adds zero elapsed seconds for the newest sample.
+                Apply(_source, axes, timestamp + 0d);
+            }
+            else if (heldPacket)
+            {
+                // Held observations keep their SDK values while filter time advances.
+                Apply(_source, axes, timestamp);
+            }
+            else
+            {
+                CollectPendingObservations(rawMotion);
+                ReplayPendingObservations(axes, timestamp);
+            }
+
+            // A callback can change the raw history while the filters run.
+            if (packetTime.HasValue && _initialized && _spatial.History.Version == historyVersion
+                && (freshPacket || heldPacket || SawCompletePacket(packetTime.Value)))
+            {
+                _packetHistoryVersion = historyVersion;
+                _packetTime = packetTime;
+            }
+        }
+
+        private bool UpdateAngularFrame(bool angularWorld)
+        {
+            bool changed = _source.AngularVelocityIsWorld != angularWorld;
+            if (changed)
             {
                 // A newly selected angular frame cannot relabel an older value while
                 // replaying pose samples that precede the new rate's creation time.
@@ -151,17 +262,81 @@ namespace Emas
             }
 
             _source.AngularVelocityIsWorld = angularWorld;
+            return changed;
+        }
+
+        private Timestamp? GetCompletePacketTime(MotionData rawMotion, bool hasAngularVelocity)
+        {
+            Timestamp? positionTime = _spatial.PositionTime;
+            if (!positionTime.HasValue || !hasAngularVelocity || !_spatial.HasInputPosition
+                || !_spatial.HasInputRotation || !_spatial.HasInputVelocity || !_spatial.HasInputAcceleration)
+            {
+                return null;
+            }
+
+            Timestamp time = positionTime.Value;
+            return IsAtTime(_spatial.RotationTime, time) && IsAtTime(rawMotion.VelocityTime, time)
+                && IsAtTime(rawMotion.AccelerationTime, time) && IsAtTime(rawMotion.AngularVelocityTime, time)
+                ? positionTime : null;
+        }
+
+        private static bool IsAtTime(Timestamp? sampleTime, Timestamp time)
+        {
+            return sampleTime.HasValue && sampleTime.GetValueOrDefault().Equals(time);
+        }
+
+        private bool SawCompletePacket(Timestamp time)
+        {
+            for (int channel = 0; channel < _seen.Length; channel++)
+            {
+                if (!IsAtTime(_seen[channel], time))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void CollectCompletePacket(MotionData rawMotion, Timestamp time)
+        {
+            _source.Position = _spatial.Position;
+            _source.PositionTime = time;
+            _source.Rotation = _spatial.Rotation;
+            _source.RotationTime = time;
+            _source.Velocity = rawMotion.Velocity;
+            _source.VelocityTime = time;
+            _source.Acceleration = rawMotion.Acceleration;
+            _source.AccelerationTime = time;
+            _source.AngularVelocity = rawMotion.AngularVelocity;
+            _source.AngularVelocityTime = time;
+            for (int channel = 0; channel < _seen.Length; channel++)
+            {
+                _seen[channel] = time;
+            }
+        }
+
+        private void CollectPendingObservations(MotionData rawMotion)
+        {
             _pending.Clear();
-            CollectPosition(_spatial.HasInputPosition, _spatial.PositionTime, _spatial.HasInputPosition ? _spatial.Position : default(Double3));
-            CollectRotation(_spatial.HasInputRotation, _spatial.RotationTime, _spatial.HasInputRotation ? _spatial.Rotation : default(Quaternion));
+            CollectPosition(_spatial.HasInputPosition, _spatial.PositionTime,
+                _spatial.HasInputPosition ? _spatial.Position : default(Double3));
+            CollectRotation(_spatial.HasInputRotation, _spatial.RotationTime,
+                _spatial.HasInputRotation ? _spatial.Rotation : default(Quaternion));
             CollectVelocity(_spatial.HasInputVelocity, rawMotion?.VelocityTime,
                 _spatial.HasInputVelocity ? rawMotion.Velocity : default(Double3));
             CollectAcceleration(_spatial.HasInputAcceleration, rawMotion?.AccelerationTime,
                 _spatial.HasInputAcceleration ? rawMotion.Acceleration : default(Double3));
             CollectAngularVelocity(_spatial.HasInputAngularVelocity, rawMotion?.AngularVelocityTime,
                 _spatial.HasInputAngularVelocity ? rawMotion.AngularVelocity : default(Double3));
+        }
 
-            _pending.Sort(_compare);
+        private void ReplayPendingObservations(CoordinateSystem axes, double timestamp)
+        {
+            if (!PendingIsOrdered())
+            {
+                _pending.Sort(_compare);
+            }
             int cursor = 0;
             Timestamp? newest = _pending.Count > 0 ? _pending[_pending.Count - 1].Time : (Timestamp?)null;
             while (cursor < _pending.Count)
@@ -206,56 +381,6 @@ namespace Emas
                 // Held packets still allow correction error to decay, without adding model motion.
                 Apply(_source, axes, timestamp);
             }
-
-            return changed;
-        }
-
-        internal GeographicBasis BasisAt(Double3 position)
-        {
-            return _spatial.BasisAt(position);
-        }
-
-        internal void Reset()
-        {
-            _history?.Clear();
-            if (_history != null)
-            {
-                _motion = new MotionData(_history);
-            }
-
-            _state = default(FilterState);
-            _source = default(FilterState);
-            _initialized = false;
-            Array.Clear(_seen, 0, _seen.Length);
-            _rawPositionVersion = -1;
-            _rawRotationVersion = -1;
-            _positionReceivedTime = null;
-            _rotationReceivedTime = null;
-
-            // Reset application estimators only after the accepted-input caches are consistent.
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
-            for (int index = 0; index < _filters.Count; index++)
-            {
-                Filter filter = _filters[index];
-                if (filter == null)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    filter.ClearState();
-                }
-                catch (Exception exception)
-                {
-                    if (failure == null)
-                    {
-                        failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
-                    }
-                }
-            }
-
-            failure?.Throw();
         }
 
         private void Apply(FilterState state, CoordinateSystem axes, double timestamp)
@@ -282,10 +407,12 @@ namespace Emas
 
             bool positionChanged = _rawPositionVersion != _spatial.PositionVersion
                 || (state.Position.HasValue && state.PositionTime.HasValue && !_history.NewestPositionTime.HasValue)
-                || !Nullable.Equals(_state.Position, state.Position) || !Nullable.Equals(_state.PositionTime, state.PositionTime);
+                || !EqualityComparer<Double3?>.Default.Equals(_state.Position, state.Position)
+                || !EqualityComparer<Timestamp?>.Default.Equals(_state.PositionTime, state.PositionTime);
             bool rotationChanged = _rawRotationVersion != _spatial.RotationVersion
                 || (state.Rotation.HasValue && state.RotationTime.HasValue && !_history.NewestRotationTime.HasValue)
-                || !Nullable.Equals(_state.Rotation, state.Rotation) || !Nullable.Equals(_state.RotationTime, state.RotationTime);
+                || !EqualityComparer<Quaternion?>.Default.Equals(_state.Rotation, state.Rotation)
+                || !EqualityComparer<Timestamp?>.Default.Equals(_state.RotationTime, state.RotationTime);
             // Filter-only channels have no SDK receipt. Start their arrival age when an estimate
             // first appears or changes, and preserve that age while an equal estimate is held.
             if (!_spatial.HasInputPosition)
@@ -499,6 +626,18 @@ namespace Emas
         {
             int time = first.Time.CompareTo(second.Time);
             return time != 0 ? time : first.Channel.CompareTo(second.Channel);
+        }
+
+        private bool PendingIsOrdered()
+        {
+            for (int index = 1; index < _pending.Count; index++)
+            {
+                if (Compare(_pending[index - 1], _pending[index]) > 0)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static bool Enabled(Filter filter)

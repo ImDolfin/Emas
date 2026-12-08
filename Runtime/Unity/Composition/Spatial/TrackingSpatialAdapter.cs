@@ -15,21 +15,99 @@ namespace Emas
             internal readonly Spatial Spatial;
             /// <summary>Stores the generation-specific input registration.</summary>
             internal readonly IDisposable Registration;
+            private readonly TrackedRoot.Callback<SpatialEvaluation, SpatialSource> _prepare;
+            private readonly TrackingSpatialAdapter _owner;
+            private readonly Anchor _anchor;
+            private readonly Func<bool> _contextIsCurrent;
+            private FrameRegistration _outerRegistration;
+            private FrameRegistration _localRegistration;
+            private SpatialInputContext _context;
 
             /// <summary>Retains one current input and its tracking guard.</summary>
             /// <param name="root">The current tracked root.</param>
             /// <param name="spatial">The locally owned observation component.</param>
             /// <param name="registration">The runtime input registration.</param>
-            internal Entry(TrackedRoot root, Spatial spatial, IDisposable registration)
+            /// <param name="owner">The locally composed tracking adapter.</param>
+            /// <param name="context">The automatic defaults applied to this input.</param>
+            internal Entry(TrackedRoot root, Spatial spatial, IDisposable registration,
+                TrackingSpatialAdapter owner, SpatialInputContext context)
             {
                 Root = root;
                 Spatial = spatial;
                 Registration = registration;
+                _prepare = Prepare;
+                _owner = owner;
+                _anchor = root.Root.Anchor;
+                _contextIsCurrent = ContextIsCurrent;
+                RefreshContext(context);
             }
+
+            /// <summary>Captures the applied host registrations without retaining callback-local state.</summary>
+            /// <param name="context">The automatic defaults applied to this input.</param>
+            internal void RefreshContext(SpatialInputContext context)
+            {
+                _context = context;
+                _outerRegistration = _owner._outer;
+                _owner._anchorFrames.TryGetValue(_anchor, out _localRegistration);
+                Spatial.SetCompositionGuard(_contextIsCurrent);
+            }
+
+            /// <summary>Checks whether the same live registrations still provide these input defaults.</summary>
+            /// <returns>True while no host reference, space or axis convention needs synchronization.</returns>
+            internal bool ContextIsCurrent()
+            {
+                if (_owner._disposed)
+                {
+                    return false;
+                }
+                ReferenceFrame outer = _outerRegistration != null ? _outerRegistration.Frame : null;
+                ReferenceFrame local = _localRegistration != null ? _localRegistration.Frame : null;
+                if (!ReferenceEquals(outer, _owner._realm.ReferenceFrame)
+                    || !ReferenceEquals(local, _anchor.ReferenceFrame)
+                    || (_outerRegistration != null && !_outerRegistration.IsActive)
+                    || (_localRegistration != null && (!_localRegistration.IsActive || _localRegistration.Id != _context.FrameId)))
+                {
+                    return false;
+                }
+                ReferenceFrame frame = local ?? outer;
+                if (frame == null)
+                {
+                    return _context.Space == Spatial.InputContext.Space;
+                }
+                CoordinateSystem axes = frame.Coordinates;
+                return (local != null || _context.Space == frame.Space)
+                    && _context.Coordinates.Right == axes.Right && _context.Coordinates.Up == axes.Up
+                    && _context.Coordinates.Forward == axes.Forward;
+            }
+
+            /// <summary>Prepares this entry under its ownership guard using per-call value state.</summary>
+            /// <param name="evaluation">The shared clock and source conventions.</param>
+            /// <param name="result">The prepared source values.</param>
+            /// <returns>True while this root still owns the result.</returns>
+            internal bool TrySample(in SpatialEvaluation evaluation, out SpatialSource result)
+            {
+                return Root.TryInvoke(evaluation, _prepare, out result, "Prepare spatial source");
+            }
+
+            private SpatialSource Prepare(Ghost root, in SpatialEvaluation evaluation)
+            {
+                Spatial.PreparePresentation(evaluation, evaluation.Tick.ElapsedTime,
+                    evaluation.PlaybackDelay, evaluation.Input.Coordinates, evaluation.BypassProcessing);
+                return Spatial.CaptureSource(Root.Version, true);
+            }
+        }
+
+        private sealed class InputBuffer
+        {
+            /// <summary>Stores input membership for one synchronization callback.</summary>
+            internal readonly HashSet<Key> Current = new HashSet<Key>();
+            /// <summary>Stores keys before registration cleanup can modify the map.</summary>
+            internal readonly List<Key> Keys = new List<Key>();
         }
 
         private sealed class SourcePort : ISpatialSource
         {
+            private static readonly TrackedRoot.Callback<(Entry Entry, SpatialResetReason Reason, double Time), bool> _resetCallback = Reset;
             private readonly WeakReference<TrackingSpatialAdapter> _owner;
             private readonly Key _key;
 
@@ -70,12 +148,7 @@ namespace Emas
                     return Observe();
                 }
                 SpatialSource result;
-                bool current = entry.Root.TryInvoke(root =>
-                {
-                    entry.Spatial.PreparePresentation(evaluation, evaluation.Tick.ElapsedTime,
-                        evaluation.PlaybackDelay, evaluation.Input.Coordinates, evaluation.BypassProcessing);
-                    return entry.Spatial.CaptureSource(entry.Root.Version, true);
-                }, out result, "Prepare spatial source");
+                bool current = entry.TrySample(evaluation, out result);
                 Entry replacement = owner.RefreshEntry(_key);
                 if (current && replacement != null && !ReferenceEquals(replacement.Spatial, entry.Spatial))
                 {
@@ -96,18 +169,21 @@ namespace Emas
                     return;
                 }
                 bool ignored;
-                entry.Root.TryInvoke(root =>
+                entry.Root.TryInvoke((entry, reason, owner._timeSource.ElapsedTime), _resetCallback,
+                    out ignored, "Reset spatial processing");
+            }
+
+            private static bool Reset(Ghost root, in (Entry Entry, SpatialResetReason Reason, double Time) state)
+            {
+                if (state.Reason == SpatialResetReason.Clock)
                 {
-                    if (reason == SpatialResetReason.Clock)
-                    {
-                        entry.Spatial.ResetTime(owner._timeSource.ElapsedTime);
-                    }
-                    else
-                    {
-                        entry.Spatial.ResetPresentation();
-                    }
-                    return true;
-                }, out ignored, "Reset spatial processing");
+                    state.Entry.Spatial.ResetTime(state.Time);
+                }
+                else
+                {
+                    state.Entry.Spatial.ResetPresentation();
+                }
+                return true;
             }
         }
 
@@ -115,11 +191,18 @@ namespace Emas
         private readonly ITimeSource _timeSource;
         private readonly IDisposable _phase;
         private readonly Func<SpatialSource, Pose?> _observePose;
+        private readonly TrackedRoot.Callback<(Spatial Spatial, SpatialInputContext Context), bool> _bindInput;
         private readonly Dictionary<Key, Entry> _entries = new Dictionary<Key, Entry>();
         private readonly Dictionary<Key, TrackedRoot> _trackedRoots = new Dictionary<Key, TrackedRoot>();
         private readonly Dictionary<Key, WeakReference<SourcePort>> _sources = new Dictionary<Key, WeakReference<SourcePort>>();
         private readonly List<Key> _deadSources = new List<Key>();
         private readonly Dictionary<Anchor, FrameRegistration> _anchorFrames = new Dictionary<Anchor, FrameRegistration>();
+        private readonly HashSet<Anchor> _currentAnchors = new HashSet<Anchor>();
+        private readonly List<Anchor> _anchorSnapshot = new List<Anchor>();
+        private readonly List<Anchor> _anchorKeys = new List<Anchor>();
+        private readonly Stack<InputBuffer> _inputBuffers = new Stack<InputBuffer>();
+        private IReadOnlyList<TrackedRoot> _phaseRoots;
+        private bool _rootLookupReady;
         private FrameRegistration _outer;
         private bool _disposed;
 
@@ -136,6 +219,7 @@ namespace Emas
             _timeSource = timeSource;
             Runtime = new SpatialRuntime(timeSource);
             _observePose = ProjectObservation;
+            _bindInput = ConfigureInput;
             _phase = realm.RegisterPhase(Complete);
         }
 
@@ -176,7 +260,17 @@ namespace Emas
                 SynchronizeFrames();
             }
             TrackedRoot root;
-            if (_realm.TryGetTrackedRoot(spatial.Ghost.Key, out root) && ReferenceEquals(root.Root, spatial.Ghost))
+            Entry existing;
+            if (_entries.TryGetValue(spatial.Ghost.Key, out existing) && ReferenceEquals(existing.Spatial, spatial)
+                && ReferenceEquals(existing.Root.Root, spatial.Ghost))
+            {
+                SpatialInputContext context = ContextFor(spatial.Ghost, spatial);
+                if (BindInput(existing.Root, spatial, context))
+                {
+                    existing.RefreshContext(context);
+                }
+            }
+            else if (_realm.TryGetTrackedRoot(spatial.Ghost.Key, out root) && ReferenceEquals(root.Root, spatial.Ghost))
             {
                 BindInput(root, spatial, ContextFor(spatial.Ghost, spatial));
             }
@@ -204,10 +298,11 @@ namespace Emas
                 _outer = Runtime.RegisterFrame(outer, SpatialInputBasis.Shared);
             }
             Runtime.SetOuterFrame(_outer);
-            HashSet<Anchor> current = new HashSet<Anchor>();
-            foreach (Anchor anchor in _realm.Anchors)
+            _currentAnchors.Clear();
+            _realm.CopyAnchors(_anchorSnapshot);
+            foreach (Anchor anchor in _anchorSnapshot)
             {
-                current.Add(anchor);
+                _currentAnchors.Add(anchor);
                 FrameRegistration registration;
                 _anchorFrames.TryGetValue(anchor, out registration);
                 if (registration != null && (!registration.IsActive || !ReferenceEquals(registration.Frame, anchor.ReferenceFrame)))
@@ -227,14 +322,19 @@ namespace Emas
                     Runtime.Connect(registration, _outer);
                 }
             }
-            foreach (Anchor anchor in new List<Anchor>(_anchorFrames.Keys))
+            _anchorKeys.Clear();
+            _anchorKeys.AddRange(_anchorFrames.Keys);
+            foreach (Anchor anchor in _anchorKeys)
             {
-                if (!current.Contains(anchor))
+                if (!_currentAnchors.Contains(anchor))
                 {
                     _anchorFrames[anchor].Dispose();
                     _anchorFrames.Remove(anchor);
                 }
             }
+            _anchorSnapshot.Clear();
+            _anchorKeys.Clear();
+            _currentAnchors.Clear();
         }
 
         /// <summary>Disconnects source/output adapters and the shared runtime.</summary>
@@ -259,6 +359,9 @@ namespace Emas
             _sources.Clear();
             _deadSources.Clear();
             _anchorFrames.Clear();
+            _currentAnchors.Clear();
+            _anchorSnapshot.Clear();
+            _anchorKeys.Clear();
             Runtime.Dispose();
             SpatialSetup.Disconnect(_realm);
         }
@@ -279,85 +382,143 @@ namespace Emas
                 Runtime.RefreshVisibility();
                 return;
             }
-            SynchronizeFrames();
-            SynchronizeInputs(context.Roots);
-            if (context.Phase == RealmPhase.DataReady)
+            IReadOnlyList<TrackedRoot> previousRoots = _phaseRoots;
+            _phaseRoots = context.Roots;
+            _rootLookupReady = false;
+            _trackedRoots.Clear();
+            try
             {
-                Runtime.CompletePass(context.ElapsedTime, context.UtcTime);
+                SynchronizeFrames();
+                SynchronizeInputs(context.Roots);
+                if (context.Phase == RealmPhase.DataReady)
+                {
+                    Runtime.CompletePass(context.ElapsedTime, context.UtcTime);
+                }
+                else if (context.Phase == RealmPhase.ViewRequested && context.Requested.Root != null)
+                {
+                    Runtime.RefreshOutput(Source(context.Requested.Root.Key), context.UseCaptured);
+                }
             }
-            else if (context.Phase == RealmPhase.ViewRequested && context.Requested.Root != null)
+            finally
             {
-                Runtime.RefreshOutput(Source(context.Requested.Root.Key), context.UseCaptured);
+                _phaseRoots = previousRoots;
+                _rootLookupReady = false;
+                _trackedRoots.Clear();
             }
         }
 
         private void SynchronizeInputs(IReadOnlyList<TrackedRoot> roots)
         {
-            _trackedRoots.Clear();
-            foreach (TrackedRoot root in roots)
+            if (InputsAreCurrent(roots))
             {
-                if (root.Root != null)
-                {
-                    _trackedRoots[root.Root.Key] = root;
-                }
+                PruneSources();
+                return;
             }
-            HashSet<Key> current = new HashSet<Key>();
-            foreach (TrackedRoot root in roots)
+            InputBuffer buffer = _inputBuffers.Count > 0 ? _inputBuffers.Pop() : new InputBuffer();
+            try
             {
-                Ghost ghost = root.Root;
-                if (ghost == null)
+                buffer.Current.Clear();
+                for (int index = 0; index < roots.Count; index++)
                 {
-                    continue;
+                    TrackedRoot root = roots[index];
+                    Ghost ghost = root.Root;
+                    if (ghost == null)
+                    {
+                        continue;
+                    }
+                    Entry entry;
+                    _entries.TryGetValue(ghost.Key, out entry);
+                    Spatial spatial = entry != null && ReferenceEquals(entry.Root.Root, ghost) && entry.Spatial != null
+                        ? entry.Spatial : ghost.GetComponent<Spatial>();
+                    if (spatial == null)
+                    {
+                        continue;
+                    }
+                    Key key = ghost.Key;
+                    buffer.Current.Add(key);
+                    if (entry != null && ReferenceEquals(entry.Spatial, spatial)
+                        && ReferenceEquals(entry.Root.Root, ghost) && entry.ContextIsCurrent())
+                    {
+                        continue;
+                    }
+                    SpatialInputContext input = ContextFor(ghost, spatial);
+                    if (!BindInput(root, spatial, input))
+                    {
+                        continue;
+                    }
+                    _entries.TryGetValue(key, out entry);
+                    if (entry != null && entry.Spatial == spatial
+                        && ReferenceEquals(entry.Root.Root, ghost))
+                    {
+                        entry.RefreshContext(input);
+                        continue;
+                    }
+                    if (entry != null)
+                    {
+                        entry.Registration.Dispose();
+                        if (entry.Spatial != null)
+                        {
+                            entry.Spatial.UnbindComposition();
+                        }
+                    }
+                    ISpatialSource source = Source(key);
+                    IDisposable registration = Runtime.RegisterInput(source, new TrackingSpatialOutput(root, spatial, Source, SceneParent));
+                    _entries[key] = new Entry(root, spatial, registration, this, input);
                 }
-                Spatial spatial = ghost.GetComponent<Spatial>();
-                if (spatial == null)
+                buffer.Keys.Clear();
+                buffer.Keys.AddRange(_entries.Keys);
+                foreach (Key key in buffer.Keys)
                 {
-                    continue;
+                    if (!buffer.Current.Contains(key))
+                    {
+                        Entry entry = _entries[key];
+                        entry.Registration.Dispose();
+                        entry.Root.SetPresentationVisible(true);
+                        if (entry.Spatial != null)
+                        {
+                            entry.Spatial.UnbindComposition();
+                        }
+                        _entries.Remove(key);
+                    }
                 }
-                Key key = ghost.Key;
-                current.Add(key);
-                SpatialInputContext input = ContextFor(ghost, spatial);
-                if (!BindInput(root, spatial, input))
-                {
-                    continue;
-                }
+                buffer.Keys.Clear();
+                buffer.Current.Clear();
+                PruneSources();
+            }
+            finally
+            {
+                buffer.Current.Clear();
+                buffer.Keys.Clear();
+                _inputBuffers.Push(buffer);
+            }
+        }
+
+        private bool InputsAreCurrent(IReadOnlyList<TrackedRoot> roots)
+        {
+            if (roots.Count != _entries.Count)
+            {
+                return false;
+            }
+            for (int index = 0; index < roots.Count; index++)
+            {
+                Ghost root = roots[index].Root;
                 Entry entry;
-                if (_entries.TryGetValue(key, out entry) && entry.Spatial == spatial
-                    && ReferenceEquals(entry.Root.Root, ghost))
+                if (root == null || !_entries.TryGetValue(root.Key, out entry)
+                    || !ReferenceEquals(entry.Root.Root, root) || entry.Spatial == null || !entry.ContextIsCurrent())
                 {
-                    continue;
-                }
-                if (entry != null)
-                {
-                    entry.Registration.Dispose();
-                    if (entry.Spatial != null)
-                    {
-                        entry.Spatial.UnbindComposition();
-                    }
-                }
-                ISpatialSource source = Source(key);
-                IDisposable registration = Runtime.RegisterInput(source, new TrackingSpatialOutput(root, spatial, Source, SceneParent));
-                _entries[key] = new Entry(root, spatial, registration);
-            }
-            foreach (Key key in new List<Key>(_entries.Keys))
-            {
-                if (!current.Contains(key))
-                {
-                    Entry entry = _entries[key];
-                    entry.Registration.Dispose();
-                    entry.Root.SetPresentationVisible(true);
-                    if (entry.Spatial != null)
-                    {
-                        entry.Spatial.UnbindComposition();
-                    }
-                    _entries.Remove(key);
+                    return false;
                 }
             }
-            PruneSources();
+            return true;
         }
 
         private void PruneSources()
         {
+            // Every input retains its source port. Only extra ports can have expired consumers.
+            if (_sources.Count == _entries.Count)
+            {
+                return;
+            }
             foreach (KeyValuePair<Key, WeakReference<SourcePort>> item in _sources)
             {
                 SourcePort source;
@@ -375,6 +536,19 @@ namespace Emas
 
         private Pose? SceneParent(Key key)
         {
+            if (!_rootLookupReady && _phaseRoots != null)
+            {
+                // Most populations have no attachments. Build the captured parent lookup only on demand.
+                for (int index = 0; index < _phaseRoots.Count; index++)
+                {
+                    TrackedRoot captured = _phaseRoots[index];
+                    if (captured.Root != null)
+                    {
+                        _trackedRoots[captured.Root.Key] = captured;
+                    }
+                }
+                _rootLookupReady = true;
+            }
             TrackedRoot root;
             if (!_trackedRoots.TryGetValue(key, out root) || !root.IsCurrent)
             {
@@ -409,11 +583,12 @@ namespace Emas
             {
                 return null;
             }
-            Spatial current = entry.Root.Root.GetComponent<Spatial>();
-            if (ReferenceEquals(current, entry.Spatial))
+            // Spatial is sealed and disallows duplicates; a live cached component cannot be replaced.
+            if (entry.Spatial != null)
             {
                 return entry;
             }
+            Spatial current = entry.Root.Root.GetComponent<Spatial>();
             entry.Registration.Dispose();
             if (current == null)
             {
@@ -426,7 +601,7 @@ namespace Emas
                 return null;
             }
             IDisposable registration = Runtime.RegisterInput(Source(key), new TrackingSpatialOutput(entry.Root, current, Source, SceneParent));
-            Entry replacement = new Entry(entry.Root, current, registration);
+            Entry replacement = new Entry(entry.Root, current, registration, this, ContextFor(entry.Root.Root, current));
             _entries[key] = replacement;
             return replacement;
         }
@@ -454,11 +629,13 @@ namespace Emas
                 return true;
             }
             bool ignored;
-            return root.TryInvoke(ghost =>
-            {
-                spatial.BindComposition(context, _timeSource, _observePose);
-                return true;
-            }, out ignored, "Configure spatial input");
+            return root.TryInvoke((spatial, context), _bindInput, out ignored, "Configure spatial input");
+        }
+
+        private bool ConfigureInput(Ghost root, in (Spatial Spatial, SpatialInputContext Context) state)
+        {
+            state.Spatial.BindComposition(state.Context, _timeSource, _observePose);
+            return true;
         }
     }
 }

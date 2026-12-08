@@ -4,7 +4,7 @@ namespace Emas
 {
     /// <summary>A sample time in a shared SDK clock, preserving whole seconds and nanoseconds separately.</summary>
     /// <remarks>The value does not encode its epoch. All timestamps in one Realm must use the same clock.
-    /// Unix input uses seconds/nanoseconds since 1970-01-01 UTC; ReferenceFrame.TimestampClock
+    /// Unix input uses seconds/nanoseconds since 1970-01-01 UTC; SpatialSetup.For(realm).Timing.ClockMode
     /// selects UTC or simulation-relative alignment. This is not Unity game time.</remarks>
     public readonly struct Timestamp : IComparable<Timestamp>, IEquatable<Timestamp>
     {
@@ -74,8 +74,15 @@ namespace Emas
         /// <returns>A negative value, zero, or a positive value when this timestamp is earlier, equal, or later.</returns>
         public int CompareTo(Timestamp other)
         {
-            int seconds = Seconds.CompareTo(other.Seconds);
-            return seconds != 0 ? seconds : Nanoseconds.CompareTo(other.Nanoseconds);
+            if (Seconds < other.Seconds)
+            {
+                return -1;
+            }
+            if (Seconds > other.Seconds)
+            {
+                return 1;
+            }
+            return Nanoseconds < other.Nanoseconds ? -1 : Nanoseconds > other.Nanoseconds ? 1 : 0;
         }
 
         /// <summary>Compares both timestamp parts exactly.</summary>

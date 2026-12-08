@@ -50,6 +50,8 @@ namespace Emas
             internal readonly ISpatialOutput Output;
             /// <summary>Stores whether the registration still owns its input.</summary>
             internal bool Active = true;
+            /// <summary>Stores this input's copied source state for the current pass.</summary>
+            internal SourceCapture Capture;
 
             /// <summary>Connects one input to its guarded output.</summary>
             /// <param name="runtime">The registration owner.</param>
@@ -72,6 +74,8 @@ namespace Emas
 
         private readonly struct PendingOutput
         {
+            /// <summary>Stores scene depth captured before any output writes.</summary>
+            internal readonly int Depth;
             /// <summary>Stores the output guarded until the write phase.</summary>
             internal readonly ISpatialOutput Output;
             /// <summary>Stores the fully composed value.</summary>
@@ -84,10 +88,12 @@ namespace Emas
             {
                 Output = output;
                 Result = result;
+                Depth = output.SceneDepth;
             }
         }
 
         private static readonly SourceComparer Comparer = new SourceComparer();
+        private static readonly Comparison<PendingOutput> _compareOutputs = CompareOutputs;
         private readonly ITimeSource _timeSource;
         private readonly SpatialClock _clock = new SpatialClock();
         private readonly Dictionary<long, SpatialManager> _managers = new Dictionary<long, SpatialManager>();
@@ -101,6 +107,14 @@ namespace Emas
         private readonly HashSet<ISpatialSource> _referenced = new HashSet<ISpatialSource>(Comparer);
         private readonly List<PendingOutput> _writes = new List<PendingOutput>();
         private readonly List<Action> _pending = new List<Action>();
+        private readonly List<SpatialManager> _passManagers = new List<SpatialManager>();
+        private readonly List<InputRegistration> _passInputs = new List<InputRegistration>();
+        private readonly List<ISpatialSource> _passKeys = new List<ISpatialSource>();
+        private readonly HashSet<ISpatialSource> _passSources = new HashSet<ISpatialSource>(Comparer);
+        private readonly List<ISpatialSource> _chain = new List<ISpatialSource>();
+        private readonly HashSet<ISpatialSource> _visiting = new HashSet<ISpatialSource>(Comparer);
+        private readonly Stack<List<InputRegistration>> _visibilitySnapshots = new Stack<List<InputRegistration>>();
+        private readonly Action _applyOuter;
         private SpatialManager _outer;
         private SpatialManager _requestedOuter;
         private SpatialEvaluation _evaluation;
@@ -158,6 +172,7 @@ namespace Emas
         public SpatialRuntime(ITimeSource timeSource)
         {
             _timeSource = timeSource ?? throw new ArgumentNullException(nameof(timeSource));
+            _applyOuter = ApplyOuter;
         }
 
         /// <summary>Registers one definition and creates its manager.</summary>
@@ -208,6 +223,12 @@ namespace Emas
             ThrowIfDisposed();
             SpatialManager childManager = Require(child);
             SpatialManager parentManager = parent != null ? Require(parent) : null;
+            SpatialManager existing;
+            if (_connections.TryGetValue(childManager, out existing) && ReferenceEquals(existing, parentManager)
+                && ReferenceEquals(childManager.Parent, parentManager))
+            {
+                return;
+            }
             for (SpatialManager current = parentManager; current != null; current = _connections[current])
             {
                 if (ReferenceEquals(current, childManager))
@@ -237,8 +258,12 @@ namespace Emas
             {
                 throw new InvalidOperationException("The outer reference requires shared-source input.");
             }
+            if (ReferenceEquals(_requestedOuter, manager) && ReferenceEquals(_outer, manager))
+            {
+                return;
+            }
             _requestedOuter = manager;
-            Mutate(() => _outer = _requestedOuter != null && _requestedOuter.Active ? _requestedOuter : null);
+            Mutate(_applyOuter);
         }
 
         /// <summary>Reads the most recently completed local context for a registered definition.</summary>
@@ -330,6 +355,7 @@ namespace Emas
             InputRegistration registration = new InputRegistration(this, source, output);
             if (_updating && _currentInputs.ContainsKey(source))
             {
+                registration.Capture = CaptureFor(source);
                 _currentInputs[source] = registration;
             }
             Mutate(() => _inputs.Add(registration));
@@ -414,7 +440,8 @@ namespace Emas
                 _writes.Clear();
                 _referenced.Clear();
                 _currentInputs.Clear();
-                List<SpatialManager> managers = new List<SpatialManager>(_managers.Values);
+                List<SpatialManager> managers = _passManagers;
+                managers.AddRange(_managers.Values);
                 foreach (SpatialManager manager in managers)
                 {
                     manager.CaptureSettings();
@@ -427,14 +454,16 @@ namespace Emas
                 {
                     _referenced.Add(Timing.ClockReference);
                 }
-                foreach (InputRegistration input in new List<InputRegistration>(_inputs))
+                _passInputs.AddRange(_inputs);
+                foreach (InputRegistration input in _passInputs)
                 {
                     if (input.Active)
                     {
+                        input.Capture = CaptureFor(input.Source);
                         _currentInputs[input.Source] = input;
                     }
                 }
-                HashSet<ISpatialSource> sources = CollectSources(managers);
+                HashSet<ISpatialSource> sources = CollectSources(managers, _passSources);
                 foreach (ISpatialSource source in sources)
                 {
                     Observe(source);
@@ -481,13 +510,26 @@ namespace Emas
                         }
                     }
                 }
-                foreach (InputRegistration input in new List<InputRegistration>(_currentInputs.Values))
+                _passInputs.Clear();
+                _passInputs.AddRange(_currentInputs.Values);
+                foreach (InputRegistration input in _passInputs)
                 {
-                    Sample(input.Source, false);
+                    Sample(input.Source, false, input.Capture);
                 }
-                foreach (ISpatialSource source in new List<ISpatialSource>(_currentInputs.Keys))
+                foreach (InputRegistration input in _passInputs)
                 {
-                    ResolveChain(source);
+                    InputRegistration current;
+                    SourceCapture capture = input.Capture;
+                    if (input.Active && capture != null && capture.Tick == _tick && capture.HasSample
+                        && input.Output.AttachmentParent == null
+                        && _currentInputs.TryGetValue(input.Source, out current) && ReferenceEquals(current, input))
+                    {
+                        _results[input.Source] = Compose(capture.Sampled);
+                    }
+                    else
+                    {
+                        ResolveChain(input.Source);
+                    }
                 }
                 if (_disposed)
                 {
@@ -502,7 +544,11 @@ namespace Emas
                     }
                 }
                 QueueGroups();
-                _writes.Sort(CompareOutputs);
+                // Ordinary sibling roots are already ordered. Sort only when a shallower output follows one.
+                if (!WritesAreOrdered())
+                {
+                    _writes.Sort(_compareOutputs);
+                }
                 foreach (PendingOutput write in _writes)
                 {
                     if (_disposed)
@@ -525,7 +571,9 @@ namespace Emas
                         return;
                     }
                 }
-                foreach (ISpatialSource source in new List<ISpatialSource>(_sources.Keys))
+                _passKeys.Clear();
+                _passKeys.AddRange(_sources.Keys);
+                foreach (ISpatialSource source in _passKeys)
                 {
                     if (!sources.Contains(source))
                     {
@@ -535,6 +583,12 @@ namespace Emas
             }
             finally
             {
+                _passManagers.Clear();
+                _passInputs.Clear();
+                _passKeys.Clear();
+                _passSources.Clear();
+                _chain.Clear();
+                _visiting.Clear();
                 _updating = false;
             }
         }
@@ -553,14 +607,25 @@ namespace Emas
         /// <summary>Reapplies cached visibility after views add renderers or colliders.</summary>
         internal void RefreshVisibility()
         {
-            foreach (InputRegistration input in new List<InputRegistration>(_inputs))
+            List<InputRegistration> snapshot = _visibilitySnapshots.Count > 0
+                ? _visibilitySnapshots.Pop() : new List<InputRegistration>();
+            snapshot.AddRange(_inputs);
+            try
             {
-                SpatialResult result;
-                if (input.Active && _results.TryGetValue(input.Source, out result)
-                    && input.Output.IsCurrent(result.SourceVersion))
+                foreach (InputRegistration input in snapshot)
                 {
-                    input.Output.RefreshVisibility(result.Visible);
+                    SpatialResult result;
+                    if (input.Active && _results.TryGetValue(input.Source, out result)
+                        && input.Output.IsCurrent(result.SourceVersion))
+                    {
+                        input.Output.RefreshVisibility(result.Visible);
+                    }
                 }
+            }
+            finally
+            {
+                snapshot.Clear();
+                _visibilitySnapshots.Push(snapshot);
             }
         }
 
@@ -652,18 +717,24 @@ namespace Emas
                 (float)Math.Max(0d, -playbackShift), explicitTarget || playbackShift != 0);
         }
 
-        private SpatialSource Observe(ISpatialSource source)
+        private SourceCapture CaptureFor(ISpatialSource source)
         {
-            if (_disposed)
-            {
-                return default(SpatialSource);
-            }
             SourceCapture capture;
             if (!_sources.TryGetValue(source, out capture))
             {
                 capture = new SourceCapture();
                 _sources.Add(source, capture);
             }
+            return capture;
+        }
+
+        private SpatialSource Observe(ISpatialSource source, SourceCapture capture = null)
+        {
+            if (_disposed)
+            {
+                return default(SpatialSource);
+            }
+            capture = capture ?? CaptureFor(source);
             if (capture.Tick != _tick)
             {
                 capture.Tick = _tick;
@@ -682,14 +753,22 @@ namespace Emas
             return capture.Raw;
         }
 
-        private SpatialSource Sample(ISpatialSource source, bool forceProcessing)
+        private SpatialSource Sample(ISpatialSource source, bool forceProcessing, SourceCapture capture = null)
         {
-            SpatialSource raw = Observe(source);
             if (_disposed)
             {
                 return default(SpatialSource);
             }
-            SourceCapture capture = _sources[source];
+            capture = capture ?? CaptureFor(source);
+            if (capture.Tick == _tick && capture.HasSample)
+            {
+                return capture.Sampled;
+            }
+            SpatialSource raw = Observe(source, capture);
+            if (_disposed)
+            {
+                return default(SpatialSource);
+            }
             if (!capture.HasSample)
             {
                 capture.HasSample = true;
@@ -730,8 +809,18 @@ namespace Emas
             {
                 return;
             }
-            List<ISpatialSource> chain = new List<ISpatialSource>();
-            HashSet<ISpatialSource> visiting = new HashSet<ISpatialSource>(Comparer);
+            InputRegistration direct;
+            SourceCapture prepared;
+            if (_currentInputs.TryGetValue(first, out direct) && direct.Active && direct.Output.AttachmentParent == null
+                && _sources.TryGetValue(first, out prepared) && prepared.Tick == _tick && prepared.HasSample)
+            {
+                _results[first] = Compose(prepared.Sampled);
+                return;
+            }
+            List<ISpatialSource> chain = _chain;
+            HashSet<ISpatialSource> visiting = _visiting;
+            chain.Clear();
+            visiting.Clear();
             ISpatialSource current = first;
             bool cycle = false;
             while (current != null && !_results.ContainsKey(current))
@@ -762,7 +851,7 @@ namespace Emas
                 ISpatialSource parent = input.Output.AttachmentParent;
                 if (parent == null)
                 {
-                    _results[source] = Compose(source, sampled);
+                    _results[source] = Compose(sampled);
                     continue;
                 }
                 SpatialResult parentResult;
@@ -776,7 +865,7 @@ namespace Emas
                     }
                     Vector3 scenePosition = sceneParent.Value.position;
                     Double3 precise = new Double3(scenePosition.x, scenePosition.y, scenePosition.z);
-                    parentResult = new SpatialResult(precise, sceneParent.Value.rotation, true, true, true, 0, precise);
+                    parentResult = new SpatialResult(precise, sceneParent.Value.rotation, true, true, true, 0);
                 }
                 Double3 position = parentResult.Position + SpatialMath.Rotate(parentResult.Rotation, input.Output.AttachmentPosition);
                 Quaternion rotation = parentResult.Rotation * input.Output.AttachmentRotation;
@@ -784,31 +873,29 @@ namespace Emas
                 bool visible = parentManager == null || parentManager.IsWithinOutputRange(position);
                 Vector3 ignored;
                 visible &= SpatialMath.TryToVector3(position, out ignored);
-                _results[source] = new SpatialResult(position, rotation, true, true, visible, sampled.Version, position);
+                _results[source] = new SpatialResult(position, rotation, true, true, visible, sampled.Version);
             }
         }
 
-        private SpatialResult Compose(ISpatialSource source, SpatialSource sampled)
+        private SpatialResult Compose(SpatialSource sampled)
         {
             SpatialSource projected = Project(sampled);
             bool hasPose = projected.IsAvailable && projected.HasPosition
                 && projected.Context.Space == ReferenceSpace.Cartesian;
-            SpatialSource raw = Observe(source);
             SpatialSource rangeInput = new SpatialSource(sampled.ObservationPosition,
                 sampled.HasRotation ? sampled.Rotation : (Quaternion?)null, sampled.Context,
                 sampled.PositionTime, sampled.RotationTime, sampled.PositionReceivedTime,
                 sampled.RotationReceivedTime, sampled.Version, sampled.RotationSpace, sampled.EarthCenteredBodyAxes);
-            SpatialSource observation = raw.HasPosition ? Project(raw) : projected;
-            SpatialSource rangeObservation = Project(rangeInput);
+            SpatialSource rangeObservation = Project(rangeInput, false);
             Vector3 ignored;
             bool observationVisible = rangeObservation.IsAvailable && rangeObservation.HasPosition
                 && SpatialMath.TryToVector3(rangeObservation.Position, out ignored);
             bool visible = hasPose && observationVisible && SpatialMath.TryToVector3(projected.Position, out ignored);
             return new SpatialResult(projected.Position, projected.Rotation, hasPose, projected.HasRotation,
-                visible, sampled.Version, observation.Position, observation.Rotation, observationVisible);
+                visible, sampled.Version, observationVisible);
         }
 
-        private SpatialSource Project(SpatialSource source)
+        private SpatialSource Project(SpatialSource source, bool includeRotation = true)
         {
             if (source.HasRotation && source.Context.Space == ReferenceSpace.Cartesian
                 && source.RotationSpace != RotationSpace.Source)
@@ -817,7 +904,7 @@ namespace Emas
             }
             try
             {
-                return ProjectValue(source);
+                return ProjectValue(source, includeRotation);
             }
             catch (ArgumentOutOfRangeException)
             {
@@ -826,12 +913,12 @@ namespace Emas
             }
         }
 
-        private SpatialSource ProjectValue(SpatialSource source)
+        private SpatialSource ProjectValue(SpatialSource source, bool includeRotation)
         {
             SpatialManager manager = ManagerFor(source);
             if (manager != null)
             {
-                return manager.Project(source);
+                return manager.Project(source, includeRotation: includeRotation);
             }
             if (source.Context.Basis == SpatialInputBasis.FrameLocal || !source.IsAvailable
                 || !source.HasPosition || source.Context.Space != ReferenceSpace.Cartesian
@@ -840,7 +927,7 @@ namespace Emas
                 return default(SpatialSource);
             }
             return new SpatialSource(source.Context.Coordinates.ToUnity(source.Position),
-                source.HasRotation ? source.Context.Coordinates.ToUnityRotation(source.Rotation) : (Quaternion?)null,
+                includeRotation && source.HasRotation ? source.Context.Coordinates.ToUnityRotation(source.Rotation) : (Quaternion?)null,
                 SpatialInputContext.Identity, source.PositionTime, source.RotationTime,
                 source.PositionReceivedTime, source.RotationReceivedTime, source.Version);
         }
@@ -869,13 +956,13 @@ namespace Emas
                         CoordinateSystem.Unity, manager.Id)), true);
                 _writes.Add(new PendingOutput(group.Value, new SpatialResult(source.Position, source.Rotation,
                     source.HasPosition, source.HasRotation, source.IsAvailable && source.Context.Space == ReferenceSpace.Cartesian,
-                    manager.Id, source.Position)));
+                    manager.Id)));
             }
         }
 
-        private HashSet<ISpatialSource> CollectSources(List<SpatialManager> managers)
+        private HashSet<ISpatialSource> CollectSources(List<SpatialManager> managers, HashSet<ISpatialSource> sources)
         {
-            HashSet<ISpatialSource> sources = new HashSet<ISpatialSource>(Comparer);
+            sources.Clear();
             foreach (InputRegistration input in _inputs)
             {
                 if (input.Active)
@@ -961,7 +1048,8 @@ namespace Emas
             {
                 _clock.Reset();
                 ProjectedTime = null;
-                HashSet<ISpatialSource> sources = CollectSources(new List<SpatialManager>(_managers.Values));
+                HashSet<ISpatialSource> sources = CollectSources(new List<SpatialManager>(_managers.Values),
+                    new HashSet<ISpatialSource>(Comparer));
                 foreach (ISpatialSource source in sources)
                 {
                     try
@@ -988,6 +1076,10 @@ namespace Emas
 
         private void ApplyPending()
         {
+            if (_pending.Count == 0)
+            {
+                return;
+            }
             Action[] pending = _pending.ToArray();
             _pending.Clear();
             _applyingPending = true;
@@ -1008,6 +1100,26 @@ namespace Emas
             }
         }
 
+        private void ApplyOuter()
+        {
+            _outer = _requestedOuter != null && _requestedOuter.Active ? _requestedOuter : null;
+        }
+
+        private bool WritesAreOrdered()
+        {
+            int previous = int.MinValue;
+            for (int index = 0; index < _writes.Count; index++)
+            {
+                int depth = _writes[index].Depth;
+                if (depth < previous)
+                {
+                    return false;
+                }
+                previous = depth;
+            }
+            return true;
+        }
+
         private void ThrowIfDisposed()
         {
             if (_disposed)
@@ -1021,7 +1133,7 @@ namespace Emas
             bool rotation = source.RotationTime.HasValue && (!source.PositionTime.HasValue
                 || source.RotationTime.Value.CompareTo(source.PositionTime.Value) > 0);
             received = rotation ? source.RotationReceivedTime : source.PositionReceivedTime;
-            if (source.PositionTime.HasValue && Nullable.Equals(source.PositionTime, source.RotationTime))
+            if (source.PositionTime.HasValue && EqualityComparer<Timestamp?>.Default.Equals(source.PositionTime, source.RotationTime))
             {
                 received = Math.Min(source.PositionReceivedTime, source.RotationReceivedTime);
             }
@@ -1031,12 +1143,12 @@ namespace Emas
         private static SpatialResult Hidden(long version)
         {
             return new SpatialResult(default(Double3), Quaternion.identity, false, false, false,
-                version, default(Double3), observationVisible: false);
+                version, observationVisible: false);
         }
 
         private static int CompareOutputs(PendingOutput left, PendingOutput right)
         {
-            return left.Output.SceneDepth.CompareTo(right.Output.SceneDepth);
+            return left.Depth.CompareTo(right.Depth);
         }
     }
 }

@@ -5,6 +5,8 @@ namespace Emas
     /// <summary>Provides timing and coordinate conventions for a pre-prediction observation filter.</summary>
     public readonly struct FilterContext
     {
+        private readonly GeographicPoint _geography;
+        private readonly GeographicInput _geographicInput;
         /// <summary>Gets the local processing time.</summary>
         /// <value>The injected provider's monotonic seconds, separate from the SDK sample clock.</value>
         public double Time { get; }
@@ -42,6 +44,8 @@ namespace Emas
             Space = spatial.InputContext.Space;
             RotationSpace = spatial.InputRotationSpace;
             EarthCenteredBodyAxes = spatial.EarthCenteredBodyAxes;
+            _geography = spatial.GeographyFor(spatial.Position);
+            _geographicInput = spatial.Geographic;
         }
 
         /// <summary>Converts stored SDK angular motion to the world axes of an orientation quaternion.</summary>
@@ -59,7 +63,7 @@ namespace Emas
             if (state.AngularVelocityIsWorld)
             {
                 Double3 worldRate = RotationSpace == RotationSpace.EarthCentered ? rate
-                    : state.Position.HasValue ? new GeographicBasis(GeoPosition.FromEarthCentered(state.Position.Value))
+                    : state.Position.HasValue ? BasisAt(state.Position.Value)
                         .ToLocal(rate) * -1d : default(Double3);
                 return RotationSpace == RotationSpace.Source ? SourceCoordinates.ToSourceAngularVelocity(worldRate) : worldRate;
             }
@@ -89,6 +93,12 @@ namespace Emas
             }
 
             return RotationSpace == RotationSpace.EarthCentered ? EarthCenteredBodyAxes.Value.ToUnityAngularVelocity(rate) : rate;
+        }
+
+        private GeographicBasis BasisAt(Double3 position)
+        {
+            return _geography != null ? _geography.Get(position, _geographicInput)
+                : new GeographicBasis(GeoPosition.FromEarthCentered(position));
         }
     }
 }

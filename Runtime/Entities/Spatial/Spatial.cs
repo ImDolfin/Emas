@@ -18,6 +18,7 @@ namespace Emas
         private readonly PoseData _data = new PoseData();
         private readonly PoseHistory _history = new PoseHistory();
         private readonly PosePresenter _presenter = new PosePresenter();
+        private Func<bool> _compositionIsCurrent;
         private readonly PresentationSuppression _suppression = new PresentationSuppression();
         private bool _directPose;
         private RotationSpace _rotationSpace;
@@ -29,8 +30,8 @@ namespace Emas
         private readonly GeographicInput _geographic = new GeographicInput();
         private MotionData _motion;
         private MotionProcessor _processor;
-        private GeographicPoint _rawGeography;
-        private GeographicPoint _sampledGeography;
+        private readonly GeographicPoint _rawGeography = new GeographicPoint();
+        private readonly GeographicPoint _sampledGeography = new GeographicPoint();
         private Extrapolation _extrapolation;
         private Filter _filter;
         private ITimeSource _timeSource = UnityTimeSource.Default;
@@ -206,6 +207,7 @@ namespace Emas
 
         internal PoseHistory History => _history;
 
+        /// <summary>Gets the pure conversion cache for accepted geographic observations.</summary>
         internal GeographicInput Geographic => _geographic;
 
         internal long PositionVersion => _data.PositionVersion;
@@ -708,6 +710,14 @@ namespace Emas
         internal void UnbindComposition()
         {
             _observedPose = null;
+            _compositionIsCurrent = null;
+        }
+
+        /// <summary>Installs the composition owner's check for unchanged input-basis defaults.</summary>
+        /// <param name="isCurrent">The locally owned check, cleared when this input is unbound.</param>
+        internal void SetCompositionGuard(Func<bool> isCurrent)
+        {
+            _compositionIsCurrent = isCurrent;
         }
 
         /// <summary>Copies accepted or prepared pose values without exporting this component.</summary>
@@ -775,7 +785,7 @@ namespace Emas
         }
 
         // Apply prediction and smoothing after all SDK readers run and before saving the shared reference.
-        internal void PreparePresentation(SpatialEvaluation clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes,
+        internal void PreparePresentation(in SpatialEvaluation clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes,
             bool directPose = false)
         {
             // Attach/Detach reset once at the state transition. Attached roots only
@@ -824,6 +834,14 @@ namespace Emas
             // separate from interpolated/presented points to avoid evicting it on previews.
             return position == Position ? _rawGeography.Get(position, _geographic)
                 : _sampledGeography.Get(position, _geographic);
+        }
+
+        /// <summary>Gets a pure tangent cache without retaining the root or its tracking host.</summary>
+        /// <param name="position">The Earth-centered point selecting raw or sampled storage.</param>
+        /// <returns>The cache shared by filters and prediction at that point.</returns>
+        internal GeographicPoint GeographyFor(Double3 position)
+        {
+            return position == Position ? _rawGeography : _sampledGeography;
         }
 
         /// <summary>Updates presentation suppression while retaining tracking and authored component states.</summary>
@@ -1036,6 +1054,10 @@ namespace Emas
 
         private void EnsureComposition()
         {
+            if (_compositionIsCurrent != null && _compositionIsCurrent())
+            {
+                return;
+            }
             SpatialSetup.Initialize(this);
         }
 

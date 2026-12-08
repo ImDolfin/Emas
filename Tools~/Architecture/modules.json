@@ -45,8 +45,6 @@
         "P:Emas.SpatialResult.HasRotation",
         "P:Emas.SpatialResult.Visible",
         "P:Emas.SpatialResult.SourceVersion",
-        "P:Emas.SpatialResult.ObservedPosition",
-        "P:Emas.SpatialResult.ObservedRotation",
         "P:Emas.SpatialResult.ObservationVisible"
       ]
     },
@@ -109,6 +107,7 @@
         "M:Emas.SpatialMath.NormalizeRotation(UnityEngine.Quaternion,System.String)",
         "M:Emas.SpatialMath.Rotate(UnityEngine.Quaternion,Emas.Double3)",
         "M:Emas.SpatialMath.AngularDisplacement(Emas.Double3,System.Double)",
+        "M:Emas.SpatialMath.AngularDisplacement(System.Double,System.Double,System.Double,System.Double)",
         "M:Emas.SpatialMath.RotationRate(UnityEngine.Quaternion,UnityEngine.Quaternion,System.Double)",
         "M:Emas.SpatialMath.TryToVector3(Emas.Double3,UnityEngine.Vector3@)",
         "M:Emas.Timestamp.OffsetBy(System.Double)",

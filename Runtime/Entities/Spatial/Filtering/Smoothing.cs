@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using UnityEngine;
 
@@ -94,7 +95,7 @@ namespace Emas
             FilterState output = input;
             if (input.Position.HasValue)
             {
-                bool changed = !Nullable.Equals(input.Position, _input.Position) || !Nullable.Equals(input.PositionTime, _input.PositionTime);
+                bool changed = !EqualityComparer<Double3?>.Default.Equals(input.Position, _input.Position) || !EqualityComparer<Timestamp?>.Default.Equals(input.PositionTime, _input.PositionTime);
                 bool motionAvailable = Eligible(input.Velocity, input.VelocityTime, input.PositionTime);
                 double step = Interval(input.PositionTime, _previous.PositionTime, changed, context.Time - _positionChangedAt);
                 Double3 velocity = input.Velocity.GetValueOrDefault();
@@ -121,7 +122,7 @@ namespace Emas
 
             if (input.Rotation.HasValue)
             {
-                bool changed = !Nullable.Equals(input.Rotation, _input.Rotation) || !Nullable.Equals(input.RotationTime, _input.RotationTime);
+                bool changed = !EqualityComparer<Quaternion?>.Default.Equals(input.Rotation, _input.Rotation) || !EqualityComparer<Timestamp?>.Default.Equals(input.RotationTime, _input.RotationTime);
                 bool motionAvailable = Eligible(input.AngularVelocity, input.AngularVelocityTime, input.RotationTime);
                 if (motionAvailable || _rotationHalfLife <= 0)
                 {

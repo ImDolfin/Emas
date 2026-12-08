@@ -108,6 +108,10 @@ namespace Emas
         /// <returns>The copied values and revision with the requested validity.</returns>
         public SpatialSource WithAvailability(bool available)
         {
+            if (IsAvailable == available)
+            {
+                return this;
+            }
             return new SpatialSource(HasPosition ? Position : (Double3?)null,
                 HasRotation ? Rotation : (Quaternion?)null, Context, PositionTime, RotationTime,
                 PositionReceivedTime, RotationReceivedTime, Version, RotationSpace, EarthCenteredBodyAxes,

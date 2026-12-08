@@ -6,6 +6,7 @@ namespace Emas
     /// <summary>Resolves one frame from immutable source values without tracking-host access.</summary>
     internal sealed class SpatialManager
     {
+        private LocalProjection _projection;
         private SpatialSource _lastSource;
         private bool _hasSource;
         private FrameSnapshot _settings;
@@ -97,6 +98,7 @@ namespace Emas
                 SpatialMath.NormalizeRotation(alignment, "alignment"), axes, _settings.MaxDistance,
                 _sourceSpace, _sourceSpace == ReferenceSpace.Geographic ? _geographicBasis : (GeographicBasis?)null,
                 InputBasis);
+            _projection = local;
             SpatialSource descriptor = new SpatialSource(captured.Position, captured.HasRotation ? captured.Rotation : (Quaternion?)null,
                 captured.Context, captured.PositionTime, captured.RotationTime, captured.PositionReceivedTime,
                 captured.RotationReceivedTime, captured.Version, captured.RotationSpace, captured.EarthCenteredBodyAxes,
@@ -107,14 +109,15 @@ namespace Emas
         /// <summary>Transforms one input through this local stage and its connected outer stages.</summary>
         /// <param name="source">The source-space input.</param>
         /// <param name="ignoreRange">True composes a group origin independently of entity visibility limits.</param>
+        /// <param name="includeRotation">False converts only position for observation-range checks.</param>
         /// <returns>The transformed value, or an unavailable snapshot when the path cannot resolve.</returns>
-        internal SpatialSource Project(SpatialSource source, bool ignoreRange = false)
+        internal SpatialSource Project(SpatialSource source, bool ignoreRange = false, bool includeRotation = true)
         {
             if (!Active || !Context.HasValue || !source.IsAvailable || !source.HasPosition)
             {
                 return default(SpatialSource);
             }
-            LocalProjection projection = Context.Value.Local;
+            LocalProjection projection = _projection;
             if (ignoreRange)
             {
                 projection = new LocalProjection(true, _sourcePosition, _settings.Position,
@@ -136,7 +139,7 @@ namespace Emas
                 {
                     return default(SpatialSource);
                 }
-                rotation = source.HasRotation ? _settings.Rotation
+                rotation = includeRotation && source.HasRotation ? _settings.Rotation
                     * source.Context.Coordinates.ToUnityRotation(source.Rotation) : Quaternion.identity;
                 Quaternion groupRotation = _settings.FollowRotation ? _sourceRotation : Quaternion.identity;
                 Double3 groupOffset = SpatialMath.Rotate(groupRotation, position);
@@ -147,16 +150,19 @@ namespace Emas
                 CoordinateSystem? bodyAxes = null;
                 if (_sourceSpace == ReferenceSpace.Geographic)
                 {
-                    rotation = _geographicBasis.ToEarthCenteredRotation(rotation, CoordinateSystem.NorthEastDown);
+                    if (includeRotation && source.HasRotation)
+                    {
+                        rotation = _geographicBasis.ToEarthCenteredRotation(rotation, CoordinateSystem.NorthEastDown);
+                    }
                     rotationSpace = RotationSpace.EarthCentered;
                     bodyAxes = CoordinateSystem.NorthEastDown;
                 }
-                source = new SpatialSource(position, source.HasRotation ? rotation : (Quaternion?)null,
-                    new SpatialInputContext(Context.Value.Source.Context.Basis, _sourceSpace, CoordinateSystem.Unity,
-                        Context.Value.Source.Context.FrameId),
+                source = new SpatialSource(position, includeRotation && source.HasRotation ? rotation : (Quaternion?)null,
+                    new SpatialInputContext(_lastSource.Context.Basis, _sourceSpace, CoordinateSystem.Unity,
+                        _lastSource.Context.FrameId),
                     source.PositionTime, source.RotationTime, source.PositionReceivedTime, source.RotationReceivedTime,
                     source.Version, rotationSpace, bodyAxes);
-                return Parent != null ? Parent.Project(source, ignoreRange) : source;
+                return Parent != null ? Parent.Project(source, ignoreRange, includeRotation) : source;
             }
 
             if (source.Context.Basis != SpatialInputBasis.Shared || source.Context.Space != _sourceSpace)
@@ -169,8 +175,8 @@ namespace Emas
             {
                 return default(SpatialSource);
             }
-            rotation = ProjectRotation(projection, source);
-            return new SpatialSource(position, source.HasRotation ? rotation : (Quaternion?)null,
+            rotation = includeRotation ? ProjectRotation(projection, source) : Quaternion.identity;
+            return new SpatialSource(position, includeRotation && source.HasRotation ? rotation : (Quaternion?)null,
                 SpatialInputContext.Identity, source.PositionTime, source.RotationTime,
                 source.PositionReceivedTime, source.RotationReceivedTime, source.Version);
         }
@@ -186,7 +192,7 @@ namespace Emas
             }
             if (InputBasis == SpatialInputBasis.Shared)
             {
-                return Context.Value.Local.ContainsUnityPosition(position);
+                return _projection.ContainsUnityPosition(position);
             }
             if (_settings.MaxDistance.HasValue)
             {

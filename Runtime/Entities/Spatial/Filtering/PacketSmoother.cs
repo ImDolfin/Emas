@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using UnityEngine;
 
@@ -79,8 +80,8 @@ namespace Emas
             FilterState output = input;
             try
             {
-                bool positionChanged = !Nullable.Equals(input.Position, _input.Position) || !Nullable.Equals(input.PositionTime, _input.PositionTime);
-                bool rotationChanged = !Nullable.Equals(input.Rotation, _input.Rotation) || !Nullable.Equals(input.RotationTime, _input.RotationTime);
+                bool positionChanged = !EqualityComparer<Double3?>.Default.Equals(input.Position, _input.Position) || !EqualityComparer<Timestamp?>.Default.Equals(input.PositionTime, _input.PositionTime);
+                bool rotationChanged = !EqualityComparer<Quaternion?>.Default.Equals(input.Rotation, _input.Rotation) || !EqualityComparer<Timestamp?>.Default.Equals(input.RotationTime, _input.RotationTime);
                 if (input.Position.HasValue)
                 {
                     double step = input.PositionTime.HasValue && _input.PositionTime.HasValue

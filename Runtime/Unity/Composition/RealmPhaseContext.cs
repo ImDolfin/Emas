@@ -10,7 +10,7 @@ namespace Emas
         internal RealmPhase Phase { get; }
 
         /// <summary>Gets a copied membership snapshot of tracked roots.</summary>
-        /// <value>Guarded root entries, including pending and temporarily unavailable roots.</value>
+        /// <value>Guarded root entries valid during this synchronous callback, including unavailable roots.</value>
         internal IReadOnlyList<TrackedRoot> Roots { get; }
 
         /// <summary>Gets the captured monotonic time.</summary>

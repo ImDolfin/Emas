@@ -6,6 +6,8 @@ namespace Emas
     /// <summary>Writes composed values through the owning tracking callback boundary.</summary>
     internal sealed class TrackingSpatialOutput : ISpatialOutput
     {
+        private readonly TrackedRoot.Callback<SpatialResult, bool> _apply;
+        private readonly TrackedRoot.Callback<bool, bool> _refreshVisibility;
         private readonly TrackedRoot _root;
         private readonly Spatial _spatial;
         private readonly Func<Key, ISpatialSource> _resolve;
@@ -36,6 +38,8 @@ namespace Emas
             _spatial = spatial;
             _resolve = resolve;
             _sceneParent = sceneParent;
+            _apply = Apply;
+            _refreshVisibility = RefreshVisibility;
         }
 
         /// <summary>Checks that the sampled source still owns this output.</summary>
@@ -51,12 +55,7 @@ namespace Emas
         public void Apply(SpatialResult result)
         {
             bool ignored;
-            _root.TryInvoke(root =>
-            {
-                _spatial.ApplyComposed(result);
-                _root.SetPresentationVisible(!_spatial.enabled || _spatial.IsInRange);
-                return true;
-            }, out ignored, "Apply spatial output");
+            _root.TryInvoke(result, _apply, out ignored, "Apply spatial output");
         }
 
         /// <summary>Suppresses newly activated view components without writing the pose again.</summary>
@@ -68,11 +67,7 @@ namespace Emas
                 return;
             }
             bool ignored;
-            _root.TryInvoke(root =>
-            {
-                _spatial.SetInRange(!_spatial.enabled || visible);
-                return true;
-            }, out ignored, "Refresh spatial visibility");
+            _root.TryInvoke(visible, _refreshVisibility, out ignored, "Refresh spatial visibility");
         }
 
         /// <summary>Reports a callback failure to tracking without stopping healthy siblings.</summary>
@@ -95,6 +90,19 @@ namespace Emas
                 transform = transform.parent;
             }
             return depth;
+        }
+
+        private bool Apply(Ghost root, in SpatialResult result)
+        {
+            _spatial.ApplyComposed(result);
+            _root.SetPresentationVisible(!_spatial.enabled || _spatial.IsInRange);
+            return true;
+        }
+
+        private bool RefreshVisibility(Ghost root, in bool visible)
+        {
+            _spatial.SetInRange(!_spatial.enabled || visible);
+            return true;
         }
     }
 }

@@ -5,7 +5,7 @@ namespace Emas
 {
     internal static class PredictionEvaluator
     {
-        internal static Prediction Evaluate(PredictionRequest request, IPredictionModel model)
+        internal static Prediction Evaluate(in PredictionRequest request, IPredictionModel model)
         {
             Double3 displacement = default(Double3);
             Double3 position = request.Position;

@@ -18,6 +18,23 @@ namespace Emas
             AngularVelocity
         }
 
+        private readonly struct HistorySample
+        {
+            /// <summary>Stores the retained SDK timestamp.</summary>
+            internal readonly Timestamp Time;
+            /// <summary>Stores the vector at that timestamp.</summary>
+            internal readonly Double3 Value;
+
+            /// <summary>Copies a sample for this fit's stack-local window.</summary>
+            /// <param name="time">The SDK timestamp.</param>
+            /// <param name="value">The observed vector.</param>
+            internal HistorySample(Timestamp time, Double3 value)
+            {
+                Time = time;
+                Value = value;
+            }
+        }
+
         private struct LinearMotion
         {
             internal Double3? Velocity;
@@ -106,7 +123,50 @@ namespace Emas
         /// <returns>The absolute source pose and its linear and angular velocity after observation filtering.</returns>
         public Prediction Predict(PredictionRequest request)
         {
-            return PredictionEvaluator.Evaluate(request, this);
+            Double3 position = request.Position;
+            Double3 velocity = default(Double3);
+            Quaternion rotation = request.Rotation;
+            Double3 angularVelocity = default(Double3);
+            // Prepare each model once instead of copying history contexts through four interface calls.
+            ExtrapolationContext positionContext = request.PositionContext;
+            ExtrapolationContext rotationContext = request.RotationContext;
+            try
+            {
+                if (positionContext.Position.HasValue)
+                {
+                    LinearMotion motion = LinearAt(positionContext);
+                    double seconds = request.PositionSeconds;
+                    if (motion.Velocity.HasValue)
+                    {
+                        position += motion.Velocity.Value * seconds
+                            + motion.Acceleration.GetValueOrDefault() * (0.5d * seconds * seconds);
+                        velocity = motion.Velocity.Value + motion.Acceleration.GetValueOrDefault() * seconds;
+                    }
+                }
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                velocity = default(Double3);
+            }
+
+            try
+            {
+                if (rotationContext.Rotation.HasValue)
+                {
+                    AngularMotion motion = AngularAt(rotationContext);
+                    double seconds = request.RotationSeconds;
+                    Quaternion offset = seconds > 0
+                        ? IntegrateAngular(motion.Velocity, motion.Acceleration, seconds, rotationContext.AngularVelocityIsWorld)
+                        : Quaternion.identity;
+                    rotation = request.ComposeRotation(offset);
+                    angularVelocity = request.ConvertAngularVelocity(motion.Velocity + motion.Acceleration * seconds, rotation);
+                }
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                angularVelocity = default(Double3);
+            }
+            return new Prediction(position, rotation, velocity, angularVelocity);
         }
 
         /// <summary>Extends linear velocity with one half acceleration times squared duration.</summary>
@@ -160,7 +220,7 @@ namespace Emas
             return motion.Velocity + motion.Acceleration * seconds;
         }
 
-        private static LinearMotion LinearAt(ExtrapolationContext context)
+        private static LinearMotion LinearAt(in ExtrapolationContext context)
         {
             if (!context.TryPrediction(typeof(ConstantAccelerationExtrapolation), 0, 0, out LinearMotion motion))
             {
@@ -185,7 +245,7 @@ namespace Emas
             return motion;
         }
 
-        private static AngularMotion AngularAt(ExtrapolationContext context)
+        private static AngularMotion AngularAt(in ExtrapolationContext context)
         {
             if (context.AngularVelocity.HasValue && !context.AngularVelocityIsEstimated
                 && context.AngularVelocity.Value == default(Double3))
@@ -285,6 +345,7 @@ namespace Emas
         }
 
         private static bool Window(in ExtrapolationContext context, Samples kind, int minimum,
+            Span<HistorySample> samples,
             out Timestamp newest, out Double3 anchor, out int count, out double span, out bool constant)
         {
             count = 0;
@@ -296,6 +357,7 @@ namespace Emas
             }
 
             count = 1;
+            samples[0] = new HistorySample(newest, anchor);
             for (int index = 1; index < MaximumSamples; index++)
             {
                 if (!Read(context, kind, index, out Timestamp time, out Double3 sample))
@@ -309,7 +371,7 @@ namespace Emas
                     break;
                 }
 
-                count++;
+                samples[count++] = new HistorySample(time, sample);
                 span = age;
                 constant &= sample == anchor;
             }
@@ -330,11 +392,14 @@ namespace Emas
             }
         }
 
-        private static bool FitRates(in ExtrapolationContext context, Samples kind, out Double3 value, out Double3 acceleration, out Timestamp newest)
+        private static bool FitRates(in ExtrapolationContext context, Samples kind,
+            out Double3 value, out Double3 acceleration, out Timestamp newest)
         {
             value = default(Double3);
             acceleration = default(Double3);
-            if (!Window(context, kind, 2, out newest, out Double3 anchor, out int count, out double span, out bool constant))
+            Span<HistorySample> samples = stackalloc HistorySample[MaximumSamples];
+            if (!Window(context, kind, 2, samples, out newest, out Double3 anchor,
+                out int count, out double span, out bool constant))
             {
                 return false;
             }
@@ -350,8 +415,8 @@ namespace Emas
             Fit fit = default(Fit);
             for (int index = 0; index < count; index++)
             {
-                Read(context, kind, index, out Timestamp time, out Double3 sample);
-                fit.Add(time.ElapsedSince(newest) / span, sample - anchor);
+                HistorySample sample = samples[index];
+                fit.Add(sample.Time.ElapsedSince(newest) / span, sample.Value - anchor);
             }
 
             if (!fit.Line(out Double3 intercept, out Double3 slope))
@@ -368,7 +433,9 @@ namespace Emas
         {
             velocity = default(Double3);
             acceleration = default(Double3);
-            if (!Window(context, Samples.Position, 3, out Timestamp newest, out Double3 anchor, out int count, out double span, out bool constant))
+            Span<HistorySample> samples = stackalloc HistorySample[MaximumSamples];
+            if (!Window(context, Samples.Position, 3, samples, out Timestamp newest, out Double3 anchor,
+                out int count, out double span, out bool constant))
             {
                 return false;
             }
@@ -381,8 +448,8 @@ namespace Emas
             Fit fit = default(Fit);
             for (int index = 0; index < count; index++)
             {
-                context.TryGetPositionSample(index, out Timestamp time, out Double3 position);
-                fit.AddQuadratic(time.ElapsedSince(newest) / span, position - anchor);
+                HistorySample sample = samples[index];
+                fit.AddQuadratic(sample.Time.ElapsedSince(newest) / span, sample.Value - anchor);
             }
 
             if (!fit.Quadratic(out Double3 linear, out Double3 quadratic))
@@ -481,6 +548,26 @@ namespace Emas
                 return SpatialMath.AngularDisplacement(velocity * seconds + acceleration * (0.5d * seconds * seconds), 1d);
             }
 
+            double path = (velocityScale + accelerationScale * seconds) * seconds;
+            if (path <= 0.1d)
+            {
+                double crossX = velocity.Y * acceleration.Z - velocity.Z * acceleration.Y;
+                double crossY = velocity.Z * acceleration.X - velocity.X * acceleration.Z;
+                double crossZ = velocity.X * acceleration.Y - velocity.Y * acceleration.X;
+                double factor = seconds * seconds * seconds / 12d;
+                double correction = Math.Max(Math.Abs(crossX), Math.Max(Math.Abs(crossY), Math.Abs(crossZ))) * factor;
+                if (correction <= 1e-8d)
+                {
+                    // The leading noncommuting term is below float quaternion precision; retain its sign too.
+                    double sign = world ? -1d : 1d;
+                    double accelerationTime = 0.5d * seconds * seconds;
+                    return SpatialMath.AngularDisplacement(
+                        velocity.X * seconds + acceleration.X * accelerationTime + sign * crossX * factor,
+                        velocity.Y * seconds + acceleration.Y * accelerationTime + sign * crossY * factor,
+                        velocity.Z * seconds + acceleration.Z * accelerationTime + sign * crossZ * factor, 1d);
+                }
+            }
+
             // Changing axes do not commute. Bounded midpoint steps retain body/world composition
             // without creating a shared per-entity integrator or mutating preview state.
             int steps = (int)Math.Min(64d, Math.Max(1d, Math.Ceiling(seconds * 120d)));
@@ -488,8 +575,9 @@ namespace Emas
             Quaternion rotation = Quaternion.identity;
             for (int index = 0; index < steps; index++)
             {
-                Double3 rate = velocity + acceleration * (seconds * ((index + 0.5d) / steps));
-                Quaternion increment = SpatialMath.AngularDisplacement(rate, step);
+                double elapsed = seconds * ((index + 0.5d) / steps);
+                Quaternion increment = SpatialMath.AngularDisplacement(velocity.X + acceleration.X * elapsed,
+                    velocity.Y + acceleration.Y * elapsed, velocity.Z + acceleration.Z * elapsed, step);
                 rotation = world ? increment * rotation : rotation * increment;
             }
 
