@@ -13,6 +13,8 @@ namespace Emas
             internal Double3 Output;
         }
 
+        private const double EllipsoidSurfaceHeightMeters = 0;
+
         private bool _hasPosition;
         private GeoPosition _position;
         private Double3 _earthCentered;
@@ -59,7 +61,8 @@ namespace Emas
         {
             // Below the ellipsoid, extreme negative heights can have another canonical
             // inverse. Leave those and Earth's centre to the normal ECEF validation.
-            if (_hasPosition && _position.HeightMeters >= 0 && position == _earthCentered && position != default(Double3))
+            if (_hasPosition && _position.HeightMeters >= EllipsoidSurfaceHeightMeters
+                && position == _earthCentered && position != default(Double3))
             {
                 basis = Basis(_position);
                 return true;
@@ -83,22 +86,26 @@ namespace Emas
             return _basis;
         }
 
-        private Double3 Convert(GeoPosition origin, Double3 value, ref VectorCache cache)
+        private Double3 Convert(GeoPosition origin, Double3 eastNorthUp, ref VectorCache cache)
         {
             // Height does not change vector axes, but invalid height must still fail
             // even on a cache hit or on a packet rejected for its timestamp.
-            SpatialMath.ValidatePosition(value, "eastNorthUp");
+            SpatialMath.ValidatePosition(eastNorthUp, nameof(eastNorthUp));
             origin.Validate();
             if (cache.HasValue && cache.Latitude == origin.LatitudeDegrees
-                && cache.Longitude == origin.LongitudeDegrees && cache.Input == value)
+                && cache.Longitude == origin.LongitudeDegrees && cache.Input == eastNorthUp)
             {
                 return cache.Output;
             }
 
-            Double3 result = Basis(origin).ToEarthCentered(new Double3(value.X, value.Z, value.Y));
+            Double3 result = Basis(origin).ToEarthCentered(new Double3(eastNorthUp.X, eastNorthUp.Z, eastNorthUp.Y));
             cache = new VectorCache
             {
-                HasValue = true, Latitude = origin.LatitudeDegrees, Longitude = origin.LongitudeDegrees, Input = value, Output = result
+                HasValue = true,
+                Latitude = origin.LatitudeDegrees,
+                Longitude = origin.LongitudeDegrees,
+                Input = eastNorthUp,
+                Output = result
             };
             return result;
         }

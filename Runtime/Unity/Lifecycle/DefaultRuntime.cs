@@ -2,10 +2,10 @@ using UnityEngine;
 
 namespace Emas
 {
-    // Owns the shared Realm and its Unity update component. Each RealmSetup runs its own updates.
+    /// <summary>Owns the shared Realm and its persistent Unity update component.</summary>
     internal static class DefaultRuntime
     {
-        [DefaultExecutionOrder(-32000)]
+        [DefaultExecutionOrder(TrackingExecutionOrder)]
         private sealed class Runner : MonoBehaviour
         {
             private void Update()
@@ -16,6 +16,11 @@ namespace Emas
                 }
             }
         }
+
+        /// <summary>Runs tracking before ordinary scene update callbacks.</summary>
+        internal const int TrackingExecutionOrder = -32000;
+
+        private const string RunnerObjectName = "[Emas Runner]";
 
         private static Realm _realm;
         private static Runner _runner;
@@ -47,7 +52,7 @@ namespace Emas
             _realm = new Realm();
             if (_runner == null)
             {
-                GameObject runnerObject = new GameObject("[Emas Runner]");
+                GameObject runnerObject = new GameObject(RunnerObjectName);
                 Object.DontDestroyOnLoad(runnerObject);
                 _runner = runnerObject.AddComponent<Runner>();
             }

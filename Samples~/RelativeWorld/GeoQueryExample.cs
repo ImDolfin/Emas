@@ -87,8 +87,8 @@ namespace Emas.RelativeWorld
 
             // Variant filters create new queries and leave the full car query available for counts.
             _carQuery = realm.Query().InAnchor(_anchor.Id).OfKind(GeoSource.Kind).With<Spatial>();
-            _parkedCarQuery = _carQuery.WithVariant(new Variant("target"));
-            _originQuery = _carQuery.WithVariant(new Variant("origin"));
+            _parkedCarQuery = _carQuery.WithVariant(new Variant(GeoSource.TargetVariantId));
+            _originQuery = _carQuery.WithVariant(new Variant(GeoSource.OriginVariantId));
             _birdQuery = realm.Query().InAnchor(_anchor.Id).OfKind(GeoSource.BirdKind).With<Spatial>();
 
             // Observe can report current matches immediately. Departures use keys even after a Ghost is destroyed.

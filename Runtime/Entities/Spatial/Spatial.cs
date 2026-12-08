@@ -15,6 +15,8 @@ namespace Emas
     [AddComponentMenu("Emas/Spatial")]
     public sealed class Spatial : MonoBehaviour
     {
+        private const long PassiveReadVersion = 0;
+
         private readonly PoseData _data = new PoseData();
         private readonly PoseHistory _history = new PoseHistory();
         private readonly PosePresenter _presenter = new PosePresenter();
@@ -311,7 +313,7 @@ namespace Emas
             {
                 return false;
             }
-            Pose? observed = _observedPose(CaptureSource(0, false));
+            Pose? observed = _observedPose(CaptureSource(PassiveReadVersion, false));
             if (!observed.HasValue)
             {
                 return false;

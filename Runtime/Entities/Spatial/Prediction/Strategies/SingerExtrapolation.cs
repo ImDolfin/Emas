@@ -12,9 +12,13 @@ namespace Emas
     [Serializable]
     public sealed class SingerExtrapolation : IExtrapolationStrategy, IPredictionModel
     {
-        [Tooltip("Positive acceleration decay time in seconds; 37% remains after this duration. Smaller approaches constant velocity; larger approaches constant acceleration.")]
+        private const double SmallDecayRatio = 0.01d;
+
+        [Tooltip("Positive acceleration decay time in seconds; 37% remains after this duration. "
+            + "Smaller approaches constant velocity; larger approaches constant acceleration.")]
         [Min(float.Epsilon)]
-        [SerializeField] private float _maneuverTimeConstant = 1f;
+        [SerializeField]
+        private float _maneuverTimeConstant = 1f;
 
         /// <summary>Gets or sets the time for acceleration to decay to 1/e of its observed value.</summary>
         /// <value>A finite, positive duration in seconds, defaulting to 1. Larger values approach constant acceleration; smaller values approach constant velocity.</value>
@@ -64,7 +68,7 @@ namespace Emas
             double tau = _maneuverTimeConstant;
             double ratio = seconds / tau;
             double accelerationWeight;
-            if (ratio < 0.01d)
+            if (ratio < SmallDecayRatio)
             {
                 // Integrating exp(-t/tau) twice gives tau^2*(t/tau - 1 + exp(-t/tau)).
                 // Direct subtraction loses precision near zero. This series approaches t^2/2.
@@ -102,7 +106,7 @@ namespace Emas
 
             double ratio = seconds / _maneuverTimeConstant;
             // Avoid cancellation for short intervals relative to the maneuver time constant.
-            double weight = ratio < 0.01d ? seconds * (1d + ratio * (-0.5d + ratio * (1d / 6d - ratio / 24d)))
+            double weight = ratio < SmallDecayRatio ? seconds * (1d + ratio * (-0.5d + ratio * (1d / 6d - ratio / 24d)))
                 : _maneuverTimeConstant * (1d - Math.Exp(-ratio));
             return context.Velocity.Value + context.Acceleration.GetValueOrDefault() * weight;
         }

@@ -51,10 +51,10 @@ namespace Emas.Sample
         {
             switch (modelCode)
             {
-                case 0:
+                case CarVariants.SmallCarCode:
 
                     return CarVariants.SmallCar;
-                case 1:
+                case CarVariants.LargeCarCode:
 
                     return CarVariants.LargeCar;
                 default:

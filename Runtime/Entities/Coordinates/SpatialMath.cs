@@ -4,8 +4,12 @@ using UnityEngine;
 
 namespace Emas
 {
+    /// <summary>Validates and converts spatial values without retaining runtime state.</summary>
     internal static class SpatialMath
     {
+        private const string RotationParameterName = "rotation";
+        private const string AngularVelocityParameterName = "angularVelocity";
+
         /// <summary>Checks that all coordinates are finite.</summary>
         /// <param name="position">The coordinate to validate.</param>
         /// <param name="parameter">The caller's parameter name.</param>
@@ -25,10 +29,10 @@ namespace Emas
             RequireFiniteAngle(rollDegrees, nameof(rollDegrees));
 
             // Yaw, pitch and roll use aircraft directions, regardless of the source quaternion axes.
-            Quaternion yaw = Quaternion.AngleAxis((float)(yawDegrees % 360d), Vector3.up);
-            Quaternion pitch = Quaternion.AngleAxis(-(float)(pitchDegrees % 360d), Vector3.right);
-            Quaternion roll = Quaternion.AngleAxis(-(float)(rollDegrees % 360d), Vector3.forward);
-            return NormalizeRotation(yaw * pitch * roll, "rotation");
+            Quaternion yaw = Quaternion.AngleAxis((float)(yawDegrees % AngleUnits.FullTurnDegrees), Vector3.up);
+            Quaternion pitch = Quaternion.AngleAxis(-(float)(pitchDegrees % AngleUnits.FullTurnDegrees), Vector3.right);
+            Quaternion roll = Quaternion.AngleAxis(-(float)(rollDegrees % AngleUnits.FullTurnDegrees), Vector3.forward);
+            return NormalizeRotation(yaw * pitch * roll, RotationParameterName);
         }
 
         /// <summary>Checks an ordered finite double without converting it to its bit representation.</summary>
@@ -138,11 +142,12 @@ namespace Emas
             double radians = largest * seconds * length;
             if (!IsFinite(radians))
             {
-                throw new ArgumentOutOfRangeException("angularVelocity", "The angular displacement must be finite.");
+                throw new ArgumentOutOfRangeException(AngularVelocityParameterName, "The angular displacement must be finite.");
             }
 
             Vector3 axis = new Vector3((float)(scaledX / length), (float)(scaledY / length), (float)(scaledZ / length));
-            return Quaternion.AngleAxis((float)((radians % (2d * Math.PI)) * 180d / Math.PI), axis);
+            return Quaternion.AngleAxis(
+                (float)((radians % AngleUnits.FullTurnRadians) * AngleUnits.HalfTurnDegrees / Math.PI), axis);
         }
 
         internal static Double3 RotationRate(Quaternion before, Quaternion after, double seconds)

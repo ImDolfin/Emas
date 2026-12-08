@@ -23,9 +23,18 @@ namespace Emas
             }
         }
 
+        private const int PositionChannel = 0;
+        private const int RotationChannel = 1;
+        private const int VelocityChannel = 2;
+        private const int AccelerationChannel = 3;
+        private const int AngularVelocityChannel = 4;
+        private const int ObservationChannelCount = 5;
+
+        private const long UnseenSourceVersion = -1;
+
         private static readonly Comparison<Observation> _compare = Compare;
         private readonly List<Observation> _pending = new List<Observation>();
-        private readonly Timestamp?[] _seen = new Timestamp?[5];
+        private readonly Timestamp?[] _seen = new Timestamp?[ObservationChannelCount];
         private FilterState _source;
         private bool _initialized;
         private readonly Spatial _spatial;
@@ -37,8 +46,8 @@ namespace Emas
         private int _signature;
         private long _positionVersion;
         private long _rotationVersion;
-        private long _rawPositionVersion = -1;
-        private long _rawRotationVersion = -1;
+        private long _rawPositionVersion = UnseenSourceVersion;
+        private long _rawRotationVersion = UnseenSourceVersion;
         private long _packetHistoryVersion;
         private Timestamp? _packetTime;
         private double? _positionReceivedTime;
@@ -152,8 +161,8 @@ namespace Emas
             _initialized = false;
             _packetTime = null;
             Array.Clear(_seen, 0, _seen.Length);
-            _rawPositionVersion = -1;
-            _rawRotationVersion = -1;
+            _rawPositionVersion = UnseenSourceVersion;
+            _rawRotationVersion = UnseenSourceVersion;
             _positionReceivedTime = null;
             _rotationReceivedTime = null;
 
@@ -258,7 +267,7 @@ namespace Emas
                 // replaying pose samples that precede the new rate's creation time.
                 _source.AngularVelocity = null;
                 _source.AngularVelocityTime = null;
-                _seen[4] = null;
+                _seen[AngularVelocityChannel] = null;
             }
 
             _source.AngularVelocityIsWorld = angularWorld;
@@ -347,23 +356,23 @@ namespace Emas
                     Observation sample = _pending[cursor++];
                     switch (sample.Channel)
                     {
-                        case 0:
+                        case PositionChannel:
                             _source.Position = sample.Vector;
                             _source.PositionTime = time;
                             break;
-                        case 1:
+                        case RotationChannel:
                             _source.Rotation = sample.Rotation;
                             _source.RotationTime = time;
                             break;
-                        case 2:
+                        case VelocityChannel:
                             _source.Velocity = sample.Vector;
                             _source.VelocityTime = time;
                             break;
-                        case 3:
+                        case AccelerationChannel:
                             _source.Acceleration = sample.Vector;
                             _source.AccelerationTime = time;
                             break;
-                        case 4:
+                        case AngularVelocityChannel:
                             _source.AngularVelocity = sample.Vector;
                             _source.AngularVelocityTime = time;
                             break;
@@ -488,25 +497,25 @@ namespace Emas
             {
                 _source.Position = available ? value : (Double3?)null;
                 _source.PositionTime = null;
-                _seen[0] = null;
+                _seen[PositionChannel] = null;
                 return;
             }
 
             bool found = false;
             for (int lookback = 0; _spatial.History.ReadPosition(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
             {
-                if (_seen[0].HasValue && sampleTime.CompareTo(_seen[0].Value) <= 0)
+                if (_seen[PositionChannel].HasValue && sampleTime.CompareTo(_seen[PositionChannel].Value) <= 0)
                 {
                     break;
                 }
 
                 found = true;
-                _pending.Add(new Observation(0, sampleTime, sample, Quaternion.identity));
+                _pending.Add(new Observation(PositionChannel, sampleTime, sample, Quaternion.identity));
             }
 
-            if (!found && (!_seen[0].HasValue || time.Value.CompareTo(_seen[0].Value) > 0))
+            if (!found && (!_seen[PositionChannel].HasValue || time.Value.CompareTo(_seen[PositionChannel].Value) > 0))
             {
-                _pending.Add(new Observation(0, time.Value, value, Quaternion.identity));
+                _pending.Add(new Observation(PositionChannel, time.Value, value, Quaternion.identity));
             }
         }
 
@@ -516,25 +525,25 @@ namespace Emas
             {
                 _source.Rotation = available ? value : (Quaternion?)null;
                 _source.RotationTime = null;
-                _seen[1] = null;
+                _seen[RotationChannel] = null;
                 return;
             }
 
             bool found = false;
             for (int lookback = 0; _spatial.History.ReadRotation(lookback, null, out Timestamp sampleTime, out Quaternion sample); lookback++)
             {
-                if (_seen[1].HasValue && sampleTime.CompareTo(_seen[1].Value) <= 0)
+                if (_seen[RotationChannel].HasValue && sampleTime.CompareTo(_seen[RotationChannel].Value) <= 0)
                 {
                     break;
                 }
 
                 found = true;
-                _pending.Add(new Observation(1, sampleTime, default(Double3), sample));
+                _pending.Add(new Observation(RotationChannel, sampleTime, default(Double3), sample));
             }
 
-            if (!found && (!_seen[1].HasValue || time.Value.CompareTo(_seen[1].Value) > 0))
+            if (!found && (!_seen[RotationChannel].HasValue || time.Value.CompareTo(_seen[RotationChannel].Value) > 0))
             {
-                _pending.Add(new Observation(1, time.Value, default(Double3), value));
+                _pending.Add(new Observation(RotationChannel, time.Value, default(Double3), value));
             }
         }
 
@@ -544,25 +553,25 @@ namespace Emas
             {
                 _source.Velocity = available ? value : (Double3?)null;
                 _source.VelocityTime = null;
-                _seen[2] = null;
+                _seen[VelocityChannel] = null;
                 return;
             }
 
             bool found = false;
             for (int lookback = 0; _spatial.History.ReadVelocity(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
             {
-                if (_seen[2].HasValue && sampleTime.CompareTo(_seen[2].Value) <= 0)
+                if (_seen[VelocityChannel].HasValue && sampleTime.CompareTo(_seen[VelocityChannel].Value) <= 0)
                 {
                     break;
                 }
 
                 found = true;
-                _pending.Add(new Observation(2, sampleTime, sample, Quaternion.identity));
+                _pending.Add(new Observation(VelocityChannel, sampleTime, sample, Quaternion.identity));
             }
 
-            if (!found && (!_seen[2].HasValue || time.Value.CompareTo(_seen[2].Value) > 0))
+            if (!found && (!_seen[VelocityChannel].HasValue || time.Value.CompareTo(_seen[VelocityChannel].Value) > 0))
             {
-                _pending.Add(new Observation(2, time.Value, value, Quaternion.identity));
+                _pending.Add(new Observation(VelocityChannel, time.Value, value, Quaternion.identity));
             }
         }
 
@@ -572,25 +581,25 @@ namespace Emas
             {
                 _source.Acceleration = available ? value : (Double3?)null;
                 _source.AccelerationTime = null;
-                _seen[3] = null;
+                _seen[AccelerationChannel] = null;
                 return;
             }
 
             bool found = false;
             for (int lookback = 0; _spatial.History.ReadAcceleration(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
             {
-                if (_seen[3].HasValue && sampleTime.CompareTo(_seen[3].Value) <= 0)
+                if (_seen[AccelerationChannel].HasValue && sampleTime.CompareTo(_seen[AccelerationChannel].Value) <= 0)
                 {
                     break;
                 }
 
                 found = true;
-                _pending.Add(new Observation(3, sampleTime, sample, Quaternion.identity));
+                _pending.Add(new Observation(AccelerationChannel, sampleTime, sample, Quaternion.identity));
             }
 
-            if (!found && (!_seen[3].HasValue || time.Value.CompareTo(_seen[3].Value) > 0))
+            if (!found && (!_seen[AccelerationChannel].HasValue || time.Value.CompareTo(_seen[AccelerationChannel].Value) > 0))
             {
-                _pending.Add(new Observation(3, time.Value, value, Quaternion.identity));
+                _pending.Add(new Observation(AccelerationChannel, time.Value, value, Quaternion.identity));
             }
         }
 
@@ -600,25 +609,26 @@ namespace Emas
             {
                 _source.AngularVelocity = available ? value : (Double3?)null;
                 _source.AngularVelocityTime = null;
-                _seen[4] = null;
+                _seen[AngularVelocityChannel] = null;
                 return;
             }
 
             bool found = false;
             for (int lookback = 0; _spatial.History.ReadAngularVelocity(lookback, null, out Timestamp sampleTime, out Double3 sample); lookback++)
             {
-                if (_seen[4].HasValue && sampleTime.CompareTo(_seen[4].Value) <= 0)
+                if (_seen[AngularVelocityChannel].HasValue && sampleTime.CompareTo(_seen[AngularVelocityChannel].Value) <= 0)
                 {
                     break;
                 }
 
                 found = true;
-                _pending.Add(new Observation(4, sampleTime, sample, Quaternion.identity));
+                _pending.Add(new Observation(AngularVelocityChannel, sampleTime, sample, Quaternion.identity));
             }
 
-            if (!found && (!_seen[4].HasValue || time.Value.CompareTo(_seen[4].Value) > 0))
+            if (!found && (!_seen[AngularVelocityChannel].HasValue
+                || time.Value.CompareTo(_seen[AngularVelocityChannel].Value) > 0))
             {
-                _pending.Add(new Observation(4, time.Value, value, Quaternion.identity));
+                _pending.Add(new Observation(AngularVelocityChannel, time.Value, value, Quaternion.identity));
             }
         }
 

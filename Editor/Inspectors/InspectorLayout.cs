@@ -6,9 +6,19 @@ namespace Emas.Editor
 {
     internal static class InspectorLayout
     {
+        /// <summary>Serialized path for Unity's script reference field.</summary>
+        internal const string ScriptProperty = "m_Script";
+        private const string PositionXProperty = "_x";
+        private const string PositionYProperty = "_y";
+        private const string PositionZProperty = "_z";
+        private const float SectionSpacing = 5f;
+        private const float HeaderSpacing = 4f;
+        private const float PositionAxisLabelWidth = 14f;
+        private const string MissingValue = "?";
+
         internal static IDisposable Section(string title, string description = null)
         {
-            EditorGUILayout.Space(5f);
+            EditorGUILayout.Space(SectionSpacing);
             EditorGUILayout.VerticalScope scope = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
             EditorGUILayout.LabelField(new GUIContent(title, description), EditorStyles.boldLabel);
             return scope;
@@ -16,7 +26,7 @@ namespace Emas.Editor
 
         internal static void Header(string title, string description)
         {
-            EditorGUILayout.Space(4f);
+            EditorGUILayout.Space(HeaderSpacing);
             EditorGUILayout.LabelField(new GUIContent(title, description), EditorStyles.largeLabel);
         }
 
@@ -31,7 +41,7 @@ namespace Emas.Editor
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.PrefixLabel(new GUIContent(label, tooltip));
-                EditorGUILayout.SelectableLabel(value ?? "?", GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                EditorGUILayout.SelectableLabel(value ?? MissingValue, GUILayout.Height(EditorGUIUtility.singleLineHeight));
             }
         }
 
@@ -69,10 +79,10 @@ namespace Emas.Editor
             using (new EditorGUILayout.HorizontalScope())
             {
                 float width = EditorGUIUtility.labelWidth;
-                EditorGUIUtility.labelWidth = 14f;
-                EditorGUILayout.PropertyField(property.FindPropertyRelative("_x"), new GUIContent("X"));
-                EditorGUILayout.PropertyField(property.FindPropertyRelative("_y"), new GUIContent("Y"));
-                EditorGUILayout.PropertyField(property.FindPropertyRelative("_z"), new GUIContent("Z"));
+                EditorGUIUtility.labelWidth = PositionAxisLabelWidth;
+                EditorGUILayout.PropertyField(property.FindPropertyRelative(PositionXProperty), new GUIContent("X"));
+                EditorGUILayout.PropertyField(property.FindPropertyRelative(PositionYProperty), new GUIContent("Y"));
+                EditorGUILayout.PropertyField(property.FindPropertyRelative(PositionZProperty), new GUIContent("Z"));
                 EditorGUIUtility.labelWidth = width;
             }
         }

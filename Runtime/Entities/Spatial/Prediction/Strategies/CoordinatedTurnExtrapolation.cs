@@ -29,15 +29,33 @@ namespace Emas
             internal Double3 Rate;
         }
 
-        [Tooltip("Use steady coordinated level-turn rate g*tan(bank)/horizontal speed only when neither supplied nor estimated angular velocity is available. Supplied zero rates override this fallback.")]
-        [SerializeField] private bool _useBankAngleWhenRatesUnavailable = true;
-        [Tooltip("Gravity magnitude in Cartesian source distance units per second squared; use 9.80665 for metres and geographic input. Used only for the bank-derived turn-rate fallback.")]
+        /// <summary>The standard gravity used by turn models when distances are measured in metres.</summary>
+        internal const float StandardGravity = 9.80665f;
+
+        /// <summary>The model's forward direction in Unity axes.</summary>
+        internal static readonly Double3 ModelForward = new Double3(0, 0, 1);
+
+        private const int UseBankOption = 1;
+        private const int EstimateAccelerationOption = 2;
+        private const double SmallTurnAngleRadians = 0.01d;
+        private const double MinimumBankTurnSpeed = 0.001d;
+        private const double MinimumHorizontalHeadingLength = 0.001d;
+        private const double MaximumBankAngleRadians = 85d * Math.PI / 180d;
+        private const double MinimumVelocitySolveDenominator = 0.0001d;
+        private static readonly Double3 _modelRight = new Double3(1, 0, 0);
+
+        [Tooltip("Use steady coordinated level-turn rate g*tan(bank)/horizontal speed only when neither supplied "
+            + "nor estimated angular velocity is available. Supplied zero rates override this fallback.")]
+        [SerializeField]
+        private bool _useBankAngleWhenRatesUnavailable = true;
+
+        [Tooltip("Gravity magnitude in Cartesian source distance units per second squared; use 9.80665 for metres "
+            + "and geographic input. Used only for the bank-derived turn-rate fallback.")]
         [Min(float.Epsilon)]
         [HideInInspector]
-        [SerializeField] private float _gravity = 9.80665f;
-        private const int MaximumPositionSamples = 8;
-        private const double PositionWindowSeconds = 0.25d;
-        private const double MinimumSpan = 0.0001d;
+        [SerializeField]
+        private float _gravity = StandardGravity;
+
         private static readonly ConstantAccelerationExtrapolation _linearFallback = new ConstantAccelerationExtrapolation();
 
         /// <summary>Gets or sets whether missing angular rates may be inferred from bank and horizontal speed.</summary>
@@ -154,7 +172,7 @@ namespace Emas
                 return context.AngularVelocity.Value;
             }
 
-            int options = (useBank ? 1 : 0) | (estimateAcceleration ? 2 : 0);
+            int options = (useBank ? UseBankOption : 0) | (estimateAcceleration ? EstimateAccelerationOption : 0);
             if (!context.TryPrediction(typeof(CoordinatedTurnExtrapolation), options, gravity, out AngularMotion motion))
             {
                 // Pose, filter motion and the endpoint tangent share the same inferred rate.
@@ -193,7 +211,7 @@ namespace Emas
 
         internal static void Factors(double angle, out double f1, out double f2, out double f3, out double f4)
         {
-            if (Math.Abs(angle) < 0.01d)
+            if (Math.Abs(angle) < SmallTurnAngleRadians)
             {
                 // For nearly straight flight, use a series expansion to avoid rounding errors and division by a tiny rate.
                 double squared = angle * angle;
@@ -268,7 +286,7 @@ namespace Emas
 
         private static Motion MotionAt(in ExtrapolationContext context, bool useBank, float gravity, bool estimateAcceleration)
         {
-            int options = (useBank ? 1 : 0) | (estimateAcceleration ? 2 : 0);
+            int options = (useBank ? UseBankOption : 0) | (estimateAcceleration ? EstimateAccelerationOption : 0);
             if (!context.TryPrediction(typeof(CoordinatedTurnExtrapolation), options, gravity, out Motion motion))
             {
                 motion = PrepareMotion(context, useBank, gravity, estimateAcceleration);
@@ -381,17 +399,17 @@ namespace Emas
 
             // Estimate only a steady, level turn. Stop if bank or horizontal speed cannot be calculated.
             double speed = Math.Sqrt(velocity.X * velocity.X + velocity.Z * velocity.Z);
-            Double3 forward = SpatialMath.Rotate(attitude, new Double3(0, 0, 1));
+            Double3 forward = SpatialMath.Rotate(attitude, ModelForward);
             double headingLength = Math.Sqrt(forward.X * forward.X + forward.Z * forward.Z);
-            if (speed < 0.001d || headingLength < 0.001d)
+            if (speed < MinimumBankTurnSpeed || headingLength < MinimumHorizontalHeadingLength)
             {
                 return default(Double3);
             }
 
-            Double3 right = SpatialMath.Rotate(attitude, new Double3(1, 0, 0));
+            Double3 right = SpatialMath.Rotate(attitude, _modelRight);
             double levelRight = (right.X * forward.Z - right.Z * forward.X) / headingLength;
             double bank = Math.Atan2(-right.Y, levelRight);
-            if (Math.Abs(bank) >= 85d * Math.PI / 180d)
+            if (Math.Abs(bank) >= MaximumBankAngleRadians)
             {
                 return default(Double3);
             }
@@ -445,7 +463,7 @@ namespace Emas
             }
 
             double span = newest.ElapsedSince(previous);
-            if (span < MinimumSpan)
+            if (span < HistoryFitSettings.MinimumIntervalSeconds)
             {
                 return false;
             }
@@ -469,7 +487,7 @@ namespace Emas
             Double3? acceleration = context.Acceleration.HasValue
                 ? SpatialMath.Rotate(inverse, ToLocal(context, basis, context.Acceleration.Value)) : (Double3?)null;
             double weight = 0;
-            for (int index = 1; index < MaximumPositionSamples; index++)
+            for (int index = 1; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!context.TryGetPositionSample(index, out Timestamp time, out Double3 older))
                 {
@@ -477,12 +495,12 @@ namespace Emas
                 }
 
                 double span = newest.ElapsedSince(time);
-                if (span > PositionWindowSeconds && index > 1)
+                if (span > HistoryFitSettings.WindowSeconds && index > 1)
                 {
                     break;
                 }
 
-                if (span < MinimumSpan)
+                if (span < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }
@@ -539,7 +557,7 @@ namespace Emas
             // a position chord uninformative; skip that sample instead of magnifying noise.
             double denominator = real * real + imaginary * imaginary;
             velocity = default(Double3);
-            if (denominator < 0.0001d)
+            if (denominator < MinimumVelocitySolveDenominator)
             {
                 return false;
             }

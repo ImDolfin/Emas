@@ -86,7 +86,7 @@ namespace Emas
             /// <returns>True while this root still owns the result.</returns>
             internal bool TrySample(in SpatialEvaluation evaluation, out SpatialSource result)
             {
-                return Root.TryInvoke(evaluation, _prepare, out result, "Prepare spatial source");
+                return Root.TryInvoke(evaluation, _prepare, out result, PrepareSourceOperation);
             }
 
             private SpatialSource Prepare(Ghost root, in SpatialEvaluation evaluation)
@@ -170,7 +170,7 @@ namespace Emas
                 }
                 bool ignored;
                 entry.Root.TryInvoke((entry, reason, owner._timeSource.ElapsedTime), _resetCallback,
-                    out ignored, "Reset spatial processing");
+                    out ignored, ResetProcessingOperation);
             }
 
             private static bool Reset(Ghost root, in (Entry Entry, SpatialResetReason Reason, double Time) state)
@@ -186,6 +186,10 @@ namespace Emas
                 return true;
             }
         }
+
+        private const string PrepareSourceOperation = "Prepare spatial source";
+        private const string ResetProcessingOperation = "Reset spatial processing";
+        private const string ConfigureInputOperation = "Configure spatial input";
 
         private readonly Realm _realm;
         private readonly ITimeSource _timeSource;
@@ -208,7 +212,10 @@ namespace Emas
 
         /// <summary>Gets the independent spatial runtime owned by this composition.</summary>
         /// <value>The shared frame graph and timing API.</value>
-        internal SpatialRuntime Runtime { get; }
+        internal SpatialRuntime Runtime
+        {
+            get;
+        }
 
         /// <summary>Constructs one tracking-to-spatial composition.</summary>
         /// <param name="realm">The Core tracking owner.</param>
@@ -629,7 +636,7 @@ namespace Emas
                 return true;
             }
             bool ignored;
-            return root.TryInvoke((spatial, context), _bindInput, out ignored, "Configure spatial input");
+            return root.TryInvoke((spatial, context), _bindInput, out ignored, ConfigureInputOperation);
         }
 
         private bool ConfigureInput(Ghost root, in (Spatial Spatial, SpatialInputContext Context) state)

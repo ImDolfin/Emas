@@ -12,10 +12,14 @@ namespace Emas
     [Serializable]
     public sealed class ConstantTurnAccelerationExtrapolation : IExtrapolationStrategy, IPredictionModel
     {
-        [Tooltip("Infer a steady level-turn rate from bank and horizontal speed only when no supplied or estimated angular rate is available.")]
-        [SerializeField] private bool _useBankAngleWhenRatesUnavailable = true;
+        [Tooltip("Infer a steady level-turn rate from bank and horizontal speed only when no supplied "
+            + "or estimated angular rate is available.")]
+        [SerializeField]
+        private bool _useBankAngleWhenRatesUnavailable = true;
+
         [HideInInspector]
-        [SerializeField] private float _gravity = 9.80665f;
+        [SerializeField]
+        private float _gravity = CoordinatedTurnExtrapolation.StandardGravity;
 
         /// <summary>Gets or sets whether missing angular rates may be inferred from bank and horizontal speed.</summary>
         /// <value>True by default. Supplied or estimated angular rates, including zero, override the bank fallback.</value>

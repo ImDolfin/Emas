@@ -11,6 +11,9 @@ namespace Emas.Editor
     [EditorTool("Emas pose comparison")]
     public sealed class PoseTool : EditorTool
     {
+        private const float MinimumGizmoSize = 0.1f;
+        private const float MaximumGizmoSize = 5f;
+
         private static PoseTool _instance;
         [SerializeField] private Ghost _pinnedGhost;
         [SerializeField] private bool _drawObservedPose = true;
@@ -160,7 +163,7 @@ namespace Emas.Editor
                 _drawLabels = EditorGUILayout.ToggleLeft("Labels", _drawLabels);
                 _drawConnection = EditorGUILayout.ToggleLeft("Connection", _drawConnection);
             }
-            _gizmoSize = EditorGUILayout.Slider("Gizmo size", _gizmoSize, 0.1f, 5f);
+            _gizmoSize = EditorGUILayout.Slider("Gizmo size", _gizmoSize, MinimumGizmoSize, MaximumGizmoSize);
             if (EditorGUI.EndChangeCheck())
             {
                 SceneView.RepaintAll();

@@ -8,6 +8,8 @@ namespace Emas.Editor
     [CanEditMultipleObjects]
     public sealed class AnchorSetupInspector : UnityEditor.Editor
     {
+        private const string AnchorIdProperty = "_anchorId";
+
         /// <summary>Draws concise authoring controls and read-only connections.</summary>
         public override void OnInspectorGUI()
         {
@@ -20,7 +22,7 @@ namespace Emas.Editor
             }
             using (new EditorGUI.DisabledScope(attached))
             {
-                InspectorLayout.Field(serializedObject, "_anchorId", "Anchor ID");
+                InspectorLayout.Field(serializedObject, AnchorIdProperty, "Anchor ID");
             }
             serializedObject.ApplyModifiedProperties();
             // Presentation policy belongs to Realm Setup. Anchors show only their own

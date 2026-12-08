@@ -85,7 +85,7 @@ namespace Emas
                 Double3 third = _y3 * scale3;
                 Curve curve = new Curve { Span = span, Linear = first * (1d / a) };
                 double quadraticPivot = c - b * b / a;
-                if (Count < 2 || quadraticPivot <= 1e-10d * c)
+                if (Count < 2 || quadraticPivot <= RelativeFitPivotTolerance * c)
                 {
                     return curve;
                 }
@@ -95,7 +95,7 @@ namespace Emas
                 Double3 quadraticRight = second - first * (b / a);
                 double cross = d - b * c / a;
                 double cubicPivot = e - c * c / a - cross * cross / quadraticPivot;
-                if (cubic && Count >= 3 && cubicPivot > 1e-10d * e)
+                if (cubic && Count >= 3 && cubicPivot > RelativeFitPivotTolerance * e)
                 {
                     curve.Cubic = (third - first * (c / a)
                         - quadraticRight * (cross / quadraticPivot)) * (1d / cubicPivot);
@@ -107,9 +107,11 @@ namespace Emas
             }
         }
 
-        private const int MaximumSamples = 8;
-        private const double WindowSeconds = 0.25d;
-        private const double MinimumInterval = 0.0001d;
+        private const double RelativeFitPivotTolerance = 1e-10d;
+        private const double SmallRotationAngleRadians = 0.01d;
+        private const double MaximumAngularIntegrationSteps = 64d;
+        private const double AngularIntegrationStepsPerSecond = 120d;
+        private const double ParallelCrossProductSquaredTolerance = 1e-12d;
 
         /// <summary>Predicts the complete pose and motion using this model.</summary>
         /// <param name="request">Independently timed observations and bounded prediction intervals.</param>
@@ -127,7 +129,8 @@ namespace Emas
         Double3 IPredictionModel.Displacement(ExtrapolationContext context, double seconds)
         {
             ConstantVelocityExtrapolation.ValidateSeconds(seconds);
-            if (context.TryPrediction(typeof(SplineExtrapolation), 0, 0, out LinearMotion prepared))
+            if (context.TryPrediction(typeof(SplineExtrapolation),
+                    PredictionCache.LinearMotionOption, PredictionCache.NoParameter, out LinearMotion prepared))
             {
                 return prepared.HasVelocity ? prepared.Curve.Evaluate(seconds) : default(Double3);
             }
@@ -152,7 +155,8 @@ namespace Emas
 
             if (!hasVelocity)
             {
-                context.StorePrediction(typeof(SplineExtrapolation), 0, 0, new LinearMotion());
+                context.StorePrediction(typeof(SplineExtrapolation),
+                    PredictionCache.LinearMotionOption, PredictionCache.NoParameter, new LinearMotion());
                 return default(Double3);
             }
 
@@ -162,7 +166,8 @@ namespace Emas
                 curve.Quadratic = context.Acceleration.Value * (0.5d * curve.Span * curve.Span);
             }
 
-            context.StorePrediction(typeof(SplineExtrapolation), 0, 0, new LinearMotion { HasVelocity = true, Curve = curve });
+            context.StorePrediction(typeof(SplineExtrapolation), PredictionCache.LinearMotionOption, PredictionCache.NoParameter,
+                new LinearMotion { HasVelocity = true, Curve = curve });
             return curve.Evaluate(seconds);
         }
 
@@ -181,7 +186,8 @@ namespace Emas
             }
 
             bool supplied = context.AngularVelocity.HasValue && !context.AngularVelocityIsEstimated;
-            if (context.TryPrediction(typeof(SplineExtrapolation), 1, 0, out Curve prepared))
+            if (context.TryPrediction(typeof(SplineExtrapolation),
+                    PredictionCache.AngularMotionOption, PredictionCache.NoParameter, out Curve prepared))
             {
                 return supplied ? IntegrateAngular(prepared, seconds, context.AngularVelocityIsWorld)
                     : SpatialMath.AngularDisplacement(prepared.Evaluate(seconds), 1d);
@@ -202,17 +208,20 @@ namespace Emas
                 // Preserve constant-rate prediction when a history fit cannot be represented.
             }
 
-            context.StorePrediction(typeof(SplineExtrapolation), 1, 0, curve);
+            context.StorePrediction(typeof(SplineExtrapolation),
+                PredictionCache.AngularMotionOption, PredictionCache.NoParameter, curve);
             return supplied ? IntegrateAngular(curve, seconds, context.AngularVelocityIsWorld)
                 : SpatialMath.AngularDisplacement(curve.Evaluate(seconds), 1d);
         }
 
         Double3 IPredictionModel.Velocity(ExtrapolationContext context, double seconds)
         {
-            if (!context.TryPrediction(typeof(SplineExtrapolation), 0, 0, out LinearMotion motion))
+            if (!context.TryPrediction(typeof(SplineExtrapolation),
+                    PredictionCache.LinearMotionOption, PredictionCache.NoParameter, out LinearMotion motion))
             {
                 ((IPredictionModel)this).Displacement(context, 0);
-                context.TryPrediction(typeof(SplineExtrapolation), 0, 0, out motion);
+                context.TryPrediction(typeof(SplineExtrapolation),
+                    PredictionCache.LinearMotionOption, PredictionCache.NoParameter, out motion);
             }
 
             return motion.HasVelocity ? motion.Curve.Velocity(seconds) : default(Double3);
@@ -226,10 +235,12 @@ namespace Emas
                 return default(Double3);
             }
 
-            if (!context.TryPrediction(typeof(SplineExtrapolation), 1, 0, out Curve curve))
+            if (!context.TryPrediction(typeof(SplineExtrapolation),
+                    PredictionCache.AngularMotionOption, PredictionCache.NoParameter, out Curve curve))
             {
                 ((IPredictionModel)this).Rotation(context, 0);
-                context.TryPrediction(typeof(SplineExtrapolation), 1, 0, out curve);
+                context.TryPrediction(typeof(SplineExtrapolation),
+                    PredictionCache.AngularMotionOption, PredictionCache.NoParameter, out curve);
             }
 
             Double3 derivative = curve.Velocity(seconds);
@@ -243,8 +254,9 @@ namespace Emas
             Double3 arc = curve.Evaluate(seconds);
             double angle = Math.Sqrt(arc.X * arc.X + arc.Y * arc.Y + arc.Z * arc.Z);
             double squared = angle * angle;
-            double first = angle < 0.01d ? 0.5d - squared / 24d : (1d - Math.Cos(angle)) / squared;
-            double second = angle < 0.01d ? 1d / 6d - squared / 120d : (angle - Math.Sin(angle)) / (squared * angle);
+            double first = angle < SmallRotationAngleRadians ? 0.5d - squared / 24d : (1d - Math.Cos(angle)) / squared;
+            double second = angle < SmallRotationAngleRadians
+                ? 1d / 6d - squared / 120d : (angle - Math.Sin(angle)) / (squared * angle);
             Double3 cross = Cross(arc, derivative);
             return derivative + cross * (context.AngularVelocityIsWorld ? first : -first) + Cross(arc, cross) * second;
         }
@@ -275,7 +287,7 @@ namespace Emas
             Fit fit = default(Fit);
             Double3 previous = default(Double3);
             double span = 0;
-            for (int index = 1; index < MaximumSamples; index++)
+            for (int index = 1; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 Timestamp time;
                 Double3 offset;
@@ -305,12 +317,12 @@ namespace Emas
                 }
 
                 double age = newest.ElapsedSince(time);
-                if (age > WindowSeconds && fit.Count >= 3)
+                if (age > HistoryFitSettings.WindowSeconds && fit.Count >= 3)
                 {
                     break;
                 }
 
-                if (age - span < MinimumInterval)
+                if (age - span < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }
@@ -339,7 +351,7 @@ namespace Emas
 
             Fit fit = default(Fit);
             double span = 0;
-            for (int index = 1; index < MaximumSamples; index++)
+            for (int index = 1; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!ReadRate(context, angular, index, out Timestamp time, out Double3 sample))
                 {
@@ -347,12 +359,12 @@ namespace Emas
                 }
 
                 double age = newest.ElapsedSince(time);
-                if (age > WindowSeconds && fit.Count >= 2)
+                if (age > HistoryFitSettings.WindowSeconds && fit.Count >= 2)
                 {
                     break;
                 }
 
-                if (age - span < MinimumInterval)
+                if (age - span < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }
@@ -415,7 +427,8 @@ namespace Emas
                 return SpatialMath.AngularDisplacement(curve.Evaluate(seconds), 1d);
             }
 
-            int steps = (int)Math.Min(64d, Math.Max(1d, Math.Ceiling(seconds * 120d)));
+            int steps = (int)Math.Min(MaximumAngularIntegrationSteps,
+                Math.Max(1d, Math.Ceiling(seconds * AngularIntegrationStepsPerSecond)));
             double step = seconds / steps;
             Quaternion rotation = Quaternion.identity;
             for (int index = 0; index < steps; index++)
@@ -457,7 +470,7 @@ namespace Emas
             double x = left.Y * right.Z - left.Z * right.Y;
             double y = left.Z * right.X - left.X * right.Z;
             double z = left.X * right.Y - left.Y * right.X;
-            return x * x + y * y + z * z <= 1e-12d;
+            return x * x + y * y + z * z <= ParallelCrossProductSquaredTolerance;
         }
     }
 }

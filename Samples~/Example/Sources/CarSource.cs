@@ -52,8 +52,8 @@ namespace Emas.Sample
 
             foreach (SdkOneVehicleProxy proxy in _firstFeed.ReadVehicles(Time.time))
             {
-                Variant variant = proxy.TypeCode == 0 ? CarVariants.SmallCar
-                    : proxy.TypeCode == 1 ? CarVariants.LargeCar : CarVariants.Truck;
+                Variant variant = proxy.TypeCode == CarVariants.SmallCarCode ? CarVariants.SmallCar
+                    : proxy.TypeCode == CarVariants.LargeCarCode ? CarVariants.LargeCar : CarVariants.Truck;
                 Detect(proxy.Identifier, SampleKinds.Car, "Car " + proxy.Identifier, variant, source: _firstFeed);
             }
         }

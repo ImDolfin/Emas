@@ -6,6 +6,8 @@ namespace Emas
     internal sealed class SpatialClock
     {
         private const int OffsetCapacity = 31;
+        private const double AutomaticUnixClockWindowSeconds = 86400d;
+
         private readonly double[] _offsets = new double[OffsetCapacity];
         private readonly double[] _ages = new double[OffsetCapacity];
         private readonly double[] _sortedOffsets = new double[OffsetCapacity];
@@ -32,7 +34,10 @@ namespace Emas
         internal bool HasUnixClock => HasReference && _usingUnixTime;
 
         /// <summary>Gets the aligned source target before optional buffered playback.</summary>
-        internal Timestamp? ProjectedTime { get; private set; }
+        internal Timestamp? ProjectedTime
+        {
+            get; private set;
+        }
 
         /// <summary>Gets median packet creation age in seconds for the selected Unix clock.</summary>
         internal double? EstimatedPacketAge => HasUnixClock && _offsetCount > 0
@@ -157,7 +162,8 @@ namespace Emas
                 // Epoch-free simulation clocks remain supported. The explicit modes avoid
                 // ambiguity for old recordings or simulation values that resemble current UTC.
                 _usingUnixTime = _clockMode == TimestampClock.Unix
-                    || (_clockMode == TimestampClock.Automatic && Math.Abs(utcTime.ElapsedSince(sampleTime) + _clockOffset) <= 86400d);
+                    || (_clockMode == TimestampClock.Automatic
+                        && Math.Abs(utcTime.ElapsedSince(sampleTime) + _clockOffset) <= AutomaticUnixClockWindowSeconds);
                 _hasClockKind = true;
             }
 

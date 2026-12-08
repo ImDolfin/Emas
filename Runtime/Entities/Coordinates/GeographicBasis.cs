@@ -13,8 +13,8 @@ namespace Emas
         internal GeographicBasis(GeoPosition position)
         {
             position.Validate();
-            double latitude = position.LatitudeDegrees * (Math.PI / 180.0);
-            double longitude = position.LongitudeDegrees * (Math.PI / 180.0);
+            double latitude = position.LatitudeDegrees * AngleUnits.RadiansPerDegree;
+            double longitude = position.LongitudeDegrees * AngleUnits.RadiansPerDegree;
             double sinLatitude = Math.Sin(latitude);
             double cosLatitude = Math.Cos(latitude);
             double sinLongitude = Math.Sin(longitude);

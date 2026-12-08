@@ -8,13 +8,27 @@ namespace Emas
     /// selects UTC or simulation-relative alignment. This is not Unity game time.</remarks>
     public readonly struct Timestamp : IComparable<Timestamp>, IEquatable<Timestamp>
     {
+        private const uint NanosecondsPerSecond = 1000000000U;
+        private const double SecondsPerNanosecond = 1d / NanosecondsPerSecond;
+        private const long NanosecondsPerTick = NanosecondsPerSecond / TimeSpan.TicksPerSecond;
+        private const long UnixEpochTicks = 621355968000000000L;
+
+        // The largest whole-second boundary rounds beyond long.MaxValue when stored as a double.
+        private const double MaximumExclusiveSeconds = -(double)long.MinValue;
+
         /// <summary>Gets whole seconds in the SDK clock.</summary>
         /// <value>The integral second relative to the SDK's epoch.</value>
-        public long Seconds { get; }
+        public long Seconds
+        {
+            get;
+        }
 
         /// <summary>Gets the fractional second as nanoseconds in [0, 1000000000).</summary>
         /// <value>The fraction added to <see cref="Seconds"/>; always less than one billion.</value>
-        public uint Nanoseconds { get; }
+        public uint Nanoseconds
+        {
+            get;
+        }
 
         /// <summary>Creates a timestamp without converting an absolute epoch to floating point.</summary>
         /// <param name="seconds">Whole seconds since the SDK's shared epoch, which may be negative.</param>
@@ -22,7 +36,7 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">Nanoseconds is at least one billion.</exception>
         public Timestamp(long seconds, uint nanoseconds)
         {
-            if (nanoseconds >= 1000000000U)
+            if (nanoseconds >= NanosecondsPerSecond)
             {
                 throw new ArgumentOutOfRangeException(nameof(nanoseconds), "Nanoseconds must be less than one billion.");
             }
@@ -38,15 +52,15 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">The time is nonfinite or outside the supported whole-second range.</exception>
         public static Timestamp FromSeconds(double seconds)
         {
-            if (!SpatialMath.IsFinite(seconds) || seconds < long.MinValue || seconds >= 9223372036854775808d)
+            if (!SpatialMath.IsFinite(seconds) || seconds < long.MinValue || seconds >= MaximumExclusiveSeconds)
             {
                 throw new ArgumentOutOfRangeException(nameof(seconds));
             }
 
             // Round down so nanoseconds never go below zero. Keep rounding from reaching one full second.
             long whole = (long)Math.Floor(seconds);
-            uint nanos = (uint)((seconds - whole) * 1000000000d);
-            return new Timestamp(whole, Math.Min(nanos, 999999999U));
+            uint nanos = (uint)((seconds - whole) * NanosecondsPerSecond);
+            return new Timestamp(whole, Math.Min(nanos, NanosecondsPerSecond - 1U));
         }
 
         /// <summary>Returns elapsed seconds since another sample, subtracting integer seconds before converting to doubles.</summary>
@@ -66,7 +80,7 @@ namespace Emas
                 seconds = (double)Seconds - other.Seconds;
             }
 
-            return seconds + ((long)Nanoseconds - other.Nanoseconds) * 1e-9;
+            return seconds + ((long)Nanoseconds - other.Nanoseconds) * SecondsPerNanosecond;
         }
 
         /// <summary>Compares chronological order in the shared SDK clock.</summary>
@@ -116,15 +130,17 @@ namespace Emas
             // Split the small relative interval before adding it to the integral epoch.
             // Converting the absolute timestamp to double would lose nanosecond detail.
             long whole = checked((long)Math.Floor(seconds));
-            long nanos = Nanoseconds + (long)((seconds - whole) * 1000000000d);
-            return new Timestamp(checked(Seconds + whole + nanos / 1000000000L), (uint)(nanos % 1000000000L));
+            long nanos = Nanoseconds + (long)((seconds - whole) * NanosecondsPerSecond);
+            return new Timestamp(checked(Seconds + whole + nanos / NanosecondsPerSecond),
+                (uint)(nanos % NanosecondsPerSecond));
         }
 
         internal static Timestamp UtcNow()
         {
             // DateTime UTC ticks retain sub-millisecond receipt precision without a double epoch conversion.
-            long ticks = DateTime.UtcNow.Ticks - 621355968000000000L;
-            return new Timestamp(ticks / TimeSpan.TicksPerSecond, (uint)((ticks % TimeSpan.TicksPerSecond) * 100L));
+            long ticks = DateTime.UtcNow.Ticks - UnixEpochTicks;
+            return new Timestamp(ticks / TimeSpan.TicksPerSecond,
+                (uint)((ticks % TimeSpan.TicksPerSecond) * NanosecondsPerTick));
         }
     }
 }

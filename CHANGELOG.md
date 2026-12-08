@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Name coordinate encodings, conversion units, spatial tolerances, runtime policies, sample identifiers and editor
+  layout/property paths. Share related constants within their owning feature while preserving values and defaults.
 - Simplify sample integration, simulation and display code. Add focused comments, README reading paths and clear field
   groups with attributes above declarations.
 - Reuse coherent input packets, motion-fitting windows and matching channel contexts during filtered prediction.

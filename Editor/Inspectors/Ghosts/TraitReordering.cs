@@ -8,6 +8,12 @@ namespace Emas.Editor
     // Move real components, so saved authoring order and runtime filter order agree.
     internal sealed class TraitReordering
     {
+        private const float DragStartDistanceSquared = 16f;
+        private const float DropIndicatorThickness = 2f;
+        private const float DropIndicatorOffset = 1f;
+        private const float TopEdgeTargetPadding = 8f;
+        private const float BottomEdgeTargetHeight = 12f;
+
         private readonly UnityEditor.Editor _owner;
         private Trait _candidate;
         private Vector2 _pressedAt;
@@ -62,7 +68,7 @@ namespace Emas.Editor
             }
             else if (current.type == EventType.MouseDrag && GUIUtility.hotControl == control && _candidate == trait)
             {
-                if ((current.mousePosition - _pressedAt).sqrMagnitude >= 16f)
+                if ((current.mousePosition - _pressedAt).sqrMagnitude >= DragStartDistanceSquared)
                 {
                     DragAndDrop.PrepareStartDrag();
                     DragAndDrop.objectReferences = new UnityEngine.Object[] { trait };
@@ -85,7 +91,8 @@ namespace Emas.Editor
             if (Event.current.type == EventType.Repaint && _dropTarget == trait)
             {
                 float y = _dropBefore ? rect.yMin : rect.yMax;
-                EditorGUI.DrawRect(new Rect(rect.xMin, y - 1f, rect.width, 2f), new Color(0.2f, 0.6f, 1f));
+                EditorGUI.DrawRect(new Rect(rect.xMin, y - DropIndicatorOffset, rect.width, DropIndicatorThickness),
+                    new Color(0.2f, 0.6f, 1f));
             }
         }
 
@@ -94,8 +101,10 @@ namespace Emas.Editor
             if (traits.Count > 0)
             {
                 // Include the section heading and bottom padding as generous edge targets.
-                HandleDrop(ghost, traits[0], new Rect(rect.xMin, rect.yMin, rect.width, EditorGUIUtility.singleLineHeight + 8f), true);
-                HandleDrop(ghost, traits[traits.Count - 1], new Rect(rect.xMin, rect.yMax - 12f, rect.width, 12f), false);
+                HandleDrop(ghost, traits[0], new Rect(rect.xMin, rect.yMin, rect.width,
+                    EditorGUIUtility.singleLineHeight + TopEdgeTargetPadding), true);
+                HandleDrop(ghost, traits[traits.Count - 1], new Rect(rect.xMin,
+                    rect.yMax - BottomEdgeTargetHeight, rect.width, BottomEdgeTargetHeight), false);
             }
         }
 

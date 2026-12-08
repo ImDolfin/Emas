@@ -82,7 +82,7 @@ namespace Emas
                 value = default(Double3);
                 slope = default(Double3);
                 double denominator = T2 - T1 * T1 / Count;
-                if (Count < 2 || denominator <= 1e-12)
+                if (Count < 2 || denominator <= MinimumFitDeterminant)
                 {
                     return false;
                 }
@@ -100,7 +100,7 @@ namespace Emas
                 double b = T3 - T1 * T2 / Count;
                 double c = T4 - T2 * T2 / Count;
                 double determinant = a * c - b * b;
-                if (Count < 3 || determinant <= 1e-12)
+                if (Count < 3 || determinant <= MinimumFitDeterminant)
                 {
                     return false;
                 }
@@ -114,9 +114,12 @@ namespace Emas
             }
         }
 
-        private const int MaximumSamples = 8;
-        private const double WindowSeconds = 0.25d;
-        private const double MinimumSpan = 0.0001d;
+        private const double MinimumFitDeterminant = 1e-12;
+        private const double MaximumSmallAngularPath = 0.1d;
+        private const double MaximumSmallAngularCorrection = 1e-8d;
+        private const double MaximumAngularIntegrationSteps = 64d;
+        private const double AngularIntegrationStepsPerSecond = 120d;
+        private const double ParallelCrossProductSquaredTolerance = 1e-12;
 
         /// <summary>Predicts the complete pose and motion using this model.</summary>
         /// <param name="request">Independently timed observations and bounded prediction intervals.</param>
@@ -222,7 +225,8 @@ namespace Emas
 
         private static LinearMotion LinearAt(in ExtrapolationContext context)
         {
-            if (!context.TryPrediction(typeof(ConstantAccelerationExtrapolation), 0, 0, out LinearMotion motion))
+            if (!context.TryPrediction(typeof(ConstantAccelerationExtrapolation),
+                    PredictionCache.LinearMotionOption, PredictionCache.NoParameter, out LinearMotion motion))
             {
                 motion = new LinearMotion { Velocity = context.Velocity, Acceleration = context.Acceleration };
                 if (context.ObservationTime.HasValue)
@@ -239,7 +243,8 @@ namespace Emas
                     }
                 }
 
-                context.StorePrediction(typeof(ConstantAccelerationExtrapolation), 0, 0, motion);
+                context.StorePrediction(typeof(ConstantAccelerationExtrapolation),
+                    PredictionCache.LinearMotionOption, PredictionCache.NoParameter, motion);
             }
 
             return motion;
@@ -253,7 +258,8 @@ namespace Emas
                 return default(AngularMotion);
             }
 
-            if (!context.TryPrediction(typeof(ConstantAccelerationExtrapolation), 1, 0, out AngularMotion motion))
+            if (!context.TryPrediction(typeof(ConstantAccelerationExtrapolation),
+                    PredictionCache.AngularMotionOption, PredictionCache.NoParameter, out AngularMotion motion))
             {
                 motion = new AngularMotion { Velocity = context.AngularVelocity.GetValueOrDefault() };
                 if (context.ObservationTime.HasValue)
@@ -269,7 +275,8 @@ namespace Emas
                     }
                 }
 
-                context.StorePrediction(typeof(ConstantAccelerationExtrapolation), 1, 0, motion);
+                context.StorePrediction(typeof(ConstantAccelerationExtrapolation),
+                    PredictionCache.AngularMotionOption, PredictionCache.NoParameter, motion);
             }
 
             return motion;
@@ -290,7 +297,7 @@ namespace Emas
                     && context.TryGetPositionSample(1, out Timestamp previous, out Double3 before))
                 {
                     double elapsed = newest.ElapsedSince(previous);
-                    if (elapsed >= MinimumSpan)
+                    if (elapsed >= HistoryFitSettings.MinimumIntervalSeconds)
                     {
                         velocity = (after - before) * (1d / elapsed);
                     }
@@ -358,7 +365,7 @@ namespace Emas
 
             count = 1;
             samples[0] = new HistorySample(newest, anchor);
-            for (int index = 1; index < MaximumSamples; index++)
+            for (int index = 1; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!Read(context, kind, index, out Timestamp time, out Double3 sample))
                 {
@@ -366,7 +373,7 @@ namespace Emas
                 }
 
                 double age = newest.ElapsedSince(time);
-                if (age > WindowSeconds && count >= minimum)
+                if (age > HistoryFitSettings.WindowSeconds && count >= minimum)
                 {
                     break;
                 }
@@ -376,7 +383,7 @@ namespace Emas
                 constant &= sample == anchor;
             }
 
-            return count >= minimum && span >= MinimumSpan;
+            return count >= minimum && span >= HistoryFitSettings.MinimumIntervalSeconds;
         }
 
         private static bool Read(in ExtrapolationContext context, Samples kind, int lookback, out Timestamp time, out Double3 value)
@@ -397,7 +404,7 @@ namespace Emas
         {
             value = default(Double3);
             acceleration = default(Double3);
-            Span<HistorySample> samples = stackalloc HistorySample[MaximumSamples];
+            Span<HistorySample> samples = stackalloc HistorySample[HistoryFitSettings.MaximumSamples];
             if (!Window(context, kind, 2, samples, out newest, out Double3 anchor,
                 out int count, out double span, out bool constant))
             {
@@ -433,7 +440,7 @@ namespace Emas
         {
             velocity = default(Double3);
             acceleration = default(Double3);
-            Span<HistorySample> samples = stackalloc HistorySample[MaximumSamples];
+            Span<HistorySample> samples = stackalloc HistorySample[HistoryFitSettings.MaximumSamples];
             if (!Window(context, Samples.Position, 3, samples, out Timestamp newest, out Double3 anchor,
                 out int count, out double span, out bool constant))
             {
@@ -473,7 +480,7 @@ namespace Emas
 
             int count = 1;
             double span = 0;
-            for (int index = 1; index <= MaximumSamples; index++)
+            for (int index = 1; index <= HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!context.TryGetRotationSample(index, out Timestamp time, out _))
                 {
@@ -481,7 +488,7 @@ namespace Emas
                 }
 
                 double age = newest.ElapsedSince(time);
-                if (age > WindowSeconds && count >= 3)
+                if (age > HistoryFitSettings.WindowSeconds && count >= 3)
                 {
                     break;
                 }
@@ -490,7 +497,7 @@ namespace Emas
                 span = age;
             }
 
-            if (count < 3 || span < MinimumSpan)
+            if (count < 3 || span < HistoryFitSettings.MinimumIntervalSeconds)
             {
                 return false;
             }
@@ -502,7 +509,7 @@ namespace Emas
                 context.TryGetRotationSample(index, out Timestamp afterTime, out Quaternion after);
                 context.TryGetRotationSample(index + 1, out Timestamp beforeTime, out Quaternion before);
                 double elapsed = afterTime.ElapsedSince(beforeTime);
-                if (elapsed < MinimumSpan)
+                if (elapsed < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }
@@ -549,14 +556,14 @@ namespace Emas
             }
 
             double path = (velocityScale + accelerationScale * seconds) * seconds;
-            if (path <= 0.1d)
+            if (path <= MaximumSmallAngularPath)
             {
                 double crossX = velocity.Y * acceleration.Z - velocity.Z * acceleration.Y;
                 double crossY = velocity.Z * acceleration.X - velocity.X * acceleration.Z;
                 double crossZ = velocity.X * acceleration.Y - velocity.Y * acceleration.X;
                 double factor = seconds * seconds * seconds / 12d;
                 double correction = Math.Max(Math.Abs(crossX), Math.Max(Math.Abs(crossY), Math.Abs(crossZ))) * factor;
-                if (correction <= 1e-8d)
+                if (correction <= MaximumSmallAngularCorrection)
                 {
                     // The leading noncommuting term is below float quaternion precision; retain its sign too.
                     double sign = world ? -1d : 1d;
@@ -570,7 +577,8 @@ namespace Emas
 
             // Changing axes do not commute. Bounded midpoint steps retain body/world composition
             // without creating a shared per-entity integrator or mutating preview state.
-            int steps = (int)Math.Min(64d, Math.Max(1d, Math.Ceiling(seconds * 120d)));
+            int steps = (int)Math.Min(MaximumAngularIntegrationSteps,
+                Math.Max(1d, Math.Ceiling(seconds * AngularIntegrationStepsPerSecond)));
             double step = seconds / steps;
             Quaternion rotation = Quaternion.identity;
             for (int index = 0; index < steps; index++)
@@ -589,7 +597,7 @@ namespace Emas
             double x = left.Y * right.Z - left.Z * right.Y;
             double y = left.Z * right.X - left.X * right.Z;
             double z = left.X * right.Y - left.Y * right.X;
-            return x * x + y * y + z * z <= 1e-12;
+            return x * x + y * y + z * z <= ParallelCrossProductSquaredTolerance;
         }
     }
 }

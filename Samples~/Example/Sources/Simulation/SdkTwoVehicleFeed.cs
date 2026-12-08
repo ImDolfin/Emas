@@ -25,7 +25,7 @@ namespace Emas.Sample
             {
                 SdkTwoVehicleProxy proxy = new SdkTwoVehicleProxy(
                     id: index,
-                    modelCode: index % 3,
+                    modelCode: index % CarVariants.AppearanceCount,
                     coordinates: SampleMotion.GetCarPosition(index, elapsedSeconds),
                     wheelAngle: SampleMotion.GetCarSteering(index, elapsedSeconds));
                 _current[proxy.Id.ToString()] = proxy;

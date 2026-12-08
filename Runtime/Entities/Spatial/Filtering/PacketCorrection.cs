@@ -12,9 +12,12 @@ namespace Emas
     [AddComponentMenu("Emas/Packet Correction")]
     public sealed class PacketCorrection : Filter
     {
+
         [Tooltip("Seconds to remove packet correction error before prediction. Zero applies observations immediately.")]
         [Min(0)]
-        [SerializeField] private float _duration = 0.1f;
+        [SerializeField]
+        private float _duration = 0.1f;
+
         private PacketSmoother _smoother;
 
         /// <summary>Gets or sets the packet correction interval.</summary>

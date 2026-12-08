@@ -8,6 +8,13 @@ namespace Emas.Editor
     [CanEditMultipleObjects]
     public sealed class RealmSetupInspector : UnityEditor.Editor
     {
+        private const string BlueprintsProperty = "_blueprints";
+        private const string BufferedPlaybackProperty = "_bufferedPlayback";
+        private const string PlaybackDelayProperty = "_playbackDelay";
+        private const string AutomaticViewsProperty = "_automaticViews";
+        private const string LimitPoseProcessingProperty = "_limitPoseProcessing";
+        private const string PoseProcessingDistanceProperty = "_poseProcessingDistance";
+
         /// <summary>Draws grouped configuration, units, dependent controls and runtime diagnostics.</summary>
         public override void OnInspectorGUI()
         {
@@ -24,15 +31,16 @@ namespace Emas.Editor
             {
                 using (InspectorLayout.Section("Entities", "One mapping per Kind, shared by every Anchor. Leave empty for entities without views or a custom prefab."))
                 {
-                    InspectorLayout.Field(serializedObject, "_blueprints", "Kind mappings");
+                    InspectorLayout.Field(serializedObject, BlueprintsProperty, "Kind mappings");
                 }
 
                 using (InspectorLayout.Section("Playback", "One timestamped position and orientation timeline for every entity and the followed reference."))
                 {
-                    InspectorLayout.Field(serializedObject, "_bufferedPlayback", "Buffered playback");
-                    using (new EditorGUI.DisabledScope(!InspectorLayout.IsOn(serializedObject.FindProperty("_bufferedPlayback"))))
+                    InspectorLayout.Field(serializedObject, BufferedPlaybackProperty, "Buffered playback");
+                    using (new EditorGUI.DisabledScope(!InspectorLayout.IsOn(
+                        serializedObject.FindProperty(BufferedPlaybackProperty))))
                     {
-                        InspectorLayout.Field(serializedObject, "_playbackDelay", "Playback delay (s)");
+                        InspectorLayout.Field(serializedObject, PlaybackDelayProperty, "Playback delay (s)");
                     }
                 }
 
@@ -74,11 +82,13 @@ namespace Emas.Editor
         {
             using (InspectorLayout.Section("Presentation", "Shared processing policy. Reference-frame components own placement and visibility."))
             {
-                InspectorLayout.Field(serializedObject, "_automaticViews", "Automatic views");
-                InspectorLayout.Field(serializedObject, "_limitPoseProcessing", "Limit processing distance");
-                using (new EditorGUI.DisabledScope(!InspectorLayout.IsOn(serializedObject.FindProperty("_limitPoseProcessing"))))
+                InspectorLayout.Field(serializedObject, AutomaticViewsProperty, "Automatic views");
+                InspectorLayout.Field(serializedObject, LimitPoseProcessingProperty, "Limit processing distance");
+                using (new EditorGUI.DisabledScope(!InspectorLayout.IsOn(
+                    serializedObject.FindProperty(LimitPoseProcessingProperty))))
                 {
-                    InspectorLayout.Field(serializedObject, "_poseProcessingDistance", "Processing distance (source units)");
+                    InspectorLayout.Field(serializedObject, PoseProcessingDistanceProperty,
+                        "Processing distance (source units)");
                 }
             }
         }

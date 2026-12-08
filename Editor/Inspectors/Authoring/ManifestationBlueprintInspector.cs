@@ -10,17 +10,29 @@ namespace Emas.Editor
     [CanEditMultipleObjects]
     public sealed class ManifestationBlueprintInspector : UnityEditor.Editor
     {
+        private const string VariantsProperty = "_variants";
+        private const string FallbackViewPrefabProperty = "_fallbackViewPrefab";
+        private const string VariantNameProperty = "_name";
+        private const string VariantPrefabProperty = "_prefab";
+        private const string DefaultVariantName = "variant";
+        private const int FirstVariantSuffix = 2;
+        private const float NameColumnRatio = 0.4f;
+        private const float ColumnGap = 6f;
+        private const float HeaderIndent = 14f;
+        private const float RowTopPadding = 3f;
+
         private ReorderableList _variants;
 
         /// <summary>Draws blueprint settings, the Name/Prefab table and configuration errors.</summary>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
-            DrawPropertiesExcluding(serializedObject, "m_Script", "_variants", "_fallbackViewPrefab");
+            DrawPropertiesExcluding(serializedObject, InspectorLayout.ScriptProperty, VariantsProperty,
+                FallbackViewPrefabProperty);
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Variants", EditorStyles.boldLabel);
             _variants.DoLayoutList();
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_fallbackViewPrefab"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty(FallbackViewPrefabProperty));
             serializedObject.ApplyModifiedProperties();
 
             // Save edits before checking them so errors describe the values shown in the Inspector.
@@ -37,9 +49,9 @@ namespace Emas.Editor
         private void OnEnable()
         {
             // Set up list callbacks each time Unity creates this editor for the selected assets.
-            _variants = new ReorderableList(serializedObject, serializedObject.FindProperty("_variants"),
+            _variants = new ReorderableList(serializedObject, serializedObject.FindProperty(VariantsProperty),
                 true, true, true, true);
-            _variants.elementHeight = EditorGUIUtility.singleLineHeight + 6f;
+            _variants.elementHeight = EditorGUIUtility.singleLineHeight + ColumnGap;
             _variants.drawHeaderCallback = DrawHeader;
             _variants.drawElementCallback = DrawVariant;
             _variants.onAddCallback = AddVariant;
@@ -47,15 +59,15 @@ namespace Emas.Editor
 
         private static void Columns(Rect rect, out Rect name, out Rect prefab)
         {
-            float nameWidth = rect.width * 0.4f;
-            name = new Rect(rect.x, rect.y, nameWidth - 6f, EditorGUIUtility.singleLineHeight);
+            float nameWidth = rect.width * NameColumnRatio;
+            name = new Rect(rect.x, rect.y, nameWidth - ColumnGap, EditorGUIUtility.singleLineHeight);
             prefab = new Rect(rect.x + nameWidth, rect.y, rect.width - nameWidth,
                 EditorGUIUtility.singleLineHeight);
         }
 
         private static void DrawHeader(Rect rect)
         {
-            rect.xMin += 14f;
+            rect.xMin += HeaderIndent;
             Rect name;
             Rect prefab;
             Columns(rect, out name, out prefab);
@@ -66,12 +78,12 @@ namespace Emas.Editor
         private void DrawVariant(Rect rect, int index, bool isActive, bool isFocused)
         {
             SerializedProperty row = _variants.serializedProperty.GetArrayElementAtIndex(index);
-            rect.y += 3f;
+            rect.y += RowTopPadding;
             Rect name;
             Rect prefab;
             Columns(rect, out name, out prefab);
-            EditorGUI.PropertyField(name, row.FindPropertyRelative("_name"), GUIContent.none);
-            EditorGUI.PropertyField(prefab, row.FindPropertyRelative("_prefab"), GUIContent.none);
+            EditorGUI.PropertyField(name, row.FindPropertyRelative(VariantNameProperty), GUIContent.none);
+            EditorGUI.PropertyField(prefab, row.FindPropertyRelative(VariantPrefabProperty), GUIContent.none);
         }
 
         private void AddVariant(ReorderableList list)
@@ -83,17 +95,18 @@ namespace Emas.Editor
             {
                 using (SerializedObject blueprint = new SerializedObject(value))
                 {
-                    SerializedProperty variants = blueprint.FindProperty("_variants");
+                    SerializedProperty variants = blueprint.FindProperty(VariantsProperty);
                     for (int index = 0; index < variants.arraySize; index++)
                     {
-                        names.Add(variants.GetArrayElementAtIndex(index).FindPropertyRelative("_name").stringValue);
+                        names.Add(variants.GetArrayElementAtIndex(index)
+                            .FindPropertyRelative(VariantNameProperty).stringValue);
                     }
                 }
             }
 
-            string name = "variant";
+            string name = DefaultVariantName;
             // Find one unused name across all selected blueprints. Uppercase and lowercase names differ.
-            int suffix = 2;
+            int suffix = FirstVariantSuffix;
             while (names.Contains(name))
             {
                 name = "variant_" + suffix++;
@@ -103,8 +116,8 @@ namespace Emas.Editor
             // Unity may copy the previous row when adding one. Reset both fields to avoid copying its prefab.
             rows.InsertArrayElementAtIndex(newIndex);
             SerializedProperty row = rows.GetArrayElementAtIndex(newIndex);
-            row.FindPropertyRelative("_name").stringValue = name;
-            row.FindPropertyRelative("_prefab").objectReferenceValue = null;
+            row.FindPropertyRelative(VariantNameProperty).stringValue = name;
+            row.FindPropertyRelative(VariantPrefabProperty).objectReferenceValue = null;
             list.index = newIndex;
         }
     }

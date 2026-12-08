@@ -8,6 +8,10 @@ namespace Emas.Editor
     // Shared passive UI for the diagnostics window and Scene view overlay.
     internal sealed class DiagnosticsPanel
     {
+        private const float FilterLabelWidth = 36f;
+        private const float ClearButtonWidth = 40f;
+        private const float ExceptionDetailsMinHeight = 100f;
+
         private Realm _selected;
         private Vector2 _scroll;
         private string _filter = string.Empty;
@@ -125,9 +129,9 @@ namespace Emas.Editor
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                GUILayout.Label("Filter", GUILayout.Width(36f));
+                GUILayout.Label("Filter", GUILayout.Width(FilterLabelWidth));
                 _filter = GUILayout.TextField(_filter, EditorStyles.toolbarSearchField);
-                if (GUILayout.Button("Clear", EditorStyles.toolbarButton, GUILayout.Width(40f)))
+                if (GUILayout.Button("Clear", EditorStyles.toolbarButton, GUILayout.Width(ClearButtonWidth)))
                 {
                     _filter = string.Empty;
                     GUI.FocusControl(null);
@@ -209,7 +213,8 @@ namespace Emas.Editor
                     if (expanded)
                     {
                         _expandedErrors.Add(detector);
-                        EditorGUILayout.SelectableLabel(detector.LastError.ToString(), EditorStyles.textArea, GUILayout.MinHeight(100f));
+                        EditorGUILayout.SelectableLabel(detector.LastError.ToString(), EditorStyles.textArea,
+                            GUILayout.MinHeight(ExceptionDetailsMinHeight));
                     }
                     else
                     {

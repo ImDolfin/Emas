@@ -10,13 +10,18 @@ namespace Emas
     {
         private struct MotionEstimate
         {
+            private const int MedianSampleCount = 3;
+
             private Double3 _first;
             private Double3 _second;
             private Double3 _third;
             private int _count;
             private int _next;
 
-            internal Double3 Value { get; private set; }
+            internal Double3 Value
+            {
+                get; private set;
+            }
 
             internal void Observe(Double3 rate)
             {
@@ -32,11 +37,11 @@ namespace Emas
                 {
                     _third = rate;
                 }
-                _next = (_next + 1) % 3;
-                _count = Math.Min(3, _count + 1);
+                _next = (_next + 1) % MedianSampleCount;
+                _count = Math.Min(MedianSampleCount, _count + 1);
 
                 // One packet may correct the pose without changing its motion. Reject that single rate spike.
-                Value = _count < 3 ? _first : new Double3(
+                Value = _count < MedianSampleCount ? _first : new Double3(
                     Median(_first.X, _second.X, _third.X),
                     Median(_first.Y, _second.Y, _third.Y),
                     Median(_first.Z, _second.Z, _third.Z));
@@ -47,6 +52,8 @@ namespace Emas
                 return Math.Max(Math.Min(first, second), Math.Min(Math.Max(first, second), third));
             }
         }
+
+        private const double RotationTangentProgressOffset = 0.001d;
 
         private Double3 _targetPosition;
         private Double3 _targetVelocity;
@@ -274,8 +281,8 @@ namespace Emas
             }
             else if (u < 1)
             {
-                double before = Math.Max(0d, u - 0.001d);
-                double after = Math.Min(1d, u + 0.001d);
+                double before = Math.Max(0d, u - RotationTangentProgressOffset);
+                double after = Math.Min(1d, u + RotationTangentProgressOffset);
                 return SpatialMath.RotationRate(Curve(before), Curve(after), (after - before) * duration);
             }
 

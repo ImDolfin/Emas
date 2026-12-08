@@ -23,6 +23,39 @@ namespace Emas.AircraftFormation
         /// <summary>The aircraft category mapped by this sample's blueprint.</summary>
         public static readonly Kind Kind = new Kind("flight.aircraft");
 
+        /// <summary>The Anchor ID shared by the authored flight sample.</summary>
+        internal const string FormationAnchorId = "aircraft-formation";
+
+        /// <summary>The reference aircraft entity ID.</summary>
+        internal const string ReferenceId = "reference";
+
+        /// <summary>The left wingman entity ID.</summary>
+        internal const string LeftId = "left";
+
+        /// <summary>The right wingman entity ID.</summary>
+        internal const string RightId = "right";
+
+        private const int AircraftCount = FlightMotion.RightIndex + 1;
+
+        private const double CapturePhaseOffsetSeconds = 0.007;
+        private const double WingmanDeliveryDelaySeconds = 0.015;
+        private const double MaximumCaptureAgeSeconds = 0.25;
+
+        private const int MaximumIntegrationSteps = 4096;
+        private const double IntegrationStepsPerSecond = 240.0;
+
+        private const int MinimumCaptureRate = 1;
+        private const int MaximumCaptureRate = 120;
+
+        private const float MaximumPacketDelaySeconds = 0.5f;
+        private const float MaximumDelayJitterSeconds = 0.2f;
+
+        private const float MaximumPositionJitterMeters = 5f;
+        private const float MaximumAttitudeJitterDegrees = 2f;
+
+        private const int RandomSeedStart = 173;
+        private const int RandomSeedStride = 101;
+
         #region Inspector settings
 
         [Header("Simulation")]
@@ -40,23 +73,23 @@ namespace Emas.AircraftFormation
 
         [Header("Transport")]
         [Tooltip("Base delivery latency in seconds. Each wingman adds 15 ms to make transport differences visible.")]
-        [Range(0, 0.5f)]
+        [Range(0, MaximumPacketDelaySeconds)]
         [SerializeField]
         private float _packetDelay = 0.08f;
 
         [Tooltip("Independent uniform delivery variation in seconds; delivery can reorder packets.")]
-        [Range(0, 0.2f)]
+        [Range(0, MaximumDelayJitterSeconds)]
         [SerializeField]
         private float _delayJitter = 0.05f;
 
         [Header("Measurement noise")]
         [Tooltip("Maximum three-dimensional position error per observation, in metres.")]
-        [Range(0, 5)]
+        [Range(0, MaximumPositionJitterMeters)]
         [SerializeField]
         private float _positionJitter = 2;
 
         [Tooltip("Maximum independent pitch, yaw and roll measurement error per axis, in degrees.")]
-        [Range(0, 2)]
+        [Range(0, MaximumAttitudeJitterDegrees)]
         [SerializeField]
         private float _attitudeJitter = 0.35f;
 
@@ -65,11 +98,11 @@ namespace Emas.AircraftFormation
         #region Runtime state
 
         private readonly List<Packet> _pending = new List<Packet>();
-        private readonly FlightReading[] _latest = new FlightReading[3];
-        private readonly bool[] _hasReading = new bool[3];
+        private readonly FlightReading[] _latest = new FlightReading[AircraftCount];
+        private readonly bool[] _hasReading = new bool[AircraftCount];
 
-        private readonly double[] _nextCapture = new double[3];
-        private readonly System.Random[] _random = new System.Random[3];
+        private readonly double[] _nextCapture = new double[AircraftCount];
+        private readonly System.Random[] _random = new System.Random[AircraftCount];
 
         private Double3 _position;
         private double _motionTime;
@@ -142,13 +175,15 @@ namespace Emas.AircraftFormation
         /// <returns>The most recently delivered reading for that aircraft.</returns>
         internal FlightReading Read(string id)
         {
-            return _latest[id == "reference" ? 0 : id == "left" ? 1 : 2];
+            return _latest[id == ReferenceId ? FlightMotion.ReferenceIndex
+                : id == LeftId ? FlightMotion.LeftIndex : FlightMotion.RightIndex];
         }
 
         /// <summary>Restarts the deterministic flight, independent stream seeds and sample-owned SDK clock.</summary>
         protected override void OnStart()
         {
-            SpatialSetup.For(Realm).Timing.ClockReference = SpatialSetup.Source(Realm, new Key(Anchor.Id, Kind, "reference"));
+            SpatialSetup.For(Realm).Timing.ClockReference = SpatialSetup.Source(Realm,
+                new Key(Anchor.Id, Kind, ReferenceId));
 
             // On restart, reset time, queued packets and random numbers together.
             SpatialSetup.For(Realm).ResetTime();
@@ -160,10 +195,10 @@ namespace Emas.AircraftFormation
             _appliedImpairments = _simulateJitterAndDelay;
             _lastRealtime = Time.realtimeSinceStartupAsDouble;
 
-            for (int index = 0; index < 3; index++)
+            for (int index = 0; index < AircraftCount; index++)
             {
-                _random[index] = new System.Random(173 + index * 101);
-                _nextCapture[index] = index * 0.007;
+                _random[index] = new System.Random(RandomSeedStart + index * RandomSeedStride);
+                _nextCapture[index] = index * CapturePhaseOffsetSeconds;
                 _hasReading[index] = false;
             }
 
@@ -199,9 +234,9 @@ namespace Emas.AircraftFormation
             _appliedImpairments = _simulateJitterAndDelay;
             _pending.Clear();
 
-            for (int index = 0; index < 3; index++)
+            for (int index = 0; index < AircraftCount; index++)
             {
-                _nextCapture[index] = _elapsed + index * 0.007;
+                _nextCapture[index] = _elapsed + index * CapturePhaseOffsetSeconds;
             }
         }
 
@@ -212,7 +247,7 @@ namespace Emas.AircraftFormation
             {
                 IntegrateTo(_elapsed);
 
-                for (int index = 0; index < 3; index++)
+                for (int index = 0; index < AircraftCount; index++)
                 {
                     _latest[index] = Capture(index, _elapsed, false);
                     _hasReading[index] = true;
@@ -228,12 +263,14 @@ namespace Emas.AircraftFormation
         private void ReportAvailableAircraft()
         {
             // Report only aircraft with complete samples for their readers.
-            for (int index = 0; index < 3; index++)
+            for (int index = 0; index < AircraftCount; index++)
             {
                 if (_hasReading[index])
                 {
-                    string id = index == 0 ? "reference" : index == 1 ? "left" : "right";
-                    Detect(id, Kind, variant: new Variant(index == 0 ? "reference" : id), source: this);
+                    string id = index == FlightMotion.ReferenceIndex ? ReferenceId
+                        : index == FlightMotion.LeftIndex ? LeftId : RightId;
+                    Detect(id, Kind, variant: new Variant(index == FlightMotion.ReferenceIndex ? ReferenceId : id),
+                        source: this);
                 }
             }
         }
@@ -241,16 +278,18 @@ namespace Emas.AircraftFormation
         private void CapturePending()
         {
             // Limit catch-up work after a slow frame, then process the three capture schedules in time order.
-            for (int index = 0; index < 3; index++)
+            for (int index = 0; index < AircraftCount; index++)
             {
-                _nextCapture[index] = Math.Max(_nextCapture[index], _elapsed - 0.25);
+                _nextCapture[index] = Math.Max(_nextCapture[index], _elapsed - MaximumCaptureAgeSeconds);
             }
 
             while (true)
             {
                 // Advance the flight to the next capture time so all packets follow the same flight path.
-                int index = _nextCapture[0] <= _nextCapture[1] ? 0 : 1;
-                index = _nextCapture[index] <= _nextCapture[2] ? index : 2;
+                int index = _nextCapture[FlightMotion.ReferenceIndex] <= _nextCapture[FlightMotion.LeftIndex]
+                    ? FlightMotion.ReferenceIndex : FlightMotion.LeftIndex;
+                index = _nextCapture[index] <= _nextCapture[FlightMotion.RightIndex]
+                    ? index : FlightMotion.RightIndex;
                 double time = _nextCapture[index];
 
                 if (time > _elapsed)
@@ -260,14 +299,16 @@ namespace Emas.AircraftFormation
 
                 IntegrateTo(time);
                 FlightReading reading = Capture(index, time, true);
-                double delay = Math.Max(0, _packetDelay + index * 0.015 + Noise(index) * _delayJitter);
+                double delay = Math.Max(0, _packetDelay + index * WingmanDeliveryDelaySeconds
+                    + Noise(index) * _delayJitter);
                 _pending.Add(new Packet
                 {
                     Aircraft = index,
                     Arrival = time + delay,
                     Reading = reading
                 });
-                _nextCapture[index] += 1.0 / Mathf.Clamp(_updatesPerSecond[index], 1, 120);
+                _nextCapture[index] += 1.0 / Mathf.Clamp(_updatesPerSecond[index],
+                    MinimumCaptureRate, MaximumCaptureRate);
             }
         }
 
@@ -317,7 +358,8 @@ namespace Emas.AircraftFormation
         {
             // Use each step's midpoint heading to follow turns with bounded work for large time jumps.
             double duration = time - _motionTime;
-            int steps = (int)Math.Min(4096, Math.Max(1, Math.Ceiling(duration * 240)));
+            int steps = (int)Math.Min(MaximumIntegrationSteps,
+                Math.Max(1, Math.Ceiling(duration * IntegrationStepsPerSecond)));
             double step = duration / steps;
 
             for (int index = 0; index < steps; index++)

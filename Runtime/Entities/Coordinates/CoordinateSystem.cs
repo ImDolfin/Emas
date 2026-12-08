@@ -22,16 +22,19 @@ namespace Emas
             private readonly Axis _sourceY;
             private readonly Axis _sourceZ;
 
-            internal int Determinant { get; }
+            internal int Determinant
+            {
+                get;
+            }
 
             internal Mapping(Axis right, Axis up, Axis forward)
             {
                 _right = right;
                 _up = up;
                 _forward = forward;
-                _sourceX = SourceAxis(right, up, forward, 0);
-                _sourceY = SourceAxis(right, up, forward, 1);
-                _sourceZ = SourceAxis(right, up, forward, 2);
+                _sourceX = SourceAxis(right, up, forward, XComponentIndex);
+                _sourceY = SourceAxis(right, up, forward, YComponentIndex);
+                _sourceZ = SourceAxis(right, up, forward, ZComponentIndex);
 
                 // A reflection reverses angular vectors as well as the axis order.
                 int rightIndex = Index(right);
@@ -86,15 +89,15 @@ namespace Emas
             {
                 if (Index(right) == index)
                 {
-                    return (Axis)Sign(right);
+                    return (Axis)(Sign(right) * (int)Axis.PositiveX);
                 }
 
                 if (Index(up) == index)
                 {
-                    return (Axis)(Sign(up) * 2);
+                    return (Axis)(Sign(up) * (int)Axis.PositiveY);
                 }
 
-                return (Axis)(Sign(forward) * 3);
+                return (Axis)(Sign(forward) * (int)Axis.PositiveZ);
             }
         }
 
@@ -107,15 +110,29 @@ namespace Emas
         /// <summary>Geographic coordinates: X north, Y east and Z down.</summary>
         public static readonly CoordinateSystem NorthEastDown = new CoordinateSystem(Axis.PositiveY, Axis.NegativeZ, Axis.PositiveX);
 
-        private const int AxisCount = 7;
+        private const int MinimumAxisCode = (int)Axis.NegativeZ;
+        private const int MaximumAxisCode = (int)Axis.PositiveZ;
+        private const int UnspecifiedAxisCode = 0;
+        private const int SignedAxisValueCount = MaximumAxisCode - MinimumAxisCode + 1;
+        private const int MappingPlaneSize = SignedAxisValueCount * SignedAxisValueCount;
+        private const int MappingCount = MappingPlaneSize * SignedAxisValueCount;
+
+        private const int XComponentIndex = 0;
+        private const int YComponentIndex = 1;
+        private const int ZComponentIndex = 2;
+        private const int InvalidComponentIndex = -1;
+        private const int ReflectedDeterminant = -1;
+
         private static readonly Mapping[] _mappings = CreateMappings();
 
         [Tooltip("Signed source axis mapped to Unity X (right). Each source axis must be used once.")]
         [SerializeField]
         private Axis _right;
+
         [Tooltip("Signed source axis mapped to Unity Y (up). Each source axis must be used once.")]
         [SerializeField]
         private Axis _up;
+
         [Tooltip("Signed source axis mapped to Unity Z (forward). Each source axis must be used once.")]
         [SerializeField]
         private Axis _forward;
@@ -150,8 +167,10 @@ namespace Emas
             }
         }
 
-        internal Mapping Prepared => _mappings[((int)_right + 3) * AxisCount * AxisCount
-            + ((int)_up + 3) * AxisCount + (int)_forward + 3];
+        /// <summary>Gets the cached conversion for the serialized signed-axis codes.</summary>
+        /// <value>The mapping at the corresponding zero-based cache coordinates.</value>
+        internal Mapping Prepared => _mappings[((int)_right - MinimumAxisCode) * MappingPlaneSize
+            + ((int)_up - MinimumAxisCode) * SignedAxisValueCount + (int)_forward - MinimumAxisCode];
 
         /// <summary>Creates a coordinate convention from three distinct signed source axes.</summary>
         /// <param name="right">The source axis that maps to Unity positive X.</param>
@@ -228,7 +247,7 @@ namespace Emas
             }
 
             // A right-handed source mapped into Unity's left-handed directions requires a reflection.
-            if (value.Prepared.Determinant != -1)
+            if (value.Prepared.Determinant != ReflectedDeterminant)
             {
                 throw new ArgumentException("ECEF attitudes require right-handed body axes. Use ENU, NED or a right-handed custom mapping.", nameof(bodyAxes));
             }
@@ -238,20 +257,22 @@ namespace Emas
 
         private static Mapping[] CreateMappings()
         {
-            // Signed axes occupy -3 through +3. Prepare the 48 valid conventions
-            // and the zero value used by default contexts; leave invalid slots empty.
-            Mapping[] mappings = new Mapping[AxisCount * AxisCount * AxisCount];
+            // Offset signed axis codes into a dense cache. Invalid combinations stay empty;
+            // the unspecified triple supplies the mapping used by default contexts.
+            Mapping[] mappings = new Mapping[MappingCount];
             int index = 0;
-            for (int right = -3; right <= 3; right++)
+            for (int right = MinimumAxisCode; right <= MaximumAxisCode; right++)
             {
-                for (int up = -3; up <= 3; up++)
+                for (int up = MinimumAxisCode; up <= MaximumAxisCode; up++)
                 {
-                    for (int forward = -3; forward <= 3; forward++)
+                    for (int forward = MinimumAxisCode; forward <= MaximumAxisCode; forward++)
                     {
-                        bool valid = right != 0 && up != 0 && forward != 0
+                        bool valid = right != UnspecifiedAxisCode && up != UnspecifiedAxisCode
+                            && forward != UnspecifiedAxisCode
                             && Math.Abs(right) != Math.Abs(up) && Math.Abs(right) != Math.Abs(forward)
                             && Math.Abs(up) != Math.Abs(forward);
-                        if (valid || (right == 0 && up == 0 && forward == 0))
+                        if (valid || (right == UnspecifiedAxisCode && up == UnspecifiedAxisCode
+                            && forward == UnspecifiedAxisCode))
                         {
                             mappings[index] = new Mapping((Axis)right, (Axis)up, (Axis)forward);
                         }
@@ -270,15 +291,15 @@ namespace Emas
             {
                 case Axis.PositiveX:
                 case Axis.NegativeX:
-                    return 0;
+                    return XComponentIndex;
                 case Axis.PositiveY:
                 case Axis.NegativeY:
-                    return 1;
+                    return YComponentIndex;
                 case Axis.PositiveZ:
                 case Axis.NegativeZ:
-                    return 2;
+                    return ZComponentIndex;
                 default:
-                    return -1;
+                    return InvalidComponentIndex;
             }
         }
 

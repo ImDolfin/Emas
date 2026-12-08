@@ -76,8 +76,8 @@ namespace Emas
                 double axialDeterminant = _axialAA * _axialBB - _axialAB * _axialAB;
                 double planeDeterminant = _planeAA * _planeBB
                     - _planeRealAB * _planeRealAB - _planeImaginaryAB * _planeImaginaryAB;
-                if (Count < 2 || axialDeterminant <= 1e-10d * _axialAA * _axialBB
-                    || planeDeterminant <= 1e-10d * _planeAA * _planeBB)
+                if (Count < 2 || axialDeterminant <= RelativeFitTolerance * _axialAA * _axialBB
+                    || planeDeterminant <= RelativeFitTolerance * _planeAA * _planeBB)
                 {
                     return false;
                 }
@@ -94,10 +94,17 @@ namespace Emas
             }
         }
 
-        private const int MaximumSamples = 8;
-        private const double WindowSeconds = 0.25d;
-        private const double MinimumInterval = 0.0001d;
+        private const double RelativeFitTolerance = 1e-10d;
+        private static readonly Double3 _defaultTurnAxis = new Double3(0, 0, 1);
 
+        /// <summary>Estimates acceleration from retained motion and pose observations during a turn.</summary>
+        /// <param name="context">The time-aligned motion and retained observations.</param>
+        /// <param name="basis">The geographic axes used to project observations.</param>
+        /// <param name="attitude">The model attitude for the fitted observations.</param>
+        /// <param name="rate">The supplied turn rate vector in body axes.</param>
+        /// <param name="velocity">The velocity to keep or update with the fit.</param>
+        /// <param name="acceleration">The fitted acceleration on success.</param>
+        /// <returns>Whether a fit was available.</returns>
         internal static bool TryEstimate(in ExtrapolationContext context, in GeographicBasis basis,
             Quaternion attitude, Double3 rate, ref Double3 velocity, out Double3 acceleration)
         {
@@ -154,14 +161,14 @@ namespace Emas
 
             Quaternion inverse = Quaternion.Inverse(attitude);
             double magnitude = Length(rate);
-            Double3 axis = magnitude == 0 ? new Double3(0, 0, 1) : rate * (1d / magnitude);
+            Double3 axis = magnitude == 0 ? _defaultTurnAxis : rate * (1d / magnitude);
             int count = 0;
             double sumTime = 0;
             double sumSquaredTime = 0;
             Double3 sum = default(Double3);
             Double3 sumTimeValue = default(Double3);
-            double previousAge = -MinimumInterval;
-            for (int index = 0; index < MaximumSamples; index++)
+            double previousAge = -HistoryFitSettings.MinimumIntervalSeconds;
+            for (int index = 0; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!context.TryGetVelocitySample(index, out Timestamp time, out Double3 sample))
                 {
@@ -169,12 +176,12 @@ namespace Emas
                 }
 
                 double age = newest.ElapsedSince(time);
-                if (age > WindowSeconds && count >= 2)
+                if (age > HistoryFitSettings.WindowSeconds && count >= 2)
                 {
                     break;
                 }
 
-                if (age - previousAge < MinimumInterval)
+                if (age - previousAge < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }
@@ -194,7 +201,7 @@ namespace Emas
             }
 
             double denominator = count > 0 ? sumSquaredTime - sumTime * sumTime / count : 0;
-            if (count < 2 || denominator <= 1e-10d * sumSquaredTime)
+            if (count < 2 || denominator <= RelativeFitTolerance * sumSquaredTime)
             {
                 return false;
             }
@@ -218,11 +225,12 @@ namespace Emas
             double magnitude = Length(rate);
             PositionFit fit = new PositionFit
             {
-                Axis = magnitude == 0 ? new Double3(0, 0, 1) : rate * (1d / magnitude), Magnitude = magnitude
+                Axis = magnitude == 0 ? _defaultTurnAxis : rate * (1d / magnitude),
+                Magnitude = magnitude
             };
             Quaternion inverse = Quaternion.Inverse(attitude);
             double previousAge = 0;
-            for (int index = 1; index < MaximumSamples; index++)
+            for (int index = 1; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!context.TryGetPositionSample(index, out Timestamp time, out Double3 older))
                 {
@@ -230,12 +238,12 @@ namespace Emas
                 }
 
                 double age = newest.ElapsedSince(time);
-                if (age > WindowSeconds && fit.Count >= (knownVelocity.HasValue ? 1 : 2))
+                if (age > HistoryFitSettings.WindowSeconds && fit.Count >= (knownVelocity.HasValue ? 1 : 2))
                 {
                     break;
                 }
 
-                if (age - previousAge < MinimumInterval)
+                if (age - previousAge < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }

@@ -9,6 +9,15 @@ namespace Emas.Editor
     [CanEditMultipleObjects]
     public sealed class GhostInspector : UnityEditor.Editor
     {
+        private const float TraitHandleWidth = 16f;
+        private const float EnabledToggleWidth = 18f;
+        private const float TraitMenuButtonWidth = 24f;
+        private const double MillisecondsPerSecond = 1000d;
+        private const string EnabledProperty = "m_Enabled";
+        private const string MaximumExtrapolationProperty = "_maximumExtrapolation";
+        private const string PositionHalfLifeProperty = "_positionHalfLife";
+        private const string RotationHalfLifeProperty = "_rotationHalfLife";
+
         private TraitReordering _reordering;
 
         /// <summary>Draws authored settings, runtime data and root-trait settings without section foldouts.</summary>
@@ -19,9 +28,9 @@ namespace Emas.Editor
             serializedObject.Update();
             using (new EditorGUI.DisabledScope(true))
             {
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Script"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty(InspectorLayout.ScriptProperty));
             }
-            DrawPropertiesExcluding(serializedObject, "m_Script");
+            DrawPropertiesExcluding(serializedObject, InspectorLayout.ScriptProperty);
             serializedObject.ApplyModifiedProperties();
             foreach (Object value in targets)
             {
@@ -189,13 +198,15 @@ namespace Emas.Editor
                     settings.Update();
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        Rect handle = GUILayoutUtility.GetRect(16f, EditorGUIUtility.singleLineHeight, GUILayout.Width(16f));
+                        Rect handle = GUILayoutUtility.GetRect(TraitHandleWidth, EditorGUIUtility.singleLineHeight,
+                            GUILayout.Width(TraitHandleWidth));
                         _reordering.DrawHandle(trait, handle);
-                        SerializedProperty enabled = settings.FindProperty("m_Enabled");
-                        EditorGUILayout.PropertyField(enabled, GUIContent.none, GUILayout.Width(18f));
+                        SerializedProperty enabled = settings.FindProperty(EnabledProperty);
+                        EditorGUILayout.PropertyField(enabled, GUIContent.none, GUILayout.Width(EnabledToggleWidth));
                         EditorGUILayout.LabelField(ObjectNames.NicifyVariableName(trait.GetType().Name), EditorStyles.boldLabel);
                         GUILayout.Label(enabled.boolValue ? "Enabled" : "Disabled", EditorStyles.miniLabel);
-                        if (GUILayout.Button(new GUIContent("...", "Trait actions"), EditorStyles.miniButton, GUILayout.Width(24f)))
+                        if (GUILayout.Button(new GUIContent("...", "Trait actions"), EditorStyles.miniButton,
+                            GUILayout.Width(TraitMenuButtonWidth)))
                         {
                             ShowTraitMenu(trait);
                         }
@@ -221,23 +232,23 @@ namespace Emas.Editor
             while (property.NextVisible(enterChildren))
             {
                 enterChildren = false;
-                if (property.name == "m_Script" || property.name == "m_Enabled")
+                if (property.name == InspectorLayout.ScriptProperty || property.name == EnabledProperty)
                 {
                     continue;
                 }
 
                 string label = property.displayName;
-                if (settings.targetObject is Extrapolation && property.name == "_maximumExtrapolation")
+                if (settings.targetObject is Extrapolation && property.name == MaximumExtrapolationProperty)
                 {
                     label = "Prediction limit (s)";
                 }
                 else if (settings.targetObject is Smoothing)
                 {
-                    if (property.name == "_positionHalfLife")
+                    if (property.name == PositionHalfLifeProperty)
                     {
                         label = "Position half-life (s)";
                     }
-                    else if (property.name == "_rotationHalfLife")
+                    else if (property.name == RotationHalfLifeProperty)
                     {
                         label = "Rotation half-life (s)";
                     }
@@ -282,7 +293,8 @@ namespace Emas.Editor
                 InspectorLayout.ReadOnly("Projected time", target.HasValue ? SampleTime(target) : "Awaiting projection pass",
                     "The shared target captured by the last Realm projection pass, including playback delay and shared lead.");
                 double? packetAge = runtime.EstimatedPacketAge;
-                InspectorLayout.ReadOnly("Packet age (ms)", packetAge.HasValue ? (packetAge.Value * 1000d).ToString("F1") : "Unavailable",
+                InspectorLayout.ReadOnly("Packet age (ms)",
+                    packetAge.HasValue ? (packetAge.Value * MillisecondsPerSecond).ToString("F1") : "Unavailable",
                     "The reference clock's median creation-to-receipt age after clock calibration. Automatic timing uses this estimate; manual timing retains it for diagnostics without applying it. It excludes playback delay, manual lead and smoothing. Unavailable without Unix clock alignment.");
             }
             if (target.HasValue)

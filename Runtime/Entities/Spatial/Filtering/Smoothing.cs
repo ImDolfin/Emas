@@ -15,12 +15,20 @@ namespace Emas
     [AddComponentMenu("Emas/Smoothing")]
     public sealed class Smoothing : Filter
     {
-        [Tooltip("Seconds to halve position correction error. Zero applies immediately; start at 0.08 s. Larger values remove more jitter but increase lag without SDK motion.")]
-        [Range(0, 0.5f)]
-        [SerializeField] private float _positionHalfLife = 0.08f;
-        [Tooltip("Seconds to halve angular correction error. Zero applies immediately (default). Larger values smooth more but delay turns, including scene movement when following this Ghost's orientation.")]
-        [Range(0, 0.5f)]
-        [SerializeField] private float _rotationHalfLife;
+        private const float MaximumInspectorHalfLife = 0.5f;
+
+        [Tooltip("Seconds to halve position correction error. Zero applies immediately; start at 0.08 s. "
+            + "Larger values remove more jitter but increase lag without SDK motion.")]
+        [Range(0, MaximumInspectorHalfLife)]
+        [SerializeField]
+        private float _positionHalfLife = 0.08f;
+
+        [Tooltip("Seconds to halve angular correction error. Zero applies immediately (default). "
+            + "Larger values smooth more but delay turns, including scene movement when following this Ghost's orientation.")]
+        [Range(0, MaximumInspectorHalfLife)]
+        [SerializeField]
+        private float _rotationHalfLife;
+
         private PoseSmoother _smoother;
         private FilterState _previous;
         private FilterState _input;
@@ -67,7 +75,8 @@ namespace Emas
 
         /// <summary>Gets the current half-life configuration for live filter transitions.</summary>
         /// <value>A hash of the two channel half-lives.</value>
-        protected override int ConfigurationVersion => unchecked(_positionHalfLife.GetHashCode() * 397 ^ _rotationHalfLife.GetHashCode());
+        protected override int ConfigurationVersion =>
+            unchecked(_positionHalfLife.GetHashCode() * 397 ^ _rotationHalfLife.GetHashCode());
 
         internal void ResetRotation()
         {
@@ -197,7 +206,7 @@ namespace Emas
 
         private static double Weight(double elapsed, double halfLife)
         {
-            return halfLife > 0 ? 1d - Math.Exp(-0.6931471805599453d * elapsed / halfLife) : 1d;
+            return halfLife > 0 ? 1d - Math.Exp(-PoseSmoother.LogTwo * elapsed / halfLife) : 1d;
         }
 
         private static Timestamp? EstimateTime(Timestamp? previous, Timestamp? current, double weight, bool initialized)

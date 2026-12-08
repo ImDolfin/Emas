@@ -43,6 +43,15 @@ namespace Emas
             internal T Second;
         }
 
+        /// <summary>The cache option for prepared linear motion.</summary>
+        internal const int LinearMotionOption = 0;
+
+        /// <summary>The cache option for prepared angular motion.</summary>
+        internal const int AngularMotionOption = 1;
+
+        /// <summary>The cache parameter for models without an extra numeric setting.</summary>
+        internal const float NoParameter = 0f;
+
         private Entry _entries;
 
         internal bool TryGet<T>(long context, long history, object model, int options, float parameter, out T value) where T : struct

@@ -5,6 +5,8 @@ namespace Emas.Sample
     /// <summary>Animates a manifested vehicle view from its ghost articulation data.</summary>
     public sealed class ArticulationLogic : MonoBehaviour
     {
+        private const float MaximumSteeringAngleDegrees = 12.0f;
+
         private View _view;
         private IArticulate _articulation;
 
@@ -18,7 +20,7 @@ namespace Emas.Sample
             // Animate the visual child without changing the Ghost's source pose.
             transform.localRotation = Quaternion.Euler(
                 0.0f,
-                _articulation.Steering * 12.0f,
+                _articulation.Steering * MaximumSteeringAngleDegrees,
                 0.0f);
         }
 

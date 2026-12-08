@@ -92,6 +92,12 @@ namespace Emas
             }
         }
 
+        private const string ResolveReferenceOperation = "Resolve reference frame";
+        private const string ApplyOutputOperation = "Apply spatial output";
+        private const string ObserveSourceOperation = "Observe spatial source";
+        private const string PrepareSourceOperation = "Prepare spatial source";
+        private const string ResetTimeOperation = "Reset spatial time";
+
         private static readonly SourceComparer Comparer = new SourceComparer();
         private static readonly Comparison<PendingOutput> _compareOutputs = CompareOutputs;
         private readonly ITimeSource _timeSource;
@@ -132,7 +138,10 @@ namespace Emas
 
         /// <summary>Gets the selected timestamp from the last completed pass.</summary>
         /// <value>The requested source time, or null before timed input or after disposal.</value>
-        public Timestamp? ProjectedTime { get; private set; }
+        public Timestamp? ProjectedTime
+        {
+            get; private set;
+        }
 
         /// <summary>Gets calibrated median packet creation age for an independent Unix clock source.</summary>
         /// <value>Signed receipt-age seconds, or null without an aligned Unix clock reference.</value>
@@ -140,7 +149,10 @@ namespace Emas
 
         /// <summary>Gets the most recent aligned clock tick before optional buffering.</summary>
         /// <value>The immutable clock sample used by the last pass.</value>
-        public SpatialTick Tick { get; private set; }
+        public SpatialTick Tick
+        {
+            get; private set;
+        }
 
         /// <summary>Gets or sets the radius within which inputs use processing.</summary>
         /// <value>Positive source units, or null to process all inputs. Frame-local inputs measure local offsets.</value>
@@ -505,7 +517,7 @@ namespace Emas
                             manager.Resolve(default(SpatialSource));
                             if (manager.Source != null)
                             {
-                                Report(manager.Source, exception, "Resolve reference frame");
+                                Report(manager.Source, exception, ResolveReferenceOperation);
                             }
                         }
                     }
@@ -563,7 +575,7 @@ namespace Emas
                         }
                         catch (Exception exception)
                         {
-                            write.Output.ProcessingFailed(exception, "Apply spatial output");
+                            write.Output.ProcessingFailed(exception, ApplyOutputOperation);
                         }
                     }
                     if (_disposed)
@@ -747,7 +759,7 @@ namespace Emas
                 catch (Exception exception)
                 {
                     capture.Raw = default(SpatialSource);
-                    Report(source, exception, "Observe spatial source");
+                    Report(source, exception, ObserveSourceOperation);
                 }
             }
             return capture.Raw;
@@ -780,7 +792,7 @@ namespace Emas
                 catch (Exception exception)
                 {
                     capture.Sampled = default(SpatialSource);
-                    Report(source, exception, "Prepare spatial source");
+                    Report(source, exception, PrepareSourceOperation);
                 }
             }
             return capture.Sampled;
@@ -1058,7 +1070,7 @@ namespace Emas
                     }
                     catch (Exception exception)
                     {
-                        Report(source, exception, "Reset spatial time");
+                        Report(source, exception, ResetTimeOperation);
                     }
                     if (_disposed)
                     {

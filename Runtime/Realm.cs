@@ -834,7 +834,7 @@ namespace Emas
                     throw;
                 }
 
-                string context = PresenceDetector.DescribeError(sourceContext, "Detect", kind, entityId);
+                string context = PresenceDetector.DescribeError(sourceContext, PresenceDetector.DetectOperation, kind, entityId);
                 detector.RecordError(exception, generation, context);
                 // OnStart, OnUpdate and Dispatch callers handle their own errors and undo failed startup.
                 // For a direct detection call, stop the source here before its new roots can activate.
@@ -1059,7 +1059,8 @@ namespace Emas
                 return;
             }
 
-            string sourceContext = command.Source == null ? "realm" : command.Source.CaptureErrorContext();
+            string sourceContext = command.Source == null
+                ? PresenceDetector.RealmErrorContext : command.Source.CaptureErrorContext();
             try
             {
                 if (command.Source == null)
@@ -1073,7 +1074,7 @@ namespace Emas
             }
             catch (Exception exception)
             {
-                string context = PresenceDetector.DescribeError(sourceContext, "Dispatch");
+                string context = PresenceDetector.DescribeError(sourceContext, nameof(Dispatch));
                 if (command.Source == null)
                 {
                     PresenceDetector.LogError(exception, context);

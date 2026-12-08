@@ -9,17 +9,30 @@ namespace Emas
     [Serializable]
     public struct GeoPosition
     {
+        /// <summary>The WGS84 equatorial radius in metres.</summary>
         internal const double SemiMajorAxis = 6378137.0;
+
+        /// <summary>The squared first eccentricity of the WGS84 ellipsoid.</summary>
         internal const double EccentricitySquared = Flattening * (2.0 - Flattening);
+
         private const double Flattening = 1.0 / 298.257223563;
-        private const double RadiansPerDegree = Math.PI / 180.0;
+        private const double MaximumLatitudeDegrees = AngleUnits.HalfTurnDegrees / 2d;
+        private const double MaximumLongitudeDegrees = AngleUnits.HalfTurnDegrees;
+        private const int MaximumLatitudeIterations = 32;
+        private const double LatitudeConvergenceRadians = 1e-15;
+        private const string DisplayFormat = "({0:R} deg, {1:R} deg, {2:R} m)";
 
         [Tooltip("WGS84 latitude in degrees north, from -90 to 90.")]
-        [SerializeField] private double _latitudeDegrees;
+        [SerializeField]
+        private double _latitudeDegrees;
+
         [Tooltip("WGS84 longitude in degrees east, from -180 to 180.")]
-        [SerializeField] private double _longitudeDegrees;
+        [SerializeField]
+        private double _longitudeDegrees;
+
         [Tooltip("Height above the WGS84 ellipsoid in metres. Convert mean-sea-level altitude before supplying it.")]
-        [SerializeField] private double _heightMeters;
+        [SerializeField]
+        private double _heightMeters;
 
         /// <summary>Gets latitude in degrees north.</summary>
         /// <value>The geodetic latitude from -90 degrees at the south pole to 90 degrees at the north pole.</value>
@@ -52,8 +65,8 @@ namespace Emas
         public Double3 ToEarthCentered()
         {
             Validate(_latitudeDegrees, _longitudeDegrees, _heightMeters);
-            double latitude = _latitudeDegrees * RadiansPerDegree;
-            double longitude = _longitudeDegrees * RadiansPerDegree;
+            double latitude = _latitudeDegrees * AngleUnits.RadiansPerDegree;
+            double longitude = _longitudeDegrees * AngleUnits.RadiansPerDegree;
             double sin = Math.Sin(latitude);
             double cos = Math.Cos(latitude);
             // Adjust the Earth radius for the flattening of the WGS84 Earth model at this latitude.
@@ -93,14 +106,14 @@ namespace Emas
             double horizontal = Double3.Distance(new Double3(position.X, position.Y, 0), default(Double3));
             double latitude = Math.Atan2(position.Z, horizontal * (1.0 - EccentricitySquared));
             // Improve the latitude estimate until it stops changing or reaches the loop limit.
-            for (int iteration = 0; iteration < 32; iteration++)
+            for (int iteration = 0; iteration < MaximumLatitudeIterations; iteration++)
             {
                 double sin = Math.Sin(latitude);
                 double radius = SemiMajorAxis / Math.Sqrt(1.0 - EccentricitySquared * sin * sin);
                 double next = Math.Atan2(position.Z + EccentricitySquared * radius * sin, horizontal);
                 double change = Math.Abs(next - latitude);
                 latitude = next;
-                if (change < 1e-15)
+                if (change < LatitudeConvergenceRadians)
                 {
                     break;
                 }
@@ -110,15 +123,15 @@ namespace Emas
             // Measure height along the local up direction to avoid dividing by zero at the poles.
             double height = horizontal * Math.Cos(latitude) + position.Z * sinLatitude
                 - SemiMajorAxis * Math.Sqrt(1.0 - EccentricitySquared * sinLatitude * sinLatitude);
-            return new GeoPosition(latitude / RadiansPerDegree,
-                Math.Atan2(position.Y, position.X) / RadiansPerDegree, height);
+            return new GeoPosition(latitude / AngleUnits.RadiansPerDegree,
+                Math.Atan2(position.Y, position.X) / AngleUnits.RadiansPerDegree, height);
         }
 
         /// <summary>Formats latitude, longitude and ellipsoidal height using invariant culture.</summary>
         /// <returns>A parenthesized latitude, longitude, and height triple with degree and metre units.</returns>
         public override string ToString()
         {
-            return string.Format(CultureInfo.InvariantCulture, "({0:R} deg, {1:R} deg, {2:R} m)",
+            return string.Format(CultureInfo.InvariantCulture, DisplayFormat,
                 _latitudeDegrees, _longitudeDegrees, _heightMeters);
         }
 
@@ -129,11 +142,13 @@ namespace Emas
 
         private static void Validate(double latitudeDegrees, double longitudeDegrees, double heightMeters)
         {
-            if (!SpatialMath.IsFinite(latitudeDegrees) || latitudeDegrees < -90 || latitudeDegrees > 90)
+            if (!SpatialMath.IsFinite(latitudeDegrees)
+                || latitudeDegrees < -MaximumLatitudeDegrees || latitudeDegrees > MaximumLatitudeDegrees)
             {
                 throw new ArgumentOutOfRangeException(nameof(latitudeDegrees), "WGS84 latitude must be finite and between -90 and 90 degrees.");
             }
-            if (!SpatialMath.IsFinite(longitudeDegrees) || longitudeDegrees < -180 || longitudeDegrees > 180)
+            if (!SpatialMath.IsFinite(longitudeDegrees)
+                || longitudeDegrees < -MaximumLongitudeDegrees || longitudeDegrees > MaximumLongitudeDegrees)
             {
                 throw new ArgumentOutOfRangeException(nameof(longitudeDegrees), "WGS84 longitude must be finite and between -180 and 180 degrees.");
             }

@@ -5,6 +5,8 @@ namespace Emas
     // Handles scene changes. Enabling or disabling an object can call application code.
     internal sealed class ViewManager
     {
+        private const string StagingObjectName = "[Emas View Staging]";
+
         private readonly IdentityMap _identities;
         private readonly SceneChangeQueue _sceneChanges;
 
@@ -138,7 +140,7 @@ namespace Emas
             GameObject instance = null;
             try
             {
-                staging = new GameObject("[Emas View Staging]");
+                staging = new GameObject(StagingObjectName);
                 staging.SetActive(false);
                 staging.transform.SetParent(record.Ghost.transform, false);
                 instance = Object.Instantiate(prefab, staging.transform, false);

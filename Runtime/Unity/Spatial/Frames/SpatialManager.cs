@@ -16,19 +16,37 @@ namespace Emas
         private GeographicBasis _geographicBasis;
 
         /// <summary>Gets the active registration identity.</summary>
-        internal long Id { get; }
+        internal long Id
+        {
+            get;
+        }
         /// <summary>Gets the referenced frame definition.</summary>
-        internal ReferenceFrame Frame { get; }
+        internal ReferenceFrame Frame
+        {
+            get;
+        }
         /// <summary>Gets the declared input interpretation.</summary>
-        internal SpatialInputBasis InputBasis { get; }
+        internal SpatialInputBasis InputBasis
+        {
+            get;
+        }
         /// <summary>Gets or sets the connected outer manager.</summary>
-        internal SpatialManager Parent { get; set; }
+        internal SpatialManager Parent
+        {
+            get; set;
+        }
         /// <summary>Gets or sets whether this registration is live.</summary>
         internal bool Active { get; set; } = true;
         /// <summary>Gets whether the current source supplied a usable pose.</summary>
-        internal bool IsAvailable { get; private set; }
+        internal bool IsAvailable
+        {
+            get; private set;
+        }
         /// <summary>Gets the immutable most recent local context.</summary>
-        internal ProjectionContext? Context { get; private set; }
+        internal ProjectionContext? Context
+        {
+            get; private set;
+        }
         /// <summary>Gets the source captured before processing callbacks.</summary>
         internal ISpatialSource Source => _settings.Source;
 
@@ -95,7 +113,7 @@ namespace Emas
                     ? Quaternion.Inverse(_sourceRotation) : Quaternion.identity);
             CoordinateSystem axes = InputBasis == SpatialInputBasis.FrameLocal ? _settings.Coordinates : CoordinateSystem.Unity;
             LocalProjection local = new LocalProjection(true, _sourcePosition, _settings.Position,
-                SpatialMath.NormalizeRotation(alignment, "alignment"), axes, _settings.MaxDistance,
+                SpatialMath.NormalizeRotation(alignment, nameof(alignment)), axes, _settings.MaxDistance,
                 _sourceSpace, _sourceSpace == ReferenceSpace.Geographic ? _geographicBasis : (GeographicBasis?)null,
                 InputBasis);
             _projection = local;

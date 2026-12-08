@@ -8,6 +8,13 @@ namespace Emas.Editor
     [CustomPropertyDrawer(typeof(CoordinateSystem))]
     public sealed class CoordinateSystemDrawer : PropertyDrawer
     {
+        private const int NoPresetIndex = -1;
+        private const int CustomPresetIndex = 3;
+        private const int CustomAxisRowCount = 3;
+        private const string RightProperty = "_right";
+        private const string UpProperty = "_up";
+        private const string ForwardProperty = "_forward";
+
         private static readonly GUIContent[] _presets =
         {
             new GUIContent("Unity", "X right, Y up, Z forward."),
@@ -36,7 +43,8 @@ namespace Emas.Editor
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
         {
             return EditorGUIUtility.singleLineHeight
-                + (ShowCustom(property) ? 3 * (EditorGUIUtility.singleLineHeight + EditorGUIUtility.standardVerticalSpacing) : 0);
+                + (ShowCustom(property)
+                    ? CustomAxisRowCount * (EditorGUIUtility.singleLineHeight + EditorGUIUtility.standardVerticalSpacing) : 0);
         }
 
         /// <summary>Draws the preset and, for Custom, its source axes using Unity serialized editing.</summary>
@@ -50,7 +58,7 @@ namespace Emas.Editor
                 Rect row = position;
                 row.height = EditorGUIUtility.singleLineHeight;
                 // Keep Custom selected while editing, even if the axes match a preset.
-                int preset = property.isExpanded ? 3 : PresetIndex(property);
+                int preset = property.isExpanded ? CustomPresetIndex : PresetIndex(property);
                 // Restore the shared mixed-value display setting before drawing the next property.
                 bool mixed = EditorGUI.showMixedValue;
                 EditorGUI.showMixedValue = property.hasMultipleDifferentValues;
@@ -58,13 +66,13 @@ namespace Emas.Editor
                 int selected = EditorGUI.Popup(row, label, preset, _presets);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    property.isExpanded = selected == 3;
+                    property.isExpanded = selected == CustomPresetIndex;
                     if (selected >= 0 && selected < _coordinates.Length)
                     {
                         CoordinateSystem value = _coordinates[selected];
-                        property.FindPropertyRelative("_right").intValue = (int)value.Right;
-                        property.FindPropertyRelative("_up").intValue = (int)value.Up;
-                        property.FindPropertyRelative("_forward").intValue = (int)value.Forward;
+                        property.FindPropertyRelative(RightProperty).intValue = (int)value.Right;
+                        property.FindPropertyRelative(UpProperty).intValue = (int)value.Up;
+                        property.FindPropertyRelative(ForwardProperty).intValue = (int)value.Forward;
                     }
                 }
                 EditorGUI.showMixedValue = mixed;
@@ -73,9 +81,12 @@ namespace Emas.Editor
                 {
                     // Restore the preset row's display setting before drawing the individual axes.
                     EditorGUI.indentLevel++;
-                    DrawAxis(ref row, property.FindPropertyRelative("_right"), "Unity right", "Source axis mapped to Unity positive X.");
-                    DrawAxis(ref row, property.FindPropertyRelative("_up"), "Unity up", "Source axis mapped to Unity positive Y.");
-                    DrawAxis(ref row, property.FindPropertyRelative("_forward"), "Unity forward", "Source axis mapped to Unity positive Z.");
+                    DrawAxis(ref row, property.FindPropertyRelative(RightProperty), "Unity right",
+                        "Source axis mapped to Unity positive X.");
+                    DrawAxis(ref row, property.FindPropertyRelative(UpProperty), "Unity up",
+                        "Source axis mapped to Unity positive Y.");
+                    DrawAxis(ref row, property.FindPropertyRelative(ForwardProperty), "Unity forward",
+                        "Source axis mapped to Unity positive Z.");
                     EditorGUI.indentLevel--;
                 }
             }
@@ -101,19 +112,19 @@ namespace Emas.Editor
 
         private static bool ShowCustom(SerializedProperty property)
         {
-            return property.isExpanded || (!property.hasMultipleDifferentValues && PresetIndex(property) == 3);
+            return property.isExpanded || (!property.hasMultipleDifferentValues && PresetIndex(property) == CustomPresetIndex);
         }
 
         private static int PresetIndex(SerializedProperty property)
         {
             if (property.hasMultipleDifferentValues)
             {
-                return -1;
+                return NoPresetIndex;
             }
 
-            int right = property.FindPropertyRelative("_right").intValue;
-            int up = property.FindPropertyRelative("_up").intValue;
-            int forward = property.FindPropertyRelative("_forward").intValue;
+            int right = property.FindPropertyRelative(RightProperty).intValue;
+            int up = property.FindPropertyRelative(UpProperty).intValue;
+            int forward = property.FindPropertyRelative(ForwardProperty).intValue;
             for (int index = 0; index < _coordinates.Length; index++)
             {
                 CoordinateSystem value = _coordinates[index];
@@ -123,7 +134,7 @@ namespace Emas.Editor
                 }
             }
 
-            return 3;
+            return CustomPresetIndex;
         }
     }
 }

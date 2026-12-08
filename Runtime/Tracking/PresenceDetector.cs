@@ -10,6 +10,15 @@ namespace Emas
     /// </remarks>
     public abstract class PresenceDetector
     {
+        /// <summary>The diagnostic context for work with no attached source.</summary>
+        internal const string RealmErrorContext = "realm";
+
+        /// <summary>The diagnostic operation name for reporting a presence.</summary>
+        internal const string DetectOperation = nameof(Detect);
+
+        private const string DetachedAnchorContext = "<detached>";
+        private const string ErrorLogFormat = "Emas: {0}. {1}: {2}\n{3}";
+
         private Anchor _anchor;
         private bool _started;
         // Each attachment gets a new version so old callbacks cannot report data after a restart.
@@ -241,7 +250,7 @@ namespace Emas
         {
             if (_sourceContext == null)
             {
-                _sourceContext = "anchor '" + (_anchor == null ? "<detached>" : _anchor.Id)
+                _sourceContext = "anchor '" + (_anchor == null ? DetachedAnchorContext : _anchor.Id)
                     + "', source '" + Name + "' (" + GetType().Name.Split('`')[0] + ")";
             }
 
@@ -278,7 +287,7 @@ namespace Emas
         {
             // Format the error ourselves so Unity keeps the source and operation on the first line.
             UnityEngine.Debug.LogFormat(UnityEngine.LogType.Exception, UnityEngine.LogOption.NoStacktrace, target,
-                "Emas: {0}. {1}: {2}\n{3}", context, exception.GetType().Name, exception.Message, exception);
+                ErrorLogFormat, context, exception.GetType().Name, exception.Message, exception);
         }
 
         internal bool IsAttachedTo(Anchor anchor)
@@ -308,7 +317,7 @@ namespace Emas
             _lastErrorContext = null;
             _started = true;
             long generation = RegistrationGeneration;
-            string context = DescribeError(CaptureErrorContext(), "OnStart");
+            string context = DescribeError(CaptureErrorContext(), nameof(OnStart));
             try
             {
                 // Finish setup after OnStart succeeds, unless a callback has already removed or restarted this source.
@@ -359,11 +368,11 @@ namespace Emas
             {
                 if (IsRegistration(anchor.Realm, generation))
                 {
-                    HandleFailure(exception, DescribeError(sourceContext, "OnUpdate"));
+                    HandleFailure(exception, DescribeError(sourceContext, nameof(OnUpdate)));
                 }
                 else
                 {
-                    LogError(exception, DescribeError(sourceContext, "OnUpdate"));
+                    LogError(exception, DescribeError(sourceContext, nameof(OnUpdate)));
                 }
             }
         }
@@ -385,7 +394,7 @@ namespace Emas
         {
             long generation = RegistrationGeneration;
             bool wasStarted = _started;
-            string context = DescribeError(CaptureErrorContext(), "OnStop");
+            string context = DescribeError(CaptureErrorContext(), nameof(OnStop));
             // Stop accepting data before OnStop runs cleanup that may call back into this detector.
             _started = false;
             try
@@ -629,7 +638,7 @@ namespace Emas
                 return;
             }
 
-            string context = DescribeError(CaptureErrorContext(), "OnStop");
+            string context = DescribeError(CaptureErrorContext(), nameof(OnStop));
             // Finish cleanup before hiding roots, since OnDisable may attach this source again.
             _started = false;
             _lifecycleDepth++;

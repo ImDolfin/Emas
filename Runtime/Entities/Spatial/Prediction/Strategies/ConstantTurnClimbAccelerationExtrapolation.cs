@@ -23,14 +23,18 @@ namespace Emas
             internal double TurnRate;
         }
 
-        [Tooltip("Infer a steady level-turn rate from bank only when angular motion, supplied acceleration and trajectory history cannot provide it.")]
-        [SerializeField] private bool _useBankAngleWhenRatesUnavailable = true;
-        [HideInInspector]
-        [SerializeField] private float _gravity = 9.80665f;
-        private const int MaximumSamples = 8;
-        private const double WindowSeconds = 0.25d;
-        private const double MinimumInterval = 0.0001d;
+        private const int UseBankOption = 1;
+        private const double MinimumTurnRateCorrection = 1e-8d;
         private const double MinimumSpeedSquared = 1e-8d;
+
+        [Tooltip("Infer a steady level-turn rate from bank only when angular motion, supplied acceleration "
+            + "and trajectory history cannot provide it.")]
+        [SerializeField]
+        private bool _useBankAngleWhenRatesUnavailable = true;
+
+        [HideInInspector]
+        [SerializeField]
+        private float _gravity = CoordinatedTurnExtrapolation.StandardGravity;
 
         /// <summary>Gets or sets whether bank may supply a missing horizontal turn rate.</summary>
         /// <value>True by default. Angular motion, supplied normal acceleration and course history take priority.</value>
@@ -146,7 +150,7 @@ namespace Emas
 
         private bool TryMotion(in ExtrapolationContext context, out Motion motion)
         {
-            int options = _useBankAngleWhenRatesUnavailable ? 1 : 0;
+            int options = _useBankAngleWhenRatesUnavailable ? UseBankOption : 0;
             if (!context.TryPrediction(typeof(ConstantTurnClimbAccelerationExtrapolation), options, _gravity, out motion))
             {
                 bool available = ComputeMotion(context, out motion);
@@ -171,7 +175,7 @@ namespace Emas
                 && context.TryGetPositionSample(1, out Timestamp previous, out Double3 before))
             {
                 double span = newest.ElapsedSince(previous);
-                if (span >= MinimumInterval)
+                if (span >= HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     velocity = (after - before) * (1d / span);
                 }
@@ -220,7 +224,7 @@ namespace Emas
                     }
 
                     double correction = NormalAcceleration(motion.Velocity, estimatedAcceleration) / squaredSpeed;
-                    if (Math.Abs(correction) < 1e-8d)
+                    if (Math.Abs(correction) < MinimumTurnRateCorrection)
                     {
                         break;
                     }
@@ -317,7 +321,7 @@ namespace Emas
 
             double numerator = 0;
             double denominator = 0;
-            for (int index = 1; index < MaximumSamples; index++)
+            for (int index = 1; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!context.TryGetPositionSample(index, out Timestamp time, out Double3 older))
                 {
@@ -325,12 +329,12 @@ namespace Emas
                 }
 
                 double age = newest.ElapsedSince(time);
-                if (age > WindowSeconds && denominator > 0)
+                if (age > HistoryFitSettings.WindowSeconds && denominator > 0)
                 {
                     break;
                 }
 
-                if (age < MinimumInterval)
+                if (age < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }
@@ -365,7 +369,7 @@ namespace Emas
                     {
                         angular = SpatialMath.Rotate(motion.Attitude, context.AngularVelocity.Value);
                     }
-                    Double3 forward = SpatialMath.Rotate(motion.Attitude, new Double3(0, 0, 1));
+                    Double3 forward = SpatialMath.Rotate(motion.Attitude, CoordinatedTurnExtrapolation.ModelForward);
                     double horizontal = HorizontalSquared(forward);
                     if (horizontal >= MinimumSpeedSquared)
                     {
@@ -421,20 +425,20 @@ namespace Emas
             bool hasChord = false;
             double numerator = 0;
             double denominator = 0;
-            for (int index = 1; index < MaximumSamples; index++)
+            for (int index = 1; index < HistoryFitSettings.MaximumSamples; index++)
             {
                 if (!Read(context, velocities, index, out Timestamp time, out Double3 before))
                 {
                     break;
                 }
 
-                if (newest.ElapsedSince(time) > WindowSeconds && denominator > 0)
+                if (newest.ElapsedSince(time) > HistoryFitSettings.WindowSeconds && denominator > 0)
                 {
                     break;
                 }
 
                 double span = afterTime.ElapsedSince(time);
-                if (span < MinimumInterval)
+                if (span < HistoryFitSettings.MinimumIntervalSeconds)
                 {
                     continue;
                 }

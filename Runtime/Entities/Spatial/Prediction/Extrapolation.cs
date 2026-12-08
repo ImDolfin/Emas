@@ -14,14 +14,22 @@ namespace Emas
     [AddComponentMenu("Emas/Extrapolation")]
     public sealed class Extrapolation : Trait
     {
+        private const float MaximumInspectorPredictionLimit = 0.5f;
+
         // Round one 144 Hz frame upward to a practical millisecond limit.
         private const float MinimumPredictionLimit = 0.007f;
 
         [Tooltip("Gap extrapolation model. Change at runtime to compare methods without losing observations or supplied motion.")]
-        [SerializeReference] private IExtrapolationStrategy _strategy = new ConstantAccelerationExtrapolation();
-        [Tooltip("Maximum total prediction beyond a recorded pose, including automatic age-based prediction and manual lead. Minimum: 0.007 seconds (7 ms, rounded up from one 144 Hz frame). This cap does not force a prediction interval. Disable this trait to stop extrapolation.")]
-        [Range(MinimumPredictionLimit, 0.5f)]
-        [SerializeField] private float _maximumExtrapolation = 0.15f;
+        [SerializeReference]
+        private IExtrapolationStrategy _strategy = new ConstantAccelerationExtrapolation();
+
+        [Tooltip("Maximum total prediction beyond a recorded pose, including automatic age-based prediction and manual lead. "
+            + "Minimum: 0.007 seconds (7 ms, rounded up from one 144 Hz frame). This cap does not force a prediction interval. "
+            + "Disable this trait to stop extrapolation.")]
+        [Range(MinimumPredictionLimit, MaximumInspectorPredictionLimit)]
+        [SerializeField]
+        private float _maximumExtrapolation = 0.15f;
+
         /// <summary>Gets or sets the linear and angular gap extrapolation model on Unity's main thread.</summary>
         /// <value>A non-null strategy; defaults to <see cref="ConstantAccelerationExtrapolation"/>.</value>
         /// <remarks>Replacing the instance blends the presentation difference over 0.25 seconds without

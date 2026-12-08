@@ -6,7 +6,9 @@ namespace Emas
     // Filters source observation error before optional motion extrapolation.
     internal struct PoseSmoother
     {
-        private const double LogTwo = 0.6931471805599453;
+        /// <summary>The natural logarithm of two, used to convert a half-life into decay.</summary>
+        internal const double LogTwo = 0.6931471805599453;
+
         private Double3 _position;
         private Quaternion _rotation;
         private bool _hasPosition;

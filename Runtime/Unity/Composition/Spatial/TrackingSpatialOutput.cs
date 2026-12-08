@@ -6,6 +6,9 @@ namespace Emas
     /// <summary>Writes composed values through the owning tracking callback boundary.</summary>
     internal sealed class TrackingSpatialOutput : ISpatialOutput
     {
+        private const string ApplyOutputOperation = "Apply spatial output";
+        private const string RefreshVisibilityOperation = "Refresh spatial visibility";
+
         private readonly TrackedRoot.Callback<SpatialResult, bool> _apply;
         private readonly TrackedRoot.Callback<bool, bool> _refreshVisibility;
         private readonly TrackedRoot _root;
@@ -55,7 +58,7 @@ namespace Emas
         public void Apply(SpatialResult result)
         {
             bool ignored;
-            _root.TryInvoke(result, _apply, out ignored, "Apply spatial output");
+            _root.TryInvoke(result, _apply, out ignored, ApplyOutputOperation);
         }
 
         /// <summary>Suppresses newly activated view components without writing the pose again.</summary>
@@ -67,7 +70,7 @@ namespace Emas
                 return;
             }
             bool ignored;
-            _root.TryInvoke(visible, _refreshVisibility, out ignored, "Refresh spatial visibility");
+            _root.TryInvoke(visible, _refreshVisibility, out ignored, RefreshVisibilityOperation);
         }
 
         /// <summary>Reports a callback failure to tracking without stopping healthy siblings.</summary>

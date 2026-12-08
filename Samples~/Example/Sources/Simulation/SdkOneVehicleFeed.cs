@@ -30,7 +30,7 @@ namespace Emas.Sample
                 Vector3 position = SampleMotion.GetCarPosition(index, elapsedSeconds);
                 SdkOneVehicleProxy proxy = new SdkOneVehicleProxy(
                     identifier: index.ToString(),
-                    typeCode: index % 3,
+                    typeCode: index % CarVariants.AppearanceCount,
                     positionX: position.x,
                     positionY: position.y,
                     positionZ: position.z,

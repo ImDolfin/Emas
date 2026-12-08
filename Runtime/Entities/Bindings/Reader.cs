@@ -7,11 +7,13 @@ namespace Emas
     /// <remarks>Create through Presence.Read and bind authored traits through Presence.Bind on Unity's main thread.</remarks>
     public sealed class Reader<T>
     {
+        private const long UncachedReadPass = -1;
+
         private readonly BindingScope _scope;
         private Func<bool> _isCurrent;
         private Func<ReadResult<T>> _read;
         private ReadResult<T> _cached;
-        private long _cachedPass = -1;
+        private long _cachedPass = UncachedReadPass;
 
         /// <summary>Gets the tracking-owned initializer scope for this reader.</summary>
         /// <value>The scope that invalidates this reader on release.</value>
@@ -136,7 +138,7 @@ namespace Emas
         private void Invalidate(bool release)
         {
             _cached = default(ReadResult<T>);
-            _cachedPass = -1;
+            _cachedPass = UncachedReadPass;
             if (release)
             {
                 _read = null;

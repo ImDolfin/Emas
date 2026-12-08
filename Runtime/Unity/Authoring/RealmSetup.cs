@@ -13,7 +13,7 @@ namespace Emas
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Emas/Realm Setup")]
-    [DefaultExecutionOrder(-32000)]
+    [DefaultExecutionOrder(DefaultRuntime.TrackingExecutionOrder)]
     public sealed class RealmSetup : MonoBehaviour
     {
         [Tooltip("One blueprint per Kind, shared by all anchors in this realm.")]

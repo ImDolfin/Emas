@@ -7,6 +7,17 @@ namespace Emas
     /// <summary>Owns tracked entity creation, initialization, ownership and availability transitions.</summary>
     internal sealed class Population
     {
+        private const string StagingObjectName = "[Emas Staging]";
+        private const string UpdateTraitsOperation = "Update traits";
+        private const string GhostLifecycleOperationPrefix = nameof(Ghost) + ".On";
+        private const string GhostUpdateOperation = GhostLifecycleOperationPrefix + "Update";
+        private const string ActivationOperation = "Activate";
+        private const string GhostInitializationOperation = "Initialize Ghost";
+
+        private const long NoHandoverUpdate = 0;
+        private const long AwaitingSourceRegistration = -1;
+        private const long UnstartedBindingPass = 0;
+
         private readonly Realm _realm;
         private readonly IdentityMap _identities;
         private readonly Func<double> _elapsedSeconds;
@@ -222,8 +233,8 @@ namespace Emas
         internal void Fail(Record record, PresenceDetector owner, long generation, long ownership,
             Exception exception, string operation)
         {
-            string context = PresenceDetector.DescribeError(owner == null ? "realm" : owner.CaptureErrorContext(),
-                operation, record.Key.Kind, record.Key.EntityId);
+            string sourceContext = owner == null ? PresenceDetector.RealmErrorContext : owner.CaptureErrorContext();
+            string context = PresenceDetector.DescribeError(sourceContext, operation, record.Key.Kind, record.Key.EntityId);
             // Old callbacks may finish after removal, restart or handover. Their errors cannot invalidate a new lifetime.
             if (!IsCurrentOwnership(record, owner, generation, ownership))
             {
@@ -398,7 +409,8 @@ namespace Emas
             for (int index = 0; index < records.Count; index++)
             {
                 Record record = records[index];
-                if (!_identities.Contains(record) || record.HandoverUpdate == 0 || updateNumber < record.HandoverUpdate)
+                if (!_identities.Contains(record) || record.HandoverUpdate == NoHandoverUpdate
+                    || updateNumber < record.HandoverUpdate)
                 {
                     continue;
                 }
@@ -409,7 +421,7 @@ namespace Emas
                     continue;
                 }
 
-                record.HandoverUpdate = 0;
+                record.HandoverUpdate = NoHandoverUpdate;
                 if (!record.PendingActivation && record.Ghost != null && !record.Ghost.IsAvailable)
                 {
                     RemoveRecord(record);
@@ -425,7 +437,7 @@ namespace Emas
                 Record record = records[index];
                 record.Owner = replacement;
                 // Change the owner now. The new source must report the root before it belongs to the new source version.
-                record.RegistrationGeneration = -1;
+                record.RegistrationGeneration = AwaitingSourceRegistration;
                 InvalidateAvailability(record);
             }
 
@@ -569,7 +581,7 @@ namespace Emas
                 }
                 catch (Exception exception)
                 {
-                    Fail(record, owner, generation, ownership, exception, "Update traits");
+                    Fail(record, owner, generation, ownership, exception, UpdateTraitsOperation);
                 }
                 finally
                 {
@@ -600,7 +612,7 @@ namespace Emas
                 }
                 catch (Exception exception)
                 {
-                    Fail(record, owner, generation, ownership, exception, "Ghost.OnUpdate");
+                    Fail(record, owner, generation, ownership, exception, GhostUpdateOperation);
                 }
                 finally
                 {
@@ -616,7 +628,7 @@ namespace Emas
             {
                 Record record = records[index];
                 if (!CanFinalize(record, onlyOwner) || !record.PendingActivation
-                    || (record.Bindings != null && record.Bindings.Pass == 0))
+                    || (record.Bindings != null && record.Bindings.Pass == UnstartedBindingPass))
                 {
                     continue;
                 }
@@ -648,7 +660,7 @@ namespace Emas
                 }
                 catch (Exception exception)
                 {
-                    Fail(record, owner, generation, ownership, exception, "Activate");
+                    Fail(record, owner, generation, ownership, exception, ActivationOperation);
                 }
             }
         }
@@ -752,7 +764,7 @@ namespace Emas
                 {
                     SetError(record, null, null);
                 }
-                record.HandoverUpdate = 0;
+                record.HandoverUpdate = NoHandoverUpdate;
                 record.RegistrationGeneration = owner.RegistrationGeneration;
                 record.LastPublishedAt = _elapsedSeconds();
                 record.IsMissing = false;
@@ -796,7 +808,7 @@ namespace Emas
             Transform anchorTransform = anchor.Transform;
 
             // Keep the root inactive until its Key and first data are ready.
-            GameObject staging = new GameObject("[Emas Staging]");
+            GameObject staging = new GameObject(StagingObjectName);
             staging.transform.SetParent(anchorTransform, false);
             staging.SetActive(false);
 
@@ -924,7 +936,7 @@ namespace Emas
             }
             catch (Exception exception)
             {
-                Fail(record, owner, generation, ownership, exception, "Initialize Ghost");
+                Fail(record, owner, generation, ownership, exception, GhostInitializationOperation);
             }
             finally
             {
@@ -950,7 +962,7 @@ namespace Emas
             PresenceDetector owner = record.Owner;
             long generation = record.RegistrationGeneration;
             long ownership = record.OwnershipVersion;
-            string operation = "Ghost.On" + stage;
+            string operation = GhostLifecycleOperationPrefix + stage;
             record.LifecycleCallbackDepth++;
             _entityCallbackDepth++;
             _sceneChanges.BeginDeferredChanges();
@@ -960,8 +972,8 @@ namespace Emas
             }
             catch (Exception exception)
             {
-                string context = PresenceDetector.DescribeError(owner == null ? "realm" : owner.CaptureErrorContext(),
-                    operation, record.Key.Kind, record.Key.EntityId);
+                string sourceContext = owner == null ? PresenceDetector.RealmErrorContext : owner.CaptureErrorContext();
+                string context = PresenceDetector.DescribeError(sourceContext, operation, record.Key.Kind, record.Key.EntityId);
                 if (propagateFailure)
                 {
                     SetError(record, exception, context);
@@ -1104,7 +1116,9 @@ namespace Emas
             try
             {
                 // Release readers before resetting processing traits, whose reset hooks may call application code.
-                for (int pass = 0; pass < 2; pass++)
+                const int releaseReadersPass = 0;
+                const int cleanupPassCount = 2;
+                for (int pass = releaseReadersPass; pass < cleanupPassCount; pass++)
                 {
                     foreach (Trait trait in traits)
                     {
@@ -1115,7 +1129,7 @@ namespace Emas
 
                         try
                         {
-                            if (pass == 0)
+                            if (pass == releaseReadersPass)
                             {
                                 trait.ReleaseReader();
                             }

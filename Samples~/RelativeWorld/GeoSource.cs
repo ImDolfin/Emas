@@ -17,6 +17,45 @@ namespace Emas.RelativeWorld
         /// <summary>The bird's independently tracked, attachable feet.</summary>
         public static readonly Kind BirdFootKind = new Kind("relative.bird-foot");
 
+        /// <summary>The driving reference entity ID.</summary>
+        internal const string OriginEntityId = "origin";
+
+        /// <summary>The driving reference variant ID.</summary>
+        internal const string OriginVariantId = "origin";
+
+        /// <summary>The circling bird entity ID.</summary>
+        internal const string BirdEntityId = "bird";
+
+        /// <summary>The circling bird variant ID.</summary>
+        internal const string BirdVariantId = "bird";
+
+        /// <summary>The left foot entity ID.</summary>
+        internal const string LeftFootEntityId = "bird-left-foot";
+
+        /// <summary>The right foot entity ID.</summary>
+        internal const string RightFootEntityId = "bird-right-foot";
+
+        /// <summary>The variant ID assigned to parked cars.</summary>
+        internal const string TargetVariantId = "target";
+
+        /// <summary>The variant ID assigned to bird feet.</summary>
+        internal const string BirdFootVariantId = "foot";
+
+        /// <summary>The lower capture-rate limit in packets per second.</summary>
+        internal const int MinimumPacketsPerSecond = 1;
+
+        /// <summary>The upper capture-rate limit in packets per second.</summary>
+        internal const int MaximumPacketsPerSecond = 120;
+
+        /// <summary>The upper packet delay limit in seconds.</summary>
+        internal const float MaximumPacketDelaySeconds = 0.5f;
+
+        /// <summary>The upper horizontal position error limit in metres.</summary>
+        internal const float MaximumPositionJitterMeters = 2f;
+
+        /// <summary>The upper heading error limit in degrees.</summary>
+        internal const float MaximumYawJitterDegrees = 5f;
+
         #region Inspector settings
 
         [Tooltip("Advance the SDK using real elapsed time. Disable for manual stepping.")]
@@ -33,27 +72,27 @@ namespace Emas.RelativeWorld
         private float _speedKilometersPerHour = 360f;
 
         [Tooltip("SDK observations captured per simulated second, independently of Realm updates.")]
-        [Range(1, 120)]
+        [Range(MinimumPacketsPerSecond, MaximumPacketsPerSecond)]
         [SerializeField]
         private float _sourcePacketsPerSecond = 60f;
 
         [Tooltip("Base packet delivery delay in seconds. Observation timestamps remain the original capture times.")]
-        [Range(0, 0.5f)]
+        [Range(0, MaximumPacketDelaySeconds)]
         [SerializeField]
         private float _packetDelay = 0.08f;
 
         [Tooltip("Maximum variation around the delivery delay, in seconds.")]
-        [Range(0, 0.5f)]
+        [Range(0, MaximumPacketDelaySeconds)]
         [SerializeField]
         private float _packetDelayJitter = 0.04f;
 
         [Tooltip("Maximum horizontal observation error in metres. Noise is applied once per captured packet.")]
-        [Range(0, 2)]
+        [Range(0, MaximumPositionJitterMeters)]
         [SerializeField]
         private float _positionJitter = 2f;
 
         [Tooltip("Maximum heading observation error in degrees, applied once per captured packet.")]
-        [Range(0, 5)]
+        [Range(0, MaximumYawJitterDegrees)]
         [SerializeField]
         private float _yawJitter = 1f;
 
@@ -172,7 +211,8 @@ namespace Emas.RelativeWorld
             SpatialRuntime spatial = SpatialSetup.For(Realm);
 
             // The origin supplies the Realm's SDK clock. Every new SDK starts at time zero.
-            spatial.Timing.ClockReference = SpatialSetup.Source(Realm, new Key(Anchor.Id, Kind, "origin"));
+            spatial.Timing.ClockReference = SpatialSetup.Source(Realm,
+                new Key(Anchor.Id, Kind, OriginEntityId));
             spatial.ResetTime();
 
             _appliedAutomaticAdvance = _automaticAdvance;

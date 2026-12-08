@@ -11,5 +11,14 @@ namespace Emas.Sample
 
         /// <summary>Identifies the truck appearance.</summary>
         public static readonly Variant Truck = new Variant("truck");
+
+        /// <summary>The SDK appearance code for a small car.</summary>
+        internal const int SmallCarCode = 0;
+
+        /// <summary>The SDK appearance code for a large car.</summary>
+        internal const int LargeCarCode = 1;
+
+        /// <summary>The number of appearance codes emitted by the mock SDKs.</summary>
+        internal const int AppearanceCount = 3;
     }
 }

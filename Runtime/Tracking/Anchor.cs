@@ -44,6 +44,8 @@ namespace Emas
             }
         }
 
+        private const string SceneObjectNamePrefix = "[Emas Anchor] ";
+
         private readonly List<PresenceDetector> _sources = new List<PresenceDetector>();
         private readonly List<SourceTick> _sourceTicks = new List<SourceTick>();
         private readonly HashSet<PresenceDetector> _restarting = new HashSet<PresenceDetector>();
@@ -111,13 +113,16 @@ namespace Emas
             }
         }
 
-        internal Action<Presence, Ghost> InitializeGhost { get; private set; }
+        internal Action<Presence, Ghost> InitializeGhost
+        {
+            get; private set;
+        }
 
         internal Anchor(Realm realm, string id, Transform frame)
         {
             Realm = realm;
             Id = id;
-            _gameObject = new GameObject("[Emas Anchor] " + id);
+            _gameObject = new GameObject(SceneObjectNamePrefix + id);
             Transform = _gameObject.transform;
             AnchorLifetime lifetime = _gameObject.AddComponent<AnchorLifetime>();
             lifetime.Initialize(this);

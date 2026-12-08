@@ -5,6 +5,9 @@ namespace Emas.AircraftFormation
     /// <summary>Shows reference attitude, angular speed, observation ages and wingman bearings during the flight.</summary>
     public sealed class FlightDisplay : MonoBehaviour
     {
+        private const int MillisecondsPerSecond = 1000;
+        private const float BufferedPlaybackDelaySeconds = 0.15f;
+
         [Tooltip("Tracking setup whose reference frame supplies the displayed flight data.")]
         [SerializeField]
         private RealmSetup _setup;
@@ -83,9 +86,9 @@ namespace Emas.AircraftFormation
             else
             {
                 DrawAttitude(context.Source.Rotation);
-                ShowAircraft(realm, "reference");
-                ShowAircraft(realm, "left");
-                ShowAircraft(realm, "right");
+                ShowAircraft(realm, FlightSource.ReferenceId);
+                ShowAircraft(realm, FlightSource.LeftId);
+                ShowAircraft(realm, FlightSource.RightId);
             }
 
             DrawControls(realm);
@@ -114,12 +117,14 @@ namespace Emas.AircraftFormation
             BufferedInterpolation playback = realm != null
                 ? SpatialSetup.For(realm).Timing.Playback as BufferedInterpolation
                 : null;
-            string bufferLabel = "Shared buffer: " + ((playback != null ? playback.Delay : 0) * 1000).ToString("F0")
+            string bufferLabel = "Shared buffer: "
+                + ((playback != null ? playback.Delay : 0) * MillisecondsPerSecond).ToString("F0")
                 + " ms  (toggle 0 / 150)";
 
             if (realm != null && GUILayout.Button(bufferLabel))
             {
-                SpatialSetup.For(realm).Timing.Playback = playback != null ? null : new BufferedInterpolation(0.15f);
+                SpatialSetup.For(realm).Timing.Playback = playback != null
+                    ? null : new BufferedInterpolation(BufferedPlaybackDelaySeconds);
             }
         }
 
@@ -134,7 +139,8 @@ namespace Emas.AircraftFormation
 
         private void ShowAircraft(Realm realm, string id)
         {
-            if (!realm.TryGetGhost(new Key("aircraft-formation", FlightSource.Kind, id), out IGhost entity))
+            if (!realm.TryGetGhost(new Key(FlightSource.FormationAnchorId, FlightSource.Kind, id),
+                out IGhost entity))
             {
                 GUILayout.Label(id + ": waiting for packet");
                 return;
@@ -144,9 +150,9 @@ namespace Emas.AircraftFormation
             Spatial spatial = ghost.GetRequired<Spatial>();
             double age = spatial.PositionTime.HasValue
                 ? _source.ElapsedSeconds - spatial.PositionTime.Value.ElapsedSince(new Timestamp(0, 0)) : 0;
-            string text = id + " capture age " + (age * 1000).ToString("F0") + " ms";
+            string text = id + " capture age " + (age * MillisecondsPerSecond).ToString("F0") + " ms";
 
-            if (id != "reference" && spatial.IsInRange)
+            if (id != FlightSource.ReferenceId && spatial.IsInRange)
             {
                 // Measure direction from the camera so it includes reference motion and the playback delay.
                 Vector3 local = _camera.transform.InverseTransformPoint(ghost.transform.position);

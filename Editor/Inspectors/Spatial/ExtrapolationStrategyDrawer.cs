@@ -9,6 +9,9 @@ namespace Emas.Editor
     [CustomPropertyDrawer(typeof(IExtrapolationStrategy), true)]
     public sealed class ExtrapolationStrategyDrawer : PropertyDrawer
     {
+        private const string ManeuverTimeConstantProperty = "_maneuverTimeConstant";
+        private const string UseBankAngleWhenRatesUnavailableProperty = "_useBankAngleWhenRatesUnavailable";
+
         /// <summary>Draws the strategy selector and any fields belonging to the selected strategy.</summary>
         /// <param name="position">Available Inspector rectangle in pixels.</param>
         /// <param name="property">Managed-reference strategy field.</param>
@@ -149,7 +152,7 @@ namespace Emas.Editor
         private static GUIContent SettingLabel(object strategy, SerializedProperty property)
         {
             string label = property.displayName;
-            if (strategy is SingerExtrapolation && property.name == "_maneuverTimeConstant")
+            if (strategy is SingerExtrapolation && property.name == ManeuverTimeConstantProperty)
             {
                 label = "Maneuver decay (s)";
             }
@@ -158,7 +161,7 @@ namespace Emas.Editor
             {
                 switch (property.name)
                 {
-                    case "_useBankAngleWhenRatesUnavailable":
+                    case UseBankAngleWhenRatesUnavailableProperty:
                         label = "Infer turn from bank";
                         break;
                 }
