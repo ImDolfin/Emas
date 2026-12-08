@@ -37,6 +37,13 @@ try
     }
 
     New-Item -ItemType Directory -Path $output -Force | Out-Null
+
+    # Catch invalid source GUIDs before an old Library cache can hide skipped assets or test fixtures.
+    & (Join-Path $PSScriptRoot 'Check-PackageMetadata.ps1') -RepositoryRoot $repository
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw 'Package metadata validation failed.'
+    }
 }
 catch
 {
@@ -113,6 +120,21 @@ foreach ($platform in $platforms)
         $failures.Add($message)
         [Console]::Error.WriteLine($message)
     }
+}
+
+try
+{
+    # Inspect the actual compiled type graph and verify that the checker rejects forbidden dependencies.
+    & (Join-Path $PSScriptRoot 'Architecture\Check.ps1') -RepositoryRoot $repository -ProjectPath $project
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw 'Architecture validation failed.'
+    }
+}
+catch
+{
+    $failures.Add($_.Exception.Message)
+    [Console]::Error.WriteLine($_.Exception.Message)
 }
 
 if ($failures.Count -gt 0)

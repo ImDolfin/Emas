@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   tests:
-    name: EditMode and PlayMode
+    name: Unity tests and architecture
     # Run only repository-owned code on the activated self-hosted machine.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, Windows, X64, unity-2022.3.62f3]
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       # Use the same test script locally and in CI.
-      - name: Run Unity tests
+      - name: Validate metadata, Unity tests and architecture
         shell: powershell -NoProfile -ExecutionPolicy Bypass -File {0}
         run: .\Tools~\Validate.ps1
 

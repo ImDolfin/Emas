@@ -26,6 +26,31 @@ The execution-policy override applies only to this PowerShell process; it does n
 
 Each selected suite replaces its XML report and editor log in `TestResults/Validation~/`. EditMode runs with a graphics device for Inspector GUI interaction; PlayMode retains `-nographics`. Both run in batch mode. The command waits for Unity to exit, attempts both selected suites even if one fails, and returns a nonzero exit code for editor errors, missing or malformed XML, unsuccessful results, or zero discovered tests. Generated reports stay out of version control. The `~` suffix excludes validation output and `Tools~` from Unity package import, so growing logs cannot trigger repeated imports.
 
+### Architecture and assembly contracts
+
+The normal validation script checks package metadata before Unity import, then runs the architecture gates
+after compilation. Install the .NET 9 SDK for this development tooling; it is not a package runtime dependency.
+To repeat the gates against an already compiled test project:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Tools~\Architecture\Check.ps1
+```
+
+The checker verifies its positive/negative controls before analyzing production. `modules.json` assigns actual
+source ownership and declared exports; resolved C# symbols enforce permitted edges, internal access and cycles.
+The assembly gate resolves names and metadata GUIDs in package/imported-project contexts and rejects missing
+or ambiguous references, ownership redirects, forbidden references and compilation conditions.
+
+Production analysis uses current Unity response files, their references and defines. It requires an Editor
+profile and records each discovered profile, source hashes and outcome in
+`TestResults/Architecture~/profiles.json`. Stale or missing Player inputs are reported as unchecked.
+After a real Player build, pass `-RequirePlayer` to require Player coverage as well. A passing Editor run
+does not validate absent Player branches. The wrapper also copies the profile receipt to
+`TestResults/Validation~/ArchitectureProfiles.json` for CI upload. External assembly permission uses resolved
+symbols and installed platform-reference paths; an SDK assembly name cannot grant access. Installation discovery
+targets the Windows Unity layout used by this runner. Reflection, dynamic invocation, serialized type names and
+unexecuted source generators remain outside this check.
+
 ## GitHub Actions
 
 [The validation workflow](../.github/workflows/validation.yml) runs the same script on pushes, pull requests from branches in this repository, and manual dispatch. It uses a **self-hosted Windows x64 runner** with the custom label `unity-2022.3.62f3` and an installed, activated Unity **2022.3.62f3** editor. Register a current GitHub Actions runner under **Settings > Actions > Runners**, add that label, and ensure the account running the runner can use the activated editor. The pinned actions require runner version **2.327.1 or newer**. Install Unity in the standard Hub location or set `UNITY_PATH` in the runner's environment before starting it.

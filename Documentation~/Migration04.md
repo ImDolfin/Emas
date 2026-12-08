@@ -13,6 +13,7 @@ reference-frame components.
 | Prediction request | A followed Ghost's `Extrapolation.PredictionTime` could drive peers | Explicit shared `SpatialTiming.PredictionTime`, independent of geometric source selection |
 | Root configuration | Root construction and visual refresh shared a snapshot | Validated Kind definitions are captured per root; appearance refresh keeps existing roots and bindings |
 | Typed queries | Resolve each root component after matching | Optional `query.Resolve<T>()` returns borrowed `(Ghost, Part)` pairs |
+| Dependencies | Assembly and folder conventions | Four declared Runtime modules with resolved dependency, access and cycle checks in normal validation |
 
 ## Frames and timing
 

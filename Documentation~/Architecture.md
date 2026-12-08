@@ -39,6 +39,49 @@ A `ManifestationBlueprint` maps one Kind to a root prefab, named view variants a
 
 Runtime has no Editor, sample or SDK assembly dependency. Editor tooling references Runtime. Samples are application assemblies. Public runtime types share the `Emas` namespace; editor APIs use `Emas.Editor`. Package code targets C# 8.
 
+### Enforced modules
+
+The Runtime assembly contains four declared modules. [modules.json](../Tools~/Architecture/modules.json)
+assigns each source file to its actual owner and lists its offered types and internal member contracts.
+`Entities`, `Tracking`, `Queries` and `Views` organize Core responsibilities; these folders do not create
+additional module permissions.
+
+| Module | Source ownership | Responsibility and offered API |
+| --- | --- | --- |
+| Core | `Runtime/`, except the explicit owners below | Tracking, Ghost/trait processing, queries, views and Unity integration. Applications use `Realm`, `Anchor`, `Presence`, `Ghost`, traits and setup components. |
+| Spatial | `Runtime/Unity/Spatial/` | Independent frame registration, conversion and shared playback selection. Offers `SpatialRuntime`, `ReferenceFrame`, `FrameRegistration`, `SpatialTiming`, source/playback ports and copied projection descriptors. |
+| Time | `Runtime/Unity/Time/` | Monotonic/UTC time through `ITimeSource` and `UnityTimeSource`. |
+| SharedValues | Exact files declared in the manifest | `Axis`, `CoordinateSystem`, `Double3`, `GeoPosition`, `RotationSpace`, `Timestamp`, `ReferenceSpace`, `TimestampClock` and focused geographic/math helpers. Owns no tracking or spatial runtime handles. |
+
+```mermaid
+flowchart LR
+    Core --> Spatial
+    Core --> Time
+    Core --> SharedValues
+    Spatial --> Time
+    Spatial --> SharedValues
+    Time --> SharedValues
+```
+
+Only these directed edges are allowed. A shared namespace, parent folder or public modifier grants no
+additional cross-module access. Core's tracking adapters implement Spatial's source/output ports; construction
+and registration remain in composition code. Spatial never resolves a Realm, Anchor, Ghost or Record.
+Per-root pose/filter processing stays in Core and consumes Spatial's copied evaluation values.
+
+Cross-module calls use designated exports. The internal output bridge and pure math helpers have explicit
+Roslyn documentation IDs in the manifest; exporting a type does not expose all its internal members.
+SpatialManager, SpatialClock and FrameSnapshot remain private to Spatial. Copied projection, source and
+evaluation descriptors are checked recursively for live reference storage and returned handles.
+
+The Roslyn checker loads Unity's actual compiler response files, references and conditional symbols. It resolves
+dependencies in expressions, signatures, generic constraints and inheritance, checks internal accessor use,
+and rejects both declared and resolved cycles. Assembly checks separately resolve `.asmdef` names and GUIDs,
+validate source ownership and reject undeclared references/redirects. Package sample definitions and imported
+copies are checked in separate contexts, matching Unity's import layout. See [Validation](Validation.md).
+
+The checks cover the compiled Editor and available Player profiles. Reflection, serialized type names and
+application callbacks do not create statically resolved dependencies and require integration review.
+
 ## Update order
 
 Each `Realm.Update()` performs these phases:
