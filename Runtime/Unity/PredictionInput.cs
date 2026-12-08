@@ -44,22 +44,33 @@ namespace Emas
 
         internal Spatial Spatial => _spatial;
         internal Ghost Ghost => _spatial.Ghost;
-        internal RotationSpace RotationSpace => _spatial.RotationSpace;
+        internal RotationSpace RotationSpace => _spatial.InputRotationSpace;
         internal CoordinateSystem? EarthCenteredBodyAxes => _spatial.EarthCenteredBodyAxes;
-        internal bool HasPosition => _filtering ? _state.Position.HasValue : _spatial.HasPosition;
-        internal bool HasRotation => _filtering ? _state.Rotation.HasValue : _spatial.HasRotation;
+        internal bool HasPosition => _filtering ? _state.Position.HasValue : _spatial.HasInputPosition;
+        internal bool HasRotation => _filtering ? _state.Rotation.HasValue : _spatial.HasInputRotation;
         internal Double3 Position => _filtering ? _state.Position.GetValueOrDefault() : _spatial.Position;
         internal Quaternion Rotation => _filtering ? _state.Rotation ?? Quaternion.identity : _spatial.Rotation;
-        internal Timestamp? PositionTime => _filtering ? _state.PositionTime : _spatial.PositionTime;
-        internal Timestamp? RotationTime => _filtering ? _state.RotationTime : _spatial.RotationTime;
-        internal double PositionReceivedTime => _filtering && !_spatial.HasPosition
+        internal Timestamp? PositionTime => _filtering ? _state.PositionTime
+            : _spatial.HasInputPosition ? _spatial.PositionTime : null;
+        internal Timestamp? RotationTime => _filtering ? _state.RotationTime
+            : _spatial.HasInputRotation ? _spatial.RotationTime : null;
+        internal double PositionReceivedTime => _filtering && !_spatial.HasInputPosition
             ? _positionReceivedTime.GetValueOrDefault() : _spatial.PositionReceivedTime;
-        internal double RotationReceivedTime => _filtering && !_spatial.HasRotation
+        internal double RotationReceivedTime => _filtering && !_spatial.HasInputRotation
             ? _rotationReceivedTime.GetValueOrDefault() : _spatial.RotationReceivedTime;
         internal long PositionVersion => _filtering ? _positionVersion : _spatial.PositionVersion;
         internal long RotationVersion => _filtering ? _rotationVersion : _spatial.RotationVersion;
         internal PoseHistory History => _filtering ? _history : _spatial.History;
         internal MotionData Motion => _filtering ? _motion : _spatial.Motion;
+
+        /// <summary>Gets whether velocity is available in this prediction input's source basis.</summary>
+        internal bool HasVelocity => _filtering ? _motion.HasVelocity : _spatial.HasInputVelocity;
+
+        /// <summary>Gets whether acceleration is available in this prediction input's source basis.</summary>
+        internal bool HasAcceleration => _filtering ? _motion.HasAcceleration : _spatial.HasInputAcceleration;
+
+        /// <summary>Gets whether angular motion is available in this prediction input's source basis.</summary>
+        internal bool HasAngularVelocity => _filtering ? _motion.HasAngularVelocity : _spatial.HasInputAngularVelocity;
         internal int Signature => _signature;
 
         internal PredictionInput(Spatial spatial)
@@ -129,7 +140,7 @@ namespace Emas
             }
 
             MotionData rawMotion = _spatial.HasMotionData ? _spatial.Motion : null;
-            bool angularWorld = rawMotion != null && rawMotion.AngularVelocityIsWorld;
+            bool angularWorld = _spatial.HasInputAngularVelocity && rawMotion.AngularVelocityIsWorld;
             if (_source.AngularVelocityIsWorld != angularWorld)
             {
                 // A newly selected angular frame cannot relabel an older value while
@@ -141,11 +152,14 @@ namespace Emas
 
             _source.AngularVelocityIsWorld = angularWorld;
             _pending.Clear();
-            CollectPosition(_spatial.HasPosition, _spatial.PositionTime, _spatial.HasPosition ? _spatial.Position : default(Double3));
-            CollectRotation(_spatial.HasRotation, _spatial.RotationTime, _spatial.HasRotation ? _spatial.Rotation : default(Quaternion));
-            CollectVelocity(rawMotion != null && rawMotion.HasVelocity, rawMotion?.VelocityTime, rawMotion != null && rawMotion.HasVelocity ? rawMotion.Velocity : default(Double3));
-            CollectAcceleration(rawMotion != null && rawMotion.HasAcceleration, rawMotion?.AccelerationTime, rawMotion != null && rawMotion.HasAcceleration ? rawMotion.Acceleration : default(Double3));
-            CollectAngularVelocity(rawMotion != null && rawMotion.HasAngularVelocity, rawMotion?.AngularVelocityTime, rawMotion != null && rawMotion.HasAngularVelocity ? rawMotion.AngularVelocity : default(Double3));
+            CollectPosition(_spatial.HasInputPosition, _spatial.PositionTime, _spatial.HasInputPosition ? _spatial.Position : default(Double3));
+            CollectRotation(_spatial.HasInputRotation, _spatial.RotationTime, _spatial.HasInputRotation ? _spatial.Rotation : default(Quaternion));
+            CollectVelocity(_spatial.HasInputVelocity, rawMotion?.VelocityTime,
+                _spatial.HasInputVelocity ? rawMotion.Velocity : default(Double3));
+            CollectAcceleration(_spatial.HasInputAcceleration, rawMotion?.AccelerationTime,
+                _spatial.HasInputAcceleration ? rawMotion.Acceleration : default(Double3));
+            CollectAngularVelocity(_spatial.HasInputAngularVelocity, rawMotion?.AngularVelocityTime,
+                _spatial.HasInputAngularVelocity ? rawMotion.AngularVelocity : default(Double3));
 
             _pending.Sort(_compare);
             int cursor = 0;
@@ -274,7 +288,7 @@ namespace Emas
                 || !Nullable.Equals(_state.Rotation, state.Rotation) || !Nullable.Equals(_state.RotationTime, state.RotationTime);
             // Filter-only channels have no SDK receipt. Start their arrival age when an estimate
             // first appears or changes, and preserve that age while an equal estimate is held.
-            if (!_spatial.HasPosition)
+            if (!_spatial.HasInputPosition)
             {
                 if (!state.Position.HasValue)
                 {
@@ -286,7 +300,7 @@ namespace Emas
                 }
             }
 
-            if (!_spatial.HasRotation)
+            if (!_spatial.HasInputRotation)
             {
                 if (!state.Rotation.HasValue)
                 {

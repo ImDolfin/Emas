@@ -231,12 +231,6 @@ namespace Emas.Editor
                 {
                     label = "Prediction limit (s)";
                 }
-                else if (settings.targetObject is Extrapolation && property.name == "_predictionTime")
-                {
-                    // The followed Ghost owns the shared override; peer fields remain
-                    // available for use if that Ghost later becomes the reference.
-                    label = "Prediction Interval (s)";
-                }
                 else if (settings.targetObject is Smoothing)
                 {
                     if (property.name == "_positionHalfLife")

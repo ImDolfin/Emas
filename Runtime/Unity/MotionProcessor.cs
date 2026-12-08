@@ -81,8 +81,8 @@ namespace Emas
             PredictionInput spatial = Input;
             // Manual timing is anchored to the original SDK creation time. Filter age is
             // added through the effective input time, rather than shifting the Realm target.
-            Timestamp? positionSampleTime = _spatial.HasPosition ? _spatial.PositionTime : spatial.PositionTime;
-            Timestamp? rotationSampleTime = _spatial.HasRotation ? _spatial.RotationTime : spatial.RotationTime;
+            Timestamp? positionSampleTime = _spatial.HasInputPosition ? _spatial.PositionTime : spatial.PositionTime;
+            Timestamp? rotationSampleTime = _spatial.HasInputRotation ? _spatial.RotationTime : spatial.RotationTime;
             double positionTime = clock.PredictionTimestamp(timestamp);
             double rotationTime = clock.PredictionTimestamp(timestamp);
             double positionOffset = clock.Age(spatial.PositionTime, spatial.PositionReceivedTime, positionTime);
@@ -108,8 +108,8 @@ namespace Emas
 
             // Preserve raw-observation range checks when present. A filter can supply the only
             // position channel, whose sampled estimate then defines its observation for visibility.
-            observation = _spatial.HasPosition ? _spatial.Position : position;
-            if (buffered && _spatial.HasPosition && _spatial.PositionTime.HasValue)
+            observation = _spatial.HasInputPosition ? _spatial.Position : position;
+            if (buffered && _spatial.HasInputPosition && _spatial.PositionTime.HasValue)
             {
                 _spatial.History.SamplePosition(clock.OffsetFrom(_spatial.PositionTime.Value, positionTime, settings.InterpolationDelay), out observation);
             }
@@ -193,7 +193,7 @@ namespace Emas
 
             // Use supplied velocity at the requested time when available. Otherwise, estimate from known poses.
             PoseHistory history = spatial.History;
-            bool suppliedVelocity = Motion.HasVelocity && (!observationTime.HasValue || HasVelocityAt(history, observationTime.Value));
+            bool suppliedVelocity = Input.HasVelocity && (!observationTime.HasValue || HasVelocityAt(history, observationTime.Value));
             bool estimatedVelocity = !suppliedVelocity && _hasEstimatedVelocity
                 && (!observationTime.HasValue || !spatial.PositionTime.HasValue
                     || spatial.PositionTime.Value.CompareTo(observationTime.Value) <= 0);
@@ -210,7 +210,7 @@ namespace Emas
                     velocity = _estimatedVelocity;
                 }
 
-                if (Motion.HasAcceleration && (!observationTime.HasValue || !history.OldestAccelerationTime.HasValue
+                if (Input.HasAcceleration && (!observationTime.HasValue || !history.OldestAccelerationTime.HasValue
                     || observationTime.Value.CompareTo(history.OldestAccelerationTime.Value) >= 0))
                 {
                     acceleration = observationTime.HasValue ? AccelerationAt(history, observationTime.Value) : Motion.Acceleration;
@@ -229,7 +229,8 @@ namespace Emas
                 out bool estimatedAngularVelocity, out bool worldAngularVelocity);
             _context = new ExtrapolationContext(spatial, sourceAxes, observationTime, velocity, acceleration,
                 angularVelocity, estimatedVelocity, estimatedAngularVelocity, worldAngularVelocity,
-                Motion.VelocityTime, Motion.AccelerationTime, Motion.AngularVelocityTime, _predictions, ++_predictionContext);
+                Input.HasVelocity ? Motion.VelocityTime : null, Input.HasAcceleration ? Motion.AccelerationTime : null,
+                Input.HasAngularVelocity ? Motion.AngularVelocityTime : null, _predictions, ++_predictionContext);
             _contextPositionVersion = spatial.PositionVersion;
             _contextRotationVersion = spatial.RotationVersion;
             _contextMotionVersion = Motion.Version;
@@ -244,7 +245,7 @@ namespace Emas
             world = false;
             Double3 rate = Motion.AngularVelocity;
             // A supplied zero rate still counts as input. Estimate only if no supplied rate covers this time.
-            bool supplied = Motion.HasAngularVelocity && (!observationTime.HasValue || !Motion.AngularVelocityTime.HasValue
+            bool supplied = Input.HasAngularVelocity && (!observationTime.HasValue || !Motion.AngularVelocityTime.HasValue
                 || spatial.History.SampleAngularVelocity(observationTime.Value, out rate));
             try
             {
@@ -306,7 +307,7 @@ namespace Emas
 
         private bool HasVelocityAt(PoseHistory history, Timestamp time)
         {
-            return Motion.HasVelocity && (!history.OldestVelocityTime.HasValue
+            return Input.HasVelocity && (!history.OldestVelocityTime.HasValue
                 || time.CompareTo(history.OldestVelocityTime.Value) >= 0);
         }
 
@@ -320,7 +321,7 @@ namespace Emas
             double offset = observationTime.ElapsedSince(history.NewestVelocityTime.Value);
             Double3 velocity;
             history.SampleVelocity(offset, out velocity);
-            if (offset > 0 && Motion.HasAcceleration)
+            if (offset > 0 && Input.HasAcceleration)
             {
                 velocity += AccelerationAt(history, observationTime) * offset;
             }
@@ -332,7 +333,7 @@ namespace Emas
         {
             if (!history.NewestAccelerationTime.HasValue)
             {
-                return Motion.HasAcceleration ? Motion.Acceleration : default(Double3);
+                return Input.HasAcceleration ? Motion.Acceleration : default(Double3);
             }
 
             if (observationTime.CompareTo(history.OldestAccelerationTime.Value) < 0)

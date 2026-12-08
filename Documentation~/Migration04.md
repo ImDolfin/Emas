@@ -38,6 +38,9 @@ remove deliberate buffering. All frame sources and entity inputs use one selecte
 frame composition does not add another delay or prediction pass. Each Extrapolation trait retains its strategy
 and independent `MaximumExtrapolation` limit.
 
+`spatial.Tick.SourceTime` records aligned source time before presentation policy. `spatial.ProjectedTime` records
+the requested time after the shared prediction interval and optional playback strategy.
+
 Inputs in a framed Anchor are local offsets. Their placement is `inverse(realm frame) * anchor frame * local pose`.
 Unframed Anchors keep the direct Realm projection path. Two frames following the same independently located source
 cancel their shared pose. Different sources compose. A frame cannot derive its origin from its own local population.

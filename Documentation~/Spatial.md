@@ -128,6 +128,8 @@ In Cartesian space the declared convention covers positions and source quaternio
 
 `Spatial.InputContext` exposes the input basis and axes. Coordinate mapping and scene-alignment edits reproject retained values without rewriting raw data or discarding history. Changing between shared and frame-local input, or between Cartesian and Geographic space, requires compatible fresh observations. Assign InputContext explicitly only when deliberately reinterpreting a known coordinate basis.
 
+After a true basis change, raw channel getters, availability flags and timestamps still describe accepted SDK data. Filters, prediction and fitting history exclude incompatible channels. Each channel recovers independently: a fresh position does not revive old velocity or attitude. ResetTime does not make an excluded channel current.
+
 ## Supply SDK sample times
 
 Pass original observation times, preferably as separate SDK seconds/nanoseconds:
@@ -160,7 +162,7 @@ With Unix creation timestamps on the clock source, Emas compares creation time w
 
 `ClockOffset` is simulation UTC minus host UTC, in signed seconds. It applies once during Unix alignment. Calibrate independently of transport delay. Changing mode, source or calibration restarts alignment on the next pass without changing accepted SDK timestamps. Simulation mode ignores UTC correction.
 
-`SpatialRuntime.ProjectedTime` exposes the completed shared target, including optional explicit lead and playback selection. It stays fixed between passes and is null before timed input or after a reset. Each input retains its own sample times, strategy and prediction cap; attachments inherit their parent's result.
+`SpatialRuntime.Tick.SourceTime` records the pass's aligned source time before prediction lead and playback. `SpatialRuntime.ProjectedTime` exposes the completed shared target after those policies. Ordinary reads do not advance either value. ProjectedTime is null before timed input or after a reset. Each input retains its own sample times, strategy and prediction cap; attachments inherit their parent's result.
 
 Call `spatialRuntime.ResetTime()` before publishing after an SDK clock restart. It resets alignment, ordering and processing histories while retaining accepted values and configuration. Construct `new Realm(timeSource)` with an `ITimeSource` when the integration supplies monotonic and UTC time; the same provider reaches spatial processing.
 
@@ -172,7 +174,7 @@ spatialRuntime.Timing.Playback = new BufferedInterpolation(0.1f);
 // spatialRuntime.Timing.Playback = null; // No deliberate buffering (the default).
 ```
 
-BufferedInterpolation is an optional `IPlaybackStrategy`, selected independently of the frames. It chooses one shared target before any source is sampled. Timed channels play at aligned SDK time minus its delay. Positions interpolate in doubles; rotations use the shortest quaternion arc. Multiple observations between updates are retained. Choose a delay covering delivery variation; it adds latency to the unknown transport delay and cannot reconstruct unseen motion.
+BufferedInterpolation is an optional `IPlaybackStrategy`, selected independently of the frames. The strategy receives a derived SpatialTick whose SourceTime already includes shared lead, and selects one target before any source is sampled. BufferedInterpolation subtracts its delay from that requested target. The runtime's own Tick remains the raw aligned clock. Positions interpolate in doubles; rotations use the shortest quaternion arc. Choose a delay covering delivery variation; it adds latency and cannot reconstruct unseen motion.
 
 Each channel retains at most 128 observations. Its buffer is allocated when the first timed observation arrives; untimed channels reserve no sample arrays. Clearing history retains any allocated capacity for reuse. Playback before retained history holds the oldest sample; playback beyond the newest uses enabled Extrapolation up to its horizon, then holds. Untimed channels do not interpolate timestamp history. Motion and all frame origins use the same selected target; a source serving multiple roles is sampled once per pass. Attachments inherit their parent's result.
 
@@ -247,7 +249,7 @@ Angular acceleration comes from SDK angular-rate history or from consecutive qua
 
 Fits use actual SDK timestamp differences and at most eight vector observations or nine orientations. The preferred window is 0.25 seconds; slower feeds retain the minimum two rates or three poses needed for estimation. Least-squares fitting reduces sensitivity to individual noisy samples. Degenerate or unrepresentable fits fall back to available motion. A single pose cannot provide velocity, and fewer than three poses cannot determine position-derived acceleration. Untimed observations do not invent an acceleration estimate.
 
-The strategy reads only history eligible at its observation time, including packets received between render updates. It does not accumulate estimates from rendered transforms or keep shared mutable estimator state. Clock/presentation resets and channel/frame changes restart the relevant fitting windows. Older SDK samples needed for playback or interpolation remain available to that pipeline, but do not re-enter a reset derivative fit. Other strategies retain their own estimation rules; no new SDK setter calls or authoring controls are required.
+The strategy reads only history eligible at its observation time, including packets received between render updates. It does not accumulate estimates from rendered transforms or keep shared mutable estimator state. Clock/presentation resets and incompatible channel or input-basis changes restart the relevant fitting windows; origin and axis-mapping edits retain history. Older compatible samples needed for playback remain available but do not re-enter a reset derivative fit. Other strategies retain their own estimation rules.
 
 ### Request actual forward prediction
 

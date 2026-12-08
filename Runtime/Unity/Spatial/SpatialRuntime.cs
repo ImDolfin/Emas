@@ -614,12 +614,29 @@ namespace Emas
                     }
                 }
             }
-            _clock.Capture(elapsedTime, 0, sample, received, Timing.PredictionTime);
+            _clock.Capture(elapsedTime);
             Tick = new SpatialTick(_tick, elapsedTime, utcTime, _clock.ProjectedTime);
             Timestamp? target = Tick.SourceTime;
-            if (reference == null && Timing.PredictionTime > 0 && target.HasValue)
+            double forwardTime = 0;
+            bool explicitTarget = Timing.PredictionTime > 0
+                && (reference == null || sample.HasValue || !target.HasValue);
+            if (explicitTarget)
             {
-                target = target.Value.OffsetBy(Timing.PredictionTime);
+                forwardTime = reference != null && sample.HasValue
+                    ? elapsedTime - received + Timing.PredictionTime - _clock.TimeSince(sample.Value, elapsedTime)
+                    : Timing.PredictionTime;
+                if (target.HasValue)
+                {
+                    try
+                    {
+                        target = target.Value.OffsetBy(forwardTime);
+                    }
+                    catch (OverflowException)
+                    {
+                        // Relative evaluation still works when the requested absolute epoch is not representable.
+                        target = null;
+                    }
+                }
             }
             SpatialTick playback = new SpatialTick(Tick.Number, Tick.ElapsedTime, Tick.UtcTime, target);
             Timestamp? selected = Timing.Playback != null ? Timing.Playback.SelectTime(playback) : target;
@@ -628,10 +645,11 @@ namespace Emas
                 return;
             }
             ProjectedTime = selected;
-            _evaluation = Tick.SourceTime.HasValue
-                ? _clock.Evaluation(Tick, ProjectedTime, SpatialInputContext.Identity)
-                : new SpatialEvaluation(Tick, null, SpatialInputContext.Identity, null, elapsedTime,
-                    0, Timing.PredictionTime, Timing.PredictionTime > 0);
+            double playbackShift = target.HasValue && selected.HasValue
+                ? selected.Value.ElapsedSince(target.Value) : 0;
+            forwardTime += Math.Max(0d, playbackShift);
+            _evaluation = _clock.Evaluation(Tick, ProjectedTime, SpatialInputContext.Identity, forwardTime,
+                (float)Math.Max(0d, -playbackShift), explicitTarget || playbackShift != 0);
         }
 
         private SpatialSource Observe(ISpatialSource source)
@@ -817,7 +835,7 @@ namespace Emas
             }
             if (source.Context.Basis == SpatialInputBasis.FrameLocal || !source.IsAvailable
                 || !source.HasPosition || source.Context.Space != ReferenceSpace.Cartesian
-                || source.RotationSpace != RotationSpace.Source)
+                || (source.HasRotation && source.RotationSpace != RotationSpace.Source))
             {
                 return default(SpatialSource);
             }

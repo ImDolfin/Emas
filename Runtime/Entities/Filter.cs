@@ -107,7 +107,8 @@ namespace Emas
             // Observation filters run in the projection stage, after all bound readers.
         }
 
-        internal sealed override void ClearBinding()
+        /// <summary>Resets estimator state after input readers have all been released.</summary>
+        internal sealed override void ResetProcessing()
         {
             Reset();
         }

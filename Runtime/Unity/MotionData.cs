@@ -150,18 +150,23 @@ namespace Emas
             _history.ClearAngularVelocity();
         }
 
-        internal void StoreVelocity(Double3 velocity, Timestamp? sampleTime)
+        /// <summary>Accepts one velocity observation and updates its source-basis history.</summary>
+        /// <param name="velocity">The source-space velocity.</param>
+        /// <param name="sampleTime">The SDK timestamp, or null for untimed input.</param>
+        /// <param name="representationChanged">Whether equal untimed data starts a new source basis.</param>
+        /// <returns>False for older or duplicate timed input.</returns>
+        internal bool StoreVelocity(Double3 velocity, Timestamp? sampleTime, bool representationChanged = false)
         {
             // Store timestamped motion for playback. Clear that history when input has no timestamp.
             SpatialMath.ValidatePosition(velocity, nameof(velocity));
-            if (_hasVelocity && !sampleTime.HasValue && !_velocityTime.HasValue && _velocity == velocity)
+            if (_hasVelocity && !sampleTime.HasValue && !_velocityTime.HasValue && _velocity == velocity && !representationChanged)
             {
-                return;
+                return true;
             }
 
             if (PoseData.Accepts(_velocityTime, sampleTime))
             {
-                if (!_hasVelocity || _velocity != velocity || sampleTime.HasValue || _velocityTime.HasValue)
+                if (!_hasVelocity || _velocity != velocity || sampleTime.HasValue || _velocityTime.HasValue || representationChanged)
                 {
                     _motionVersion++;
                 }
@@ -170,6 +175,10 @@ namespace Emas
                 _velocityTime = sampleTime;
                 _hasVelocity = true;
                 PoseHistory history = _history;
+                if (representationChanged)
+                {
+                    history.ClearVelocity();
+                }
                 if (sampleTime.HasValue)
                 {
                     history.AddVelocity(velocity, sampleTime.Value);
@@ -178,21 +187,28 @@ namespace Emas
                 {
                     history.ClearVelocity();
                 }
+                return true;
             }
+            return false;
         }
 
-        internal void StoreAcceleration(Double3 acceleration, Timestamp? sampleTime)
+        /// <summary>Accepts one acceleration observation without mixing different source bases.</summary>
+        /// <param name="acceleration">The source-space acceleration.</param>
+        /// <param name="sampleTime">The SDK timestamp, or null for untimed input.</param>
+        /// <param name="representationChanged">Whether equal untimed data starts a new source basis.</param>
+        /// <returns>False for older or duplicate timed input.</returns>
+        internal bool StoreAcceleration(Double3 acceleration, Timestamp? sampleTime, bool representationChanged = false)
         {
             // Store acceleration separately so later acceleration cannot change predictions from older poses.
             SpatialMath.ValidatePosition(acceleration, nameof(acceleration));
-            if (_hasAcceleration && !sampleTime.HasValue && !_accelerationTime.HasValue && _acceleration == acceleration)
+            if (_hasAcceleration && !sampleTime.HasValue && !_accelerationTime.HasValue && _acceleration == acceleration && !representationChanged)
             {
-                return;
+                return true;
             }
 
             if (PoseData.Accepts(_accelerationTime, sampleTime))
             {
-                if (!_hasAcceleration || _acceleration != acceleration || sampleTime.HasValue || _accelerationTime.HasValue)
+                if (!_hasAcceleration || _acceleration != acceleration || sampleTime.HasValue || _accelerationTime.HasValue || representationChanged)
                 {
                     _motionVersion++;
                 }
@@ -201,6 +217,10 @@ namespace Emas
                 _accelerationTime = sampleTime;
                 _hasAcceleration = true;
                 PoseHistory history = _history;
+                if (representationChanged)
+                {
+                    history.ClearAcceleration();
+                }
                 if (sampleTime.HasValue)
                 {
                     history.AddAcceleration(acceleration, sampleTime.Value);
@@ -209,32 +229,40 @@ namespace Emas
                 {
                     history.ClearAcceleration();
                 }
+                return true;
             }
+            return false;
         }
 
-        internal void StoreAngularVelocity(Double3 angularVelocity, bool world, Timestamp? sampleTime)
+        /// <summary>Accepts one angular observation in its declared body or ECEF basis.</summary>
+        /// <param name="angularVelocity">The angular vector in radians per second.</param>
+        /// <param name="world">Whether rates use ECEF world axes.</param>
+        /// <param name="sampleTime">The SDK timestamp, or null for untimed input.</param>
+        /// <param name="representationChanged">Whether equal untimed data starts a new source basis.</param>
+        /// <returns>False for older or duplicate timed input.</returns>
+        internal bool StoreAngularVelocity(Double3 angularVelocity, bool world, Timestamp? sampleTime, bool representationChanged = false)
         {
             // Check angular-rate times separately so an old rate cannot replace a newer one.
             if (!PoseData.Accepts(_angularVelocityTime, sampleTime))
             {
-                return;
+                return false;
             }
 
             if (_hasAngularVelocity && !sampleTime.HasValue && !_angularVelocityTime.HasValue
-                && _angularVelocity == angularVelocity && _angularVelocityIsWorld == world)
+                && _angularVelocity == angularVelocity && _angularVelocityIsWorld == world && !representationChanged)
             {
-                return;
+                return true;
             }
 
             PoseHistory history = _history;
             if (!_hasAngularVelocity || _angularVelocity != angularVelocity || _angularVelocityIsWorld != world
-                || sampleTime.HasValue || _angularVelocityTime.HasValue)
+                || sampleTime.HasValue || _angularVelocityTime.HasValue || representationChanged)
             {
                 _motionVersion++;
             }
 
             // Clear stored samples when switching between body and world axes or when a timestamp is missing.
-            if (_angularVelocityIsWorld != world || !sampleTime.HasValue)
+            if (_angularVelocityIsWorld != world || !sampleTime.HasValue || representationChanged)
             {
                 history.ClearAngularVelocity();
             }
@@ -247,6 +275,7 @@ namespace Emas
             {
                 history.AddAngularVelocity(angularVelocity, sampleTime.Value);
             }
+            return true;
         }
 
         internal void ResetTime()

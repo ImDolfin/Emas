@@ -40,7 +40,7 @@ namespace Emas
             Time = time;
             DeltaTime = deltaTime;
             Space = spatial.InputContext.Space;
-            RotationSpace = spatial.RotationSpace;
+            RotationSpace = spatial.InputRotationSpace;
             EarthCenteredBodyAxes = spatial.EarthCenteredBodyAxes;
         }
 

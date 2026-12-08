@@ -664,6 +664,22 @@ namespace Emas
             return _identities.Contains(record);
         }
 
+        /// <summary>Resolves a guarded tracking entry for local composition before its first completion pass.</summary>
+        /// <param name="key">The complete tracking identity.</param>
+        /// <param name="root">The current tracked entry, including prepared or failed entries.</param>
+        /// <returns>True while the identity belongs to this live Realm.</returns>
+        internal bool TryGetTrackedRoot(Key key, out TrackedRoot root)
+        {
+            root = default(TrackedRoot);
+            Record record;
+            if (_disposed || !_identities.TryGetValue(key, out record))
+            {
+                return false;
+            }
+            root = new TrackedRoot(this, record);
+            return true;
+        }
+
         internal List<IGhost> Evaluate(Query query)
         {
             List<IGhost> result = new List<IGhost>();

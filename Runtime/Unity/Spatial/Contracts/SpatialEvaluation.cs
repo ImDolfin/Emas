@@ -43,7 +43,9 @@ namespace Emas
         /// <param name="requestedTime">The requested playback time.</param>
         /// <param name="input">The input coordinate conventions.</param>
         public SpatialEvaluation(SpatialTick tick, Timestamp? requestedTime, SpatialInputContext input)
-            : this(tick, requestedTime, input, tick.SourceTime, tick.ElapsedTime, 0, 0, false)
+            : this(tick, requestedTime, input, tick.SourceTime, tick.ElapsedTime, 0,
+                Math.Max(0d, TargetShift(tick, requestedTime)), TargetShift(tick, requestedTime) != 0,
+                playbackDelay: (float)Math.Max(0d, -TargetShift(tick, requestedTime)))
         {
         }
 
@@ -57,9 +59,10 @@ namespace Emas
         /// <param name="forwardTime">The selected forward interval.</param>
         /// <param name="manualPrediction">Whether shared forward timing was explicitly selected.</param>
         /// <param name="bypassProcessing">Whether this source must copy accepted input outside the processing radius.</param>
+        /// <param name="playbackDelay">The selected buffered interval, applied once by history sampling.</param>
         internal SpatialEvaluation(SpatialTick tick, Timestamp? requestedTime, SpatialInputContext input,
             Timestamp? anchor, double localAnchor, double alignmentOffset, double forwardTime, bool manualPrediction,
-            bool bypassProcessing = false)
+            bool bypassProcessing = false, float playbackDelay = 0)
         {
             Tick = tick;
             RequestedTime = requestedTime;
@@ -67,11 +70,9 @@ namespace Emas
             _anchor = anchor;
             _localAnchor = localAnchor;
             _alignmentOffset = alignmentOffset;
-            double shift = requestedTime.HasValue && tick.SourceTime.HasValue
-                ? requestedTime.Value.ElapsedSince(tick.SourceTime.Value) : 0;
-            PlaybackDelay = (float)Math.Max(0d, -shift);
-            _forwardTime = forwardTime + Math.Max(0d, shift);
-            HasManualPrediction = manualPrediction || shift != 0;
+            PlaybackDelay = playbackDelay;
+            _forwardTime = forwardTime;
+            HasManualPrediction = manualPrediction;
             BypassProcessing = bypassProcessing;
         }
 
@@ -114,8 +115,13 @@ namespace Emas
         internal SpatialEvaluation WithInput(SpatialInputContext input, bool bypassProcessing = false)
         {
             return new SpatialEvaluation(Tick, RequestedTime, input, _anchor, _localAnchor, _alignmentOffset,
-                _forwardTime - Math.Max(0d, RequestedTime.HasValue && Tick.SourceTime.HasValue
-                    ? RequestedTime.Value.ElapsedSince(Tick.SourceTime.Value) : 0), HasManualPrediction, bypassProcessing);
+                _forwardTime, HasManualPrediction, bypassProcessing, PlaybackDelay);
+        }
+
+        private static double TargetShift(SpatialTick tick, Timestamp? requestedTime)
+        {
+            return requestedTime.HasValue && tick.SourceTime.HasValue
+                ? requestedTime.Value.ElapsedSince(tick.SourceTime.Value) : 0;
         }
     }
 }

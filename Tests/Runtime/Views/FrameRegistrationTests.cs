@@ -61,6 +61,24 @@ namespace Emas.Tests
             }
         }
 
+        private sealed class Detector : PresenceDetector
+        {
+            /// <summary>Publishes a root whose source port follows this identity.</summary>
+            /// <param name="id">The entity identity within the resource-test Kind.</param>
+            /// <returns>The current root, including a replacement after removal.</returns>
+            internal Ghost Arrive(string id)
+            {
+                return GetOrCreate<Ghost>(id, new Kind("source-port"));
+            }
+
+            /// <summary>Removes the current root without retaining its port through tracking.</summary>
+            /// <param name="id">The published entity identity.</param>
+            internal void Leave(string id)
+            {
+                Disappear(new Kind("source-port"), id);
+            }
+        }
+
         /// <summary>Runtime disposal invalidates registrations created by a source callback before their queued publication.</summary>
         [Test]
         public void DisposeDuringSampling_InvalidatesPendingFrameRegistration()
@@ -148,6 +166,77 @@ namespace Emas.Tests
                 Assert.That(a.IsAvailable, Is.True);
                 Assert.That(a.Context.Value.Source.Context.FrameId, Is.EqualTo(c.Id));
             }
+        }
+
+        /// <summary>Removed source ports collect while active inputs and held frame/clock ports keep identity through root replacement.</summary>
+        [Test]
+        public void TrackingSources_ReleaseRemovedPortsAndReuseLivePorts()
+        {
+            using (Realm realm = new Realm(new TimeSource()))
+            {
+                Detector detector = new Detector();
+                realm.GetOrCreateAnchor("ports", detector);
+                Key heldKey = new Key("ports", new Kind("source-port"), "held");
+                ISpatialSource held = SpatialSetup.Source(realm, heldKey);
+                realm.ReferenceFrame = new ReferenceFrame { Source = held };
+                SpatialSetup.For(realm).Timing.ClockReference = held;
+                PublishPosition(detector, "held", 10);
+                realm.Update();
+                Assert.That(held.Observe().Position.X, Is.EqualTo(10));
+
+                detector.Leave("held");
+                realm.Update();
+                Assert.That(held.Observe().IsAvailable, Is.False);
+                WeakReference removed = CaptureRemovedPort(realm, detector);
+                WeakReference active = CaptureActivePort(realm, detector);
+
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+
+                Assert.That(removed.IsAlive, Is.False);
+                Assert.That(active.IsAlive, Is.True);
+                Assert.That(SpatialSetup.Source(realm, new Key("ports", new Kind("source-port"), "active")), Is.SameAs(active.Target));
+                realm.Update();
+
+                PublishPosition(detector, "held", 20);
+                realm.Update();
+                Assert.That(SpatialSetup.Source(realm, heldKey), Is.SameAs(held));
+                Assert.That(held.Observe().IsAvailable, Is.True);
+                Assert.That(held.Observe().Position.X, Is.EqualTo(20));
+                GC.KeepAlive(held);
+                GC.KeepAlive(realm);
+            }
+        }
+
+        private static Ghost PublishPosition(Detector detector, string id, double position)
+        {
+            Ghost root = detector.Arrive(id);
+            root.gameObject.AddComponent<Spatial>().SetCartesianPosition(new Double3(position, 0, 0));
+            return root;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference CaptureRemovedPort(Realm realm, Detector detector)
+        {
+            Ghost root = PublishPosition(detector, "removed", 1);
+            realm.Update();
+            ISpatialSource source = SpatialSetup.Source(realm, root.Key);
+            WeakReference reference = new WeakReference(source);
+            detector.Leave("removed");
+            realm.Update();
+            GC.KeepAlive(source);
+            return reference;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference CaptureActivePort(Realm realm, Detector detector)
+        {
+            Ghost root = PublishPosition(detector, "active", 2);
+            realm.Update();
+            ISpatialSource source = SpatialSetup.Source(realm, root.Key);
+            GC.KeepAlive(source);
+            return new WeakReference(source);
         }
 
         private static SpatialSource LocalObservation(long frameId)

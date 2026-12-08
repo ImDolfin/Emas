@@ -171,6 +171,17 @@ namespace Emas.Tests
             }
         }
 
+        private sealed class FixedTimeSource : ITimeSource
+        {
+            /// <summary>Gets the fixed monotonic time for exact spatial-boundary assertions.</summary>
+            /// <value>One hundred elapsed seconds.</value>
+            public double ElapsedTime => 100;
+
+            /// <summary>Gets UTC paired with the fixed monotonic capture.</summary>
+            /// <value>A fixed Unix timestamp.</value>
+            public Timestamp UtcTime => new Timestamp(1800000100, 0);
+        }
+
         private static readonly Kind SpatialKind = new Kind("spatial.entity");
         private readonly List<UnityEngine.Object> _assets = new List<UnityEngine.Object>();
         private Realm _realm;
@@ -1049,6 +1060,11 @@ namespace Emas.Tests
         [TestCase(true)]
         public void RealmProcessingDistance_BypassesDistantMotionAndRecoversAtTheBoundary(bool geographic)
         {
+            // Hold the reference between captures so a point exactly on its radius remains an exact boundary.
+            _realm.Dispose();
+            _realm = new Realm(new FixedTimeSource());
+            _source = new TestSource();
+            _anchor = _realm.GetOrCreateAnchor("simulation", _source);
             RegisterView();
             Assert.That(SpatialSetup.For(_realm).ProcessingDistance, Is.Null);
             SpatialSetup.For(_realm).ProcessingDistance = 100;

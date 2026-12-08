@@ -22,9 +22,7 @@ namespace Emas
         private double _clockOffset;
         private bool _hasClockKind;
         private bool _usingUnixTime;
-        private double _forwardTime;
-        private double _requestedForwardTime;
-        private float _manualPredictionTime;
+        private double _continuityOffset;
         private double? _previousProjection;
 
         /// <summary>Gets whether an independent clock source was selected.</summary>
@@ -32,9 +30,6 @@ namespace Emas
 
         /// <summary>Gets whether the selected source is aligned to UTC.</summary>
         internal bool HasUnixClock => HasReference && _usingUnixTime;
-
-        /// <summary>Gets whether an explicit reference-relative interval is active.</summary>
-        internal bool HasManualPrediction => HasReference && _manualPredictionTime > 0;
 
         /// <summary>Gets the aligned source target before optional buffered playback.</summary>
         internal Timestamp? ProjectedTime { get; private set; }
@@ -82,105 +77,54 @@ namespace Emas
             }
         }
 
-        /// <summary>Captures an aligned target without adding buffered playback delay.</summary>
+        /// <summary>Captures aligned source time without presentation lead or buffering.</summary>
         /// <param name="localTime">Monotonic pass time.</param>
-        /// <param name="predictionTime">Minimum automatic reference interval in seconds.</param>
-        /// <param name="referenceTime">The newest clock-reference timestamp.</param>
-        /// <param name="referenceReceivedTime">Its monotonic receipt seconds.</param>
-        /// <param name="manualPredictionTime">An explicit reference-relative interval, or zero for automatic age.</param>
-        internal void Capture(double localTime, float predictionTime,
-            Timestamp? referenceTime, double referenceReceivedTime, float manualPredictionTime)
+        internal void Capture(double localTime)
         {
+            ProjectedTime = null;
             if (!_hasAnchor)
             {
                 _previousProjection = null;
-                _forwardTime = 0;
-                _manualPredictionTime = 0;
-                ProjectedTime = null;
                 return;
             }
-
-            manualPredictionTime = HasReference && referenceTime.HasValue
-                && SpatialMath.IsFinite(manualPredictionTime) && manualPredictionTime > 0 ? manualPredictionTime : 0;
-            double automatic = (localTime - _localAnchor) - AlignmentOffset;
-            // A manual interval replaces automatic packet-age compensation. Anchor it
-            // to the reference observation and advance only by time since its receipt.
-            // Keep measuring Unix ages in either mode so zero can restore automatic timing.
-            double forward = manualPredictionTime > 0
-                ? referenceTime.Value.ElapsedSince(_sourceAnchor) + localTime - referenceReceivedTime + manualPredictionTime - automatic
-                : HasReference && referenceTime.HasValue
-                    ? Math.Max(0d, predictionTime - Age(referenceTime, referenceReceivedTime, referenceReceivedTime)) : 0d;
-            double projected = automatic + forward;
-            if (_requestedForwardTime != predictionTime || _manualPredictionTime != manualPredictionTime)
-            {
-                // Explicit tuning can move the requested timeline in either direction.
-                // Automatic Unix timing resumes its monotonic floor from this new target.
-                _previousProjection = null;
-            }
-
-            double continuous = HasUnixClock && manualPredictionTime <= 0 && _previousProjection.HasValue
-                ? Math.Max(projected, _previousProjection.Value) : projected;
-            _forwardTime = forward + continuous - projected;
+            double aligned = localTime - _localAnchor - AlignmentOffset;
+            double continuous = HasUnixClock && _previousProjection.HasValue
+                ? Math.Max(aligned, _previousProjection.Value) : aligned;
+            _continuityOffset = continuous - aligned;
             _previousProjection = continuous;
-            _requestedForwardTime = predictionTime;
-            _manualPredictionTime = manualPredictionTime;
-            ProjectedTime = null;
-            if (_hasAnchor)
+            try
             {
-                try
-                {
-                    ProjectedTime = _sourceAnchor.OffsetBy(continuous);
-                }
-                catch (OverflowException)
-                {
-                    // Extreme timestamps can still be sampled using relative differences.
-                }
+                ProjectedTime = _sourceAnchor.OffsetBy(continuous);
+            }
+            catch (OverflowException)
+            {
+                // Extreme timestamps can still be sampled using relative differences.
             }
         }
 
-        /// <summary>Copies source alignment for a single requested playback target.</summary>
-        /// <param name="tick">The shared clock capture.</param>
-        /// <param name="requestedTime">The selected playback timestamp.</param>
-        /// <param name="input">The input coordinate context.</param>
-        /// <returns>An immutable evaluation with no live clock reference.</returns>
-        internal SpatialEvaluation Evaluation(SpatialTick tick, Timestamp? requestedTime, SpatialInputContext input)
+        /// <summary>Copies alignment and the runtime's selected presentation policy into one value.</summary>
+        /// <param name="tick">The aligned clock capture.</param>
+        /// <param name="requestedTime">The requested source timestamp.</param>
+        /// <param name="input">The input coordinate conventions.</param>
+        /// <param name="forwardTime">Signed lead from the aligned tick, before deliberate buffering.</param>
+        /// <param name="playbackDelay">The deliberate buffered interval in seconds.</param>
+        /// <param name="manualPrediction">Whether the requested time overrides automatic age.</param>
+        /// <returns>A copied evaluation without a live clock reference.</returns>
+        internal SpatialEvaluation Evaluation(SpatialTick tick, Timestamp? requestedTime, SpatialInputContext input,
+            double forwardTime, float playbackDelay, bool manualPrediction)
         {
             return new SpatialEvaluation(tick, requestedTime, input, _hasAnchor ? _sourceAnchor : (Timestamp?)null,
-                _localAnchor, AlignmentOffset, _forwardTime, HasManualPrediction);
+                _localAnchor, AlignmentOffset, _continuityOffset + forwardTime, manualPrediction, playbackDelay: playbackDelay);
         }
 
-        /// <summary>Applies the captured shared lead to monotonic seconds.</summary>
-        /// <param name="localTime">The monotonic evaluation time.</param>
-        /// <returns>The forward-adjusted time in the same clock domain.</returns>
-        internal double PredictionTimestamp(double localTime)
+        /// <summary>Measures signed source-clock age without constructing an absolute target timestamp.</summary>
+        /// <param name="sampleTime">The source timestamp to compare.</param>
+        /// <param name="localTime">Monotonic capture seconds.</param>
+        /// <returns>Seconds from the source timestamp to the captured aligned clock.</returns>
+        internal double TimeSince(Timestamp sampleTime, double localTime)
         {
-            return HasReference ? localTime + _forwardTime : localTime;
-        }
-
-        /// <summary>Measures nonnegative packet age using aligned source time or receipt seconds.</summary>
-        /// <param name="sampleTime">The SDK timestamp, when available.</param>
-        /// <param name="receivedTime">Monotonic receipt seconds.</param>
-        /// <param name="localTime">Monotonic evaluation seconds.</param>
-        /// <returns>Seconds after the observation, clamped to zero for future observations.</returns>
-        internal double Age(Timestamp? sampleTime, double receivedTime, double localTime)
-        {
-            // Shared timestamps avoid differences caused by packet delays. Without a timestamp, use time since arrival.
-            double age = sampleTime.HasValue && _hasAnchor
-                ? (localTime - _localAnchor) - AlignmentOffset - sampleTime.Value.ElapsedSince(_sourceAnchor)
-                : localTime - receivedTime;
-            return Math.Max(0d, age);
-        }
-
-        /// <summary>Measures a signed playback offset without converting an absolute epoch to doubles.</summary>
-        /// <param name="sampleTime">The SDK observation timestamp.</param>
-        /// <param name="localTime">Monotonic evaluation seconds.</param>
-        /// <param name="delay">Selected buffered playback seconds.</param>
-        /// <returns>Signed seconds from the observation to the target.</returns>
-        internal double OffsetFrom(Timestamp sampleTime, double localTime, double delay)
-        {
-            // Preserve negative offsets: buffered playback usually lies BEFORE the newest observation.
-            // Subtract timestamp parts before converting to doubles so large timestamps keep precise time differences.
-            return (_hasAnchor ? (localTime - _localAnchor) - AlignmentOffset - sampleTime.ElapsedSince(_sourceAnchor) : 0d) - delay;
+            return localTime - _localAnchor - AlignmentOffset + _continuityOffset
+                - sampleTime.ElapsedSince(_sourceAnchor);
         }
 
         /// <summary>Clears alignment and packet-age calibration after a clock restart.</summary>
@@ -196,9 +140,7 @@ namespace Emas
             _hasClockKind = false;
             _usingUnixTime = false;
             _clockOffset = 0;
-            _forwardTime = 0;
-            _requestedForwardTime = 0;
-            _manualPredictionTime = 0;
+            _continuityOffset = 0;
             _previousProjection = null;
             ProjectedTime = null;
         }

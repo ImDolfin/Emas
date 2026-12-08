@@ -40,7 +40,14 @@ namespace Emas
         private long _contextRevision;
         private long _positionContext;
         private long _rotationContext;
+        private long _velocityContext;
+        private long _accelerationContext;
+        private long _angularVelocityContext;
         private ReferenceSpace _positionSpace;
+        private ReferenceSpace _sourceAttitudeSpace;
+        private ReferenceSpace _velocitySpace;
+        private ReferenceSpace _accelerationSpace;
+        private ReferenceSpace _angularVelocitySpace;
         private Func<SpatialSource, Pose?> _observedPose;
 
         /// <summary>Gets the latest accepted position sample time, or null for arrival-timed input.</summary>
@@ -143,11 +150,12 @@ namespace Emas
 
         /// <summary>Gets or explicitly declares the coordinate basis of future observations.</summary>
         /// <value>Input space, axes and an optional frame-local registration. Explicit assignment reinterprets retained data.</value>
-        /// <remarks>Automatic route changes wait for fresh compatible observations when the coordinate interpretation changes.</remarks>
+        /// <remarks>Origin and axis-mapping edits retain history. A shared/local or incompatible position-space change
+        /// excludes earlier observations from processing until compatible input arrives; raw getters retain those SDK values.</remarks>
         public SpatialInputContext InputContext
         {
             get => new SpatialInputContext(_inputContext.Basis,
-                HasPosition ? _positionSpace : (_rotationSpace == RotationSpace.Source ? _inputContext.Space : ReferenceSpace.Geographic),
+                InputSpace,
                 _inputContext.Coordinates, _inputContext.FrameId, _contextRevision);
             set
             {
@@ -208,11 +216,32 @@ namespace Emas
 
         internal Quaternion PresentationRotation => _presenter.HasPose ? _presenter.Rotation : Rotation;
 
-        internal bool HasPresentationPosition => _presenter.HasPose ? _presenter.HasPosition : HasPosition;
+        internal bool HasPresentationPosition => _presenter.HasPose ? _presenter.HasPosition : HasInputPosition;
 
-        internal bool HasPresentationRotation => _presenter.HasPose ? _presenter.HasRotation : HasRotation;
+        internal bool HasPresentationRotation => _presenter.HasPose ? _presenter.HasRotation : HasInputRotation;
 
-        internal CoordinateSystem? EarthCenteredBodyAxes => _earthCenteredBodyAxes;
+        internal CoordinateSystem? EarthCenteredBodyAxes => InputRotationSpace == RotationSpace.EarthCentered
+            ? _earthCenteredBodyAxes : null;
+
+        /// <summary>Gets whether accepted position belongs to the current source basis.</summary>
+        internal bool HasInputPosition => HasPosition && _positionContext == _contextRevision;
+
+        /// <summary>Gets whether accepted attitude belongs to the current position representation.</summary>
+        internal bool HasInputRotation => HasRotation && _rotationContext == _contextRevision
+            && (_rotationSpace == RotationSpace.Source ? _sourceAttitudeSpace == InputSpace : InputSpace == ReferenceSpace.Geographic);
+
+        /// <summary>Gets whether supplied velocity belongs to the current source basis.</summary>
+        internal bool HasInputVelocity => HasVelocity && _velocityContext == _contextRevision && _velocitySpace == InputSpace;
+
+        /// <summary>Gets whether supplied acceleration belongs to the current source basis.</summary>
+        internal bool HasInputAcceleration => HasAcceleration && _accelerationContext == _contextRevision && _accelerationSpace == InputSpace;
+
+        /// <summary>Gets whether supplied angular motion belongs to the current source basis.</summary>
+        internal bool HasInputAngularVelocity => HasAngularVelocity && _angularVelocityContext == _contextRevision
+            && _angularVelocitySpace == InputSpace;
+
+        /// <summary>Gets the attitude representation used by compatible input or filter estimates.</summary>
+        internal RotationSpace InputRotationSpace => HasInputRotation ? _rotationSpace : RotationSpace.Source;
 
         internal bool IsPoseProcessingBypassed => _directPose;
 
@@ -259,6 +288,10 @@ namespace Emas
                 return _ghost;
             }
         }
+
+        private ReferenceSpace InputSpace => HasInputPosition ? _positionSpace
+            : HasRotation && _rotationContext == _contextRevision
+                ? (_rotationSpace == RotationSpace.Source ? _sourceAttitudeSpace : ReferenceSpace.Geographic) : _inputContext.Space;
 
         /// <summary>Projects the latest accepted absolute observation into Unity world space without prediction or smoothing.</summary>
         /// <param name="pose">The observed Unity pose on success; identity rotation when no attitude has been received. Undefined on failure.</param>
@@ -414,7 +447,9 @@ namespace Emas
             EnsureComposition();
             // Check the packet time before changing rotation axes. Rejected packets must leave axes and filters unchanged.
             Quaternion normalized = SpatialMath.NormalizeRotation(rotation, nameof(rotation));
-            bool representationChanged = _rotationSpace != Emas.RotationSpace.Source;
+            ReferenceSpace attitudeSpace = HasInputPosition ? _positionSpace : _inputContext.Space;
+            bool representationChanged = _rotationSpace != Emas.RotationSpace.Source
+                || _sourceAttitudeSpace != attitudeSpace || _rotationContext != _contextRevision;
             if (!_data.SetRotation(normalized, sampleTime, _timeSource.ElapsedTime, representationChanged))
             {
                 return;
@@ -426,6 +461,7 @@ namespace Emas
             }
 
             _rotationSpace = Emas.RotationSpace.Source;
+            _sourceAttitudeSpace = attitudeSpace;
             _earthCenteredBodyAxes = null;
             StoreRotationHistory(sampleTime);
         }
@@ -446,7 +482,7 @@ namespace Emas
             EnsureComposition();
             // Store yaw, pitch and roll using local geographic axes, regardless of the source axis settings.
             Quaternion rotation = SpatialMath.GeographicRotation(yawDegrees, pitchDegrees, rollDegrees);
-            bool representationChanged = _rotationSpace != Emas.RotationSpace.Geographic;
+            bool representationChanged = _rotationSpace != Emas.RotationSpace.Geographic || _rotationContext != _contextRevision;
             if (!_data.SetRotation(rotation, sampleTime, _timeSource.ElapsedTime, representationChanged))
             {
                 return;
@@ -475,7 +511,8 @@ namespace Emas
             // Changing body axes clears old corrections even when the rotation still uses ECEF.
             Quaternion normalized = SpatialMath.NormalizeRotation(rotation, nameof(rotation));
             CoordinateSystem axes = CoordinateSystem.RequireRightHandedBodyAxes(bodyAxes);
-            bool representationChanged = _rotationSpace != Emas.RotationSpace.EarthCentered || !_earthCenteredBodyAxes.Equals(axes);
+            bool representationChanged = _rotationSpace != Emas.RotationSpace.EarthCentered
+                || !_earthCenteredBodyAxes.Equals(axes) || _rotationContext != _contextRevision;
             if (!_data.SetRotation(normalized, sampleTime, _timeSource.ElapsedTime, representationChanged))
             {
                 return;
@@ -497,7 +534,8 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">A velocity coordinate is not finite.</exception>
         public void SetCartesianVelocity(Double3 velocity, Timestamp? sampleTime = null)
         {
-            Motion.StoreVelocity(velocity, sampleTime);
+            EnsureComposition();
+            StoreVelocity(velocity, sampleTime, InputSpace);
         }
 
         /// <summary>Supplies ECEF XYZ velocity in metres per second; older or duplicate timed observations are ignored.</summary>
@@ -506,7 +544,8 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">A velocity coordinate is not finite.</exception>
         public void SetEarthCenteredVelocity(Double3 velocity, Timestamp? sampleTime = null)
         {
-            Motion.StoreVelocity(velocity, sampleTime);
+            EnsureComposition();
+            StoreVelocity(velocity, sampleTime, ReferenceSpace.Geographic);
         }
 
         /// <summary>Converts ENU metres per second (X east, Y north, Z up) at the SDK tangent origin into ECEF velocity.</summary>
@@ -518,7 +557,7 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">The origin or velocity is invalid, or conversion produces a nonfinite coordinate.</exception>
         public void SetGeographicVelocity(Double3 velocity, GeoPosition origin, Timestamp? sampleTime = null)
         {
-            Motion.StoreVelocity(_geographic.Velocity(origin, velocity), sampleTime);
+            SetEarthCenteredVelocity(_geographic.Velocity(origin, velocity), sampleTime);
         }
 
         /// <summary>Clears supplied velocity; timestamp-based estimation remains available.</summary>
@@ -534,7 +573,8 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">An acceleration coordinate is not finite.</exception>
         public void SetCartesianAcceleration(Double3 acceleration, Timestamp? sampleTime = null)
         {
-            Motion.StoreAcceleration(acceleration, sampleTime);
+            EnsureComposition();
+            StoreAcceleration(acceleration, sampleTime, InputSpace);
         }
 
         /// <summary>Supplies ECEF linear acceleration in metres per second squared, with gravity removed.</summary>
@@ -543,7 +583,8 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">An acceleration coordinate is not finite.</exception>
         public void SetEarthCenteredAcceleration(Double3 acceleration, Timestamp? sampleTime = null)
         {
-            Motion.StoreAcceleration(acceleration, sampleTime);
+            EnsureComposition();
+            StoreAcceleration(acceleration, sampleTime, ReferenceSpace.Geographic);
         }
 
         /// <summary>Converts ENU linear acceleration (X east, Y north, Z up) at the SDK origin; gravity must already be removed.</summary>
@@ -555,7 +596,7 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">The origin or acceleration is invalid, or conversion produces a nonfinite coordinate.</exception>
         public void SetGeographicAcceleration(Double3 acceleration, GeoPosition origin, Timestamp? sampleTime = null)
         {
-            Motion.StoreAcceleration(_geographic.Acceleration(origin, acceleration), sampleTime);
+            SetEarthCenteredAcceleration(_geographic.Acceleration(origin, acceleration), sampleTime);
         }
 
         /// <summary>Clears acceleration while retaining supplied or estimated velocity.</summary>
@@ -579,6 +620,7 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">An angular velocity coordinate or its converted value is not finite.</exception>
         public void SetBodyAngularVelocity(Double3 angularVelocity, CoordinateSystem? bodyAxes = null, Timestamp? sampleTime = null)
         {
+            EnsureComposition();
             // Check the SDK rate and convert its body axes once, so all predictions use model axes.
             SpatialMath.ValidatePosition(angularVelocity, nameof(angularVelocity));
             CoordinateSystem axes = bodyAxes ?? CoordinateSystem.NorthEastDown;
@@ -588,7 +630,7 @@ namespace Emas
                 throw new ArgumentException(error, nameof(bodyAxes));
             }
 
-            Motion.StoreAngularVelocity(axes.ToUnityAngularVelocity(angularVelocity), world: false, sampleTime: sampleTime);
+            StoreAngularVelocity(axes.ToUnityAngularVelocity(angularVelocity), false, sampleTime, InputSpace);
         }
 
         /// <summary>Supplies world angular velocity in right-handed ECEF XYZ axes, in radians per second.</summary>
@@ -601,8 +643,9 @@ namespace Emas
         /// <exception cref="ArgumentOutOfRangeException">An angular velocity coordinate is not finite.</exception>
         public void SetEarthCenteredAngularVelocity(Double3 angularVelocity, Timestamp? sampleTime = null)
         {
+            EnsureComposition();
             SpatialMath.ValidatePosition(angularVelocity, nameof(angularVelocity));
-            Motion.StoreAngularVelocity(angularVelocity, world: true, sampleTime: sampleTime);
+            StoreAngularVelocity(angularVelocity, true, sampleTime, ReferenceSpace.Geographic);
         }
 
         /// <summary>Supplies world ENU angular velocity in radians per second at an explicit SDK tangent origin.</summary>
@@ -632,17 +675,33 @@ namespace Emas
         /// <param name="observedPose">A passive conversion callback using completed contexts.</param>
         internal void BindComposition(SpatialInputContext context, ITimeSource timeSource, Func<SpatialSource, Pose?> observedPose)
         {
+            BindTimeSource(timeSource);
+            if (!_explicitContext)
+            {
+                ConfigureInput(context, false);
+            }
+            _observedPose = observedPose;
+        }
+
+        /// <summary>Adopts a receipt provider without invoking application processing-reset hooks.</summary>
+        /// <param name="timeSource">The owning composition's monotonic and UTC provider.</param>
+        internal void BindTimeSource(ITimeSource timeSource)
+        {
             if (!ReferenceEquals(_timeSource, timeSource))
             {
                 _data.RebaseTime(timeSource.ElapsedTime - _timeSource.ElapsedTime);
                 _timeSource = timeSource;
                 _presenter.ResetTuning();
             }
-            if (!_explicitContext)
-            {
-                ConfigureInput(context, false);
-            }
-            _observedPose = observedPose;
+        }
+
+        /// <summary>Checks whether assigning automatic defaults may reset application processing state.</summary>
+        /// <param name="context">The proposed source-scope defaults.</param>
+        /// <returns>True for an initialized, automatic shared/local or position-space transition.</returns>
+        internal bool ChangesInputBasis(SpatialInputContext context)
+        {
+            return !_explicitContext && _contextInitialized
+                && (_inputContext.Basis != context.Basis || _inputContext.Space != context.Space);
         }
 
         /// <summary>Removes passive composition access when the input registration ends.</summary>
@@ -657,14 +716,15 @@ namespace Emas
         /// <returns>A host-independent source snapshot.</returns>
         internal SpatialSource CaptureSource(long version, bool presentation)
         {
-            bool position = presentation ? HasPresentationPosition : HasPosition;
-            bool rotation = presentation ? HasPresentationRotation : HasRotation;
-            position &= _positionContext == _contextRevision;
-            rotation &= _rotationContext == _contextRevision;
+            bool incompatibleAttitude = HasRotation && _rotationContext == _contextRevision && !HasInputRotation;
+            bool position = presentation ? HasPresentationPosition : HasInputPosition;
+            bool rotation = presentation ? HasPresentationRotation : HasInputRotation || incompatibleAttitude;
             return new SpatialSource(position ? (presentation ? PresentationPosition : Position) : (Double3?)null,
                 rotation ? (presentation ? PresentationRotation : Rotation) : (Quaternion?)null, InputContext,
-                PositionTime, RotationTime, PositionReceivedTime, RotationReceivedTime, version,
-                _rotationSpace, _earthCenteredBodyAxes, true,
+                position ? PositionTime : null, rotation ? RotationTime : null,
+                PositionReceivedTime, RotationReceivedTime, version,
+                incompatibleAttitude ? _rotationSpace : InputRotationSpace,
+                incompatibleAttitude ? _earthCenteredBodyAxes : EarthCenteredBodyAxes, !incompatibleAttitude,
                 presentation && _presenter.HasPose ? _presenter.Observation : Position);
         }
 
@@ -779,15 +839,18 @@ namespace Emas
             bool roleChanged = _inputContext.Basis != context.Basis;
             bool spaceChanged = _inputContext.Space != context.Space;
             ReferenceSpace rotationSpace = _rotationSpace == RotationSpace.Source
-                ? (HasPosition ? _positionSpace : _inputContext.Space) : ReferenceSpace.Geographic;
+                ? _sourceAttitudeSpace : ReferenceSpace.Geographic;
             bool positionChanged = roleChanged || (spaceChanged && HasPosition && _positionSpace != context.Space);
             bool rotationChanged = roleChanged || (spaceChanged && HasRotation && rotationSpace != context.Space);
+            bool velocityChanged = roleChanged || (spaceChanged && HasVelocity && _velocitySpace != context.Space);
+            bool accelerationChanged = roleChanged || (spaceChanged && HasAcceleration && _accelerationSpace != context.Space);
+            bool angularChanged = roleChanged || (spaceChanged && HasAngularVelocity && _angularVelocitySpace != context.Space);
+            bool reset = _contextInitialized && (positionChanged || rotationChanged || velocityChanged || accelerationChanged || angularChanged);
             _inputContext = context;
-            if (_contextInitialized && (positionChanged || rotationChanged))
+            if (reset)
             {
                 long previous = _contextRevision;
                 _contextRevision++;
-                ResetPresentation();
                 if (!positionChanged && _positionContext == previous)
                 {
                     _positionContext = _contextRevision;
@@ -796,11 +859,41 @@ namespace Emas
                 {
                     _rotationContext = _contextRevision;
                 }
+                if (!roleChanged && _velocityContext == previous && _velocitySpace == context.Space)
+                {
+                    _velocityContext = _contextRevision;
+                }
+                if (!roleChanged && _accelerationContext == previous && _accelerationSpace == context.Space)
+                {
+                    _accelerationContext = _contextRevision;
+                }
+                if (!roleChanged && _angularVelocityContext == previous && _angularVelocitySpace == context.Space)
+                {
+                    _angularVelocityContext = _contextRevision;
+                }
+                ClearIncompatibleMotionHistory();
+                ResetPresentation();
             }
             if (!_contextInitialized || reinterpret)
             {
                 _positionContext = _contextRevision;
                 _rotationContext = _contextRevision;
+                _velocityContext = _contextRevision;
+                _accelerationContext = _contextRevision;
+                _angularVelocityContext = _contextRevision;
+                if (reinterpret)
+                {
+                    _positionSpace = context.Space;
+                    _sourceAttitudeSpace = context.Space;
+                    _velocitySpace = context.Space;
+                    _accelerationSpace = context.Space;
+                    _angularVelocitySpace = _motion != null && _motion.AngularVelocityIsWorld
+                        ? ReferenceSpace.Geographic : context.Space;
+                }
+                if (reinterpret && reset)
+                {
+                    ResetPoseHistory();
+                }
             }
             _contextInitialized = true;
         }
@@ -810,12 +903,12 @@ namespace Emas
             // After a reset, start the new history with the samples we still have.
             _history.ClearPosition();
             _history.ClearRotation();
-            if (PositionTime.HasValue)
+            if (HasInputPosition && PositionTime.HasValue)
             {
                 _history.AddPosition(Position, PositionTime.Value);
             }
 
-            if (RotationTime.HasValue)
+            if (HasInputRotation && RotationTime.HasValue)
             {
                 _history.AddRotation(Rotation, RotationTime.Value);
             }
@@ -840,7 +933,10 @@ namespace Emas
             EnsureComposition();
             // Check packet times first. Add only accepted samples with timestamps to playback history.
             long previousVersion = _data.PositionVersion;
-            if (!_data.SetPosition(position, sampleTime, _timeSource.ElapsedTime, _positionSpace != space))
+            bool compatible = HasInputPosition;
+            bool changedSpace = HasPosition && _positionSpace != space;
+            if (!_data.SetPosition(position, sampleTime, _timeSource.ElapsedTime,
+                changedSpace || _positionContext != _contextRevision))
             {
                 return;
             }
@@ -849,6 +945,17 @@ namespace Emas
             if (_data.PositionVersion != previousVersion)
             {
                 _positionContext = _contextRevision;
+            }
+            if (changedSpace && compatible)
+            {
+                ReferenceSpace attitudeSpace = _rotationSpace == RotationSpace.Source
+                    ? _sourceAttitudeSpace : ReferenceSpace.Geographic;
+                if (attitudeSpace != space)
+                {
+                    _rotationContext = _contextRevision - 1;
+                }
+                ClearIncompatibleMotionHistory();
+                ResetPresentation();
             }
             if (sampleTime.HasValue)
             {
@@ -870,6 +977,50 @@ namespace Emas
             else
             {
                 _history.ClearRotation();
+            }
+        }
+
+        private void StoreVelocity(Double3 velocity, Timestamp? sampleTime, ReferenceSpace space)
+        {
+            if (Motion.StoreVelocity(velocity, sampleTime, _velocityContext != _contextRevision || _velocitySpace != space))
+            {
+                _velocityContext = _contextRevision;
+                _velocitySpace = space;
+            }
+        }
+
+        private void ClearIncompatibleMotionHistory()
+        {
+            if (!HasInputVelocity)
+            {
+                _history.ClearVelocity();
+            }
+            if (!HasInputAcceleration)
+            {
+                _history.ClearAcceleration();
+            }
+            if (!HasInputAngularVelocity)
+            {
+                _history.ClearAngularVelocity();
+            }
+        }
+
+        private void StoreAcceleration(Double3 acceleration, Timestamp? sampleTime, ReferenceSpace space)
+        {
+            if (Motion.StoreAcceleration(acceleration, sampleTime, _accelerationContext != _contextRevision || _accelerationSpace != space))
+            {
+                _accelerationContext = _contextRevision;
+                _accelerationSpace = space;
+            }
+        }
+
+        private void StoreAngularVelocity(Double3 angularVelocity, bool world, Timestamp? sampleTime, ReferenceSpace space)
+        {
+            if (Motion.StoreAngularVelocity(angularVelocity, world, sampleTime,
+                _angularVelocityContext != _contextRevision || _angularVelocitySpace != space))
+            {
+                _angularVelocityContext = _contextRevision;
+                _angularVelocitySpace = space;
             }
         }
 

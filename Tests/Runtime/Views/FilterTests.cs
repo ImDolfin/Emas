@@ -10,8 +10,24 @@ namespace Emas.Tests
     /// <summary>Exercises the public observation-filter extension and its prediction boundary.</summary>
     public sealed class FilterTests
     {
+        /// <summary>Identifies the automatic processing-reset boundary exercised by a consumer scenario.</summary>
+        public enum ResetBoundary
+        {
+            /// <summary>Raw input leaves the presentation radius during projection.</summary>
+            Range,
+            /// <summary>The integrator explicitly restarts the SDK clock.</summary>
+            Clock,
+            /// <summary>A completion pass discovers a changed shared/local input role.</summary>
+            InputBasis,
+            /// <summary>A detector supplies new data after its input role changes.</summary>
+            InputBasisSetter
+        }
+
         private sealed class Detector : PresenceDetector
         {
+            /// <summary>Stores an application action for the next source update.</summary>
+            internal Action NextUpdate;
+
             internal Presence Report(string id)
             {
                 return Detect(id, new Kind("filtered"));
@@ -20,6 +36,14 @@ namespace Emas.Tests
             internal Ghost Publish(string id)
             {
                 return GetOrCreate<Ghost>(id, new Kind("filtered"));
+            }
+
+            /// <summary>Runs a queued SDK-style update callback once.</summary>
+            protected override void OnUpdate()
+            {
+                Action update = NextUpdate;
+                NextUpdate = null;
+                update?.Invoke();
             }
         }
 
@@ -295,12 +319,20 @@ namespace Emas.Tests
             Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
         }
 
-        /// <summary>A reset hook failure during projection or SDK clock reset leaves healthy entities running and lets other clocks reset.</summary>
-        /// <param name="resetClock">True to reset all SDK clocks; false to trigger a reset by leaving the presentation range.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void ResetFailure_IsolatesEntityAndCompletesOtherClockResets(bool resetClock)
+        /// <summary>Automatic reset-hook failures preserve the primary error and isolate the entity across range, clock and source-basis changes.</summary>
+        /// <param name="boundary">The automatic reset entry point.</param>
+        [TestCase(ResetBoundary.Range)]
+        [TestCase(ResetBoundary.Clock)]
+        [TestCase(ResetBoundary.InputBasis)]
+        [TestCase(ResetBoundary.InputBasisSetter)]
+        public void ResetFailure_IsolatesEntityAndCompletesOtherClockResets(ResetBoundary boundary)
         {
+            bool basisReset = boundary == ResetBoundary.InputBasis || boundary == ResetBoundary.InputBasisSetter;
+            Anchor anchor = _realm.GetOrCreateAnchor("filters", _source);
+            if (basisReset)
+            {
+                anchor.ReferenceFrame = new ReferenceFrame { Position = default(Double3) };
+            }
             Ghost bad = _source.Publish("bad reset");
             Spatial spatial = bad.gameObject.AddComponent<Spatial>();
             FailingFilter filter = bad.gameObject.AddComponent<FailingFilter>();
@@ -312,11 +344,26 @@ namespace Emas.Tests
             _realm.ReferenceFrame.MaxDistance = 5;
             _realm.Update();
 
+            int resetCalls = 0;
+            filter.Resetting = () => resetCalls++;
             filter.Fail = true;
-            if (resetClock)
+            if (boundary == ResetBoundary.Clock)
             {
                 ExpectedErrors.Verify(SpatialSetup.For(_realm).ResetTime, "Reset spatial processing.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
                 Assert.That(peer.PositionTime, Is.Null, "The failed reset must not skip later entities.");
+            }
+            else if (basisReset)
+            {
+                anchor.ReferenceFrame = null;
+                if (boundary == ResetBoundary.InputBasisSetter)
+                {
+                    _source.NextUpdate = () =>
+                    {
+                        spatial.SetCartesianPosition(new Double3(3, 0, 0), new Timestamp(11, 0));
+                        peer.SetCartesianPosition(new Double3(2, 0, 0), new Timestamp(11, 0));
+                    };
+                }
+                ExpectedErrors.Verify(_realm.Update, "Configure spatial input.*filter cleanup failed", "Clear trait bindings.*filter cleanup failed");
             }
             else
             {
@@ -330,8 +377,14 @@ namespace Emas.Tests
             Assert.That(bad.gameObject.activeSelf, Is.False);
             Assert.That(healthy.IsAvailable, Is.True);
             Assert.That(_realm.Query().Single(), Is.SameAs(healthy));
+            int completedResets = resetCalls;
             filter.Fail = false;
+            if (basisReset)
+            {
+                anchor.ReferenceFrame = new ReferenceFrame { Position = default(Double3) };
+            }
             _realm.Update();
+            Assert.That(resetCalls, Is.EqualTo(completedResets), "Failed roots must not retry application resets on later scope changes.");
             Assert.That(bad.IsAvailable, Is.False);
             Assert.That(bad.LastError, Is.Not.Null);
         }

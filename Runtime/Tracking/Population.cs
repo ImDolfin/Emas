@@ -1108,15 +1108,21 @@ namespace Emas
                 {
                     foreach (Trait trait in traits)
                     {
-                        bool processing = trait is Filter || trait is Extrapolation;
-                        if (trait == null || processing != (pass == 1))
+                        if (trait == null)
                         {
                             continue;
                         }
 
                         try
                         {
-                            trait.ClearBinding();
+                            if (pass == 0)
+                            {
+                                trait.ReleaseReader();
+                            }
+                            else
+                            {
+                                trait.ResetProcessing();
+                            }
                         }
                         catch (Exception exception)
                         {

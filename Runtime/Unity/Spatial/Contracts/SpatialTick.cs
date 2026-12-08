@@ -1,6 +1,6 @@
 namespace Emas
 {
-    /// <summary>Captures one aligned spatial clock tick before optional playback selection.</summary>
+    /// <summary>Copies source time and paired provider times for one presentation pass.</summary>
     public readonly struct SpatialTick
     {
         /// <summary>Gets the pass identity.</summary>
@@ -15,8 +15,9 @@ namespace Emas
         /// <value>The UTC sample paired with ElapsedTime.</value>
         public Timestamp UtcTime { get; }
 
-        /// <summary>Gets the aligned source time before deliberate buffering.</summary>
-        /// <value>The estimated SDK time, or null until timestamped input establishes a clock.</value>
+        /// <summary>Gets the source time represented by this capture.</summary>
+        /// <value>SpatialRuntime.Tick stores aligned SDK time. Playback strategies receive the target after shared lead,
+        /// before buffering. Null means timestamped input has not established a clock.</value>
         public Timestamp? SourceTime { get; }
 
         /// <summary>Creates a fixed clock capture.</summary>

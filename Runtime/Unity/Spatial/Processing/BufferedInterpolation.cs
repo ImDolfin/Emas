@@ -40,8 +40,8 @@ namespace Emas
         }
 
         /// <summary>Selects a past source timestamp while preserving the original aligned tick.</summary>
-        /// <param name="tick">The shared clock capture.</param>
-        /// <returns>The aligned source time minus Delay, or null before timed input.</returns>
+        /// <param name="tick">The target after shared prediction lead and before deliberate buffering.</param>
+        /// <returns>The pre-playback target minus Delay, or null before timed input.</returns>
         /// <exception cref="ArgumentOutOfRangeException">Serialized delay is invalid.</exception>
         public Timestamp? SelectTime(SpatialTick tick)
         {

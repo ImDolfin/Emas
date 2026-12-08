@@ -84,7 +84,8 @@ namespace Emas
         {
         }
 
-        internal override void ClearBinding()
+        /// <summary>Resets prediction after input readers have all been released.</summary>
+        internal override void ResetProcessing()
         {
             Reset();
         }

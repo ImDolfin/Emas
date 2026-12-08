@@ -97,7 +97,7 @@ namespace Emas
         }
 
         /// <summary>Releases the reader and invalidates unfinished reads before processing reset.</summary>
-        internal override void ClearBinding()
+        internal override void ReleaseReader()
         {
             _bindingVersion++;
             _read = null;

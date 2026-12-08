@@ -16,6 +16,12 @@ namespace Emas
         internal long PositionVersion { get; private set; }
         internal long RotationVersion { get; private set; }
 
+        /// <summary>Accepts one source position while preserving independent SDK timestamp ordering.</summary>
+        /// <param name="position">The finite source point.</param>
+        /// <param name="sampleTime">The SDK timestamp, or null for untimed input.</param>
+        /// <param name="receivedTime">Monotonic receipt seconds.</param>
+        /// <param name="representationChanged">Whether equal untimed coordinates have a new source interpretation.</param>
+        /// <returns>False for older or duplicate timed input.</returns>
         internal bool SetPosition(Double3 position, Timestamp? sampleTime, double receivedTime, bool representationChanged = false)
         {
             SpatialMath.ValidatePosition(position, nameof(position));

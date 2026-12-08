@@ -32,9 +32,21 @@ namespace Emas
             }
         }
 
+        /// <summary>Gets whether this trait has work in the input-reading phase.</summary>
+        /// <value>True unless the trait runs only during processing.</value>
         internal virtual bool NeedsRefresh => true;
 
+        /// <summary>Reads and applies current input before Ghost update and projection.</summary>
         internal abstract void Refresh();
-        internal abstract void ClearBinding();
+
+        /// <summary>Releases input delegates before any processor reset callback runs.</summary>
+        internal virtual void ReleaseReader()
+        {
+        }
+
+        /// <summary>Resets per-root processing after every trait's reader has been released.</summary>
+        internal virtual void ResetProcessing()
+        {
+        }
     }
 }

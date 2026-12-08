@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Separate clock alignment from shared prediction and optional buffered playback. Preserve compatible per-channel SDK data while excluding old coordinate bases from filters, motion estimation and prediction history. Release readers before processor resets through focused trait roles, collect unused source ports, and keep buffered live-tuning transitions within retained trajectory bounds.
 - Extract optional Realm and Anchor reference frames into independently registered spatial managers. Compose Anchor-local populations before the Realm projection, preserve mixed framed/unframed groups and double-precision origins, and add automatically registered scene frame components with runtime origin editing. Move shared timing and optional buffered playback to `SpatialSetup.For(realm)`, separate clock sources from geometric targets, and retain source-space processing before final world writes.
 - Add validated `RegisterKind<TGhost>` root definitions with declared unique root contracts. Freeze each root's prefab, type and effective initializer for its lifetime; refresh appearance mappings independently, and validate scene initializer requirements before detector startup.
 - Add typed weak-source readers through `Presence.Read` and `Bind`, shared packet/channel projections, explicit value/unchanged/unavailable outcomes, and retain/clear/unavailable policies. Release generation-owned caches before processing cleanup and reject stale results and errors after source replacement.

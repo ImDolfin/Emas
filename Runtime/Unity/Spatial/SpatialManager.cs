@@ -127,7 +127,7 @@ namespace Emas
             {
                 if (source.Context.Basis != SpatialInputBasis.FrameLocal || source.Context.FrameId != Id
                     || source.Context.Space != ReferenceSpace.Cartesian
-                    || source.RotationSpace != RotationSpace.Source)
+                    || (source.HasRotation && source.RotationSpace != RotationSpace.Source))
                 {
                     return default(SpatialSource);
                 }

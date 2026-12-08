@@ -24,6 +24,8 @@ namespace Emas
         private double _rotationReceivedTime;
         private double _positionOffset;
         private double _rotationOffset;
+        private double _positionMinimumOffset;
+        private double _rotationMinimumOffset;
 
         internal Double3 Position => _position;
         internal Double3 Observation => _observation;
@@ -71,10 +73,10 @@ namespace Emas
                 prediction = new Prediction(position, rotation);
             }
 
-            bool hasPosition = processor != null ? processor.Input.HasPosition : spatial.HasPosition;
-            bool hasRotation = processor != null ? processor.Input.HasRotation : spatial.HasRotation;
-            Timestamp? positionTime = !spatial.HasPosition && processor != null ? processor.Input.PositionTime : spatial.PositionTime;
-            Timestamp? rotationTime = !spatial.HasRotation && processor != null ? processor.Input.RotationTime : spatial.RotationTime;
+            bool hasPosition = processor != null ? processor.Input.HasPosition : spatial.HasInputPosition;
+            bool hasRotation = processor != null ? processor.Input.HasRotation : spatial.HasInputRotation;
+            Timestamp? positionTime = !spatial.HasInputPosition && processor != null ? processor.Input.PositionTime : spatial.PositionTime;
+            Timestamp? rotationTime = !spatial.HasInputRotation && processor != null ? processor.Input.RotationTime : spatial.RotationTime;
             double positionReceivedTime = processor != null ? processor.Input.PositionReceivedTime : spatial.PositionReceivedTime;
             double rotationReceivedTime = processor != null ? processor.Input.RotationReceivedTime : spatial.RotationReceivedTime;
             PresentationPose current = new PresentationPose(prediction.Position, prediction.Rotation);
@@ -86,10 +88,10 @@ namespace Emas
                 {
                     double positionStep = TargetStep(positionTime,
                         _positionTime, positionReceivedTime, _positionReceivedTime,
-                        _positionOffset, elapsed, _tuning.Settings.MaximumExtrapolation);
+                        _positionOffset, elapsed, _positionMinimumOffset, _tuning.Settings.MaximumExtrapolation);
                     double rotationStep = TargetStep(rotationTime,
                         _rotationTime, rotationReceivedTime, _rotationReceivedTime,
-                        _rotationOffset, elapsed, _tuning.Settings.MaximumExtrapolation);
+                        _rotationOffset, elapsed, _rotationMinimumOffset, _tuning.Settings.MaximumExtrapolation);
                     // Live configuration edits blend from a cached trajectory. They never run
                     // filters or either strategy again and never feed this offset into observations.
                     previous = new PresentationPose(_target.Position + _velocity * positionStep,
@@ -107,6 +109,9 @@ namespace Emas
             _angularVelocity = processor != null ? processor.Trajectory.AngularVelocity : prediction.AngularVelocity;
             _positionOffset = processor != null ? processor.PositionOffset : 0;
             _rotationOffset = processor != null ? processor.RotationOffset : 0;
+            PoseHistory history = processor != null ? processor.Input.History : spatial.History;
+            _positionMinimumOffset = MinimumOffset(positionTime, history.OldestPositionTime);
+            _rotationMinimumOffset = MinimumOffset(rotationTime, history.OldestRotationTime);
             _positionTime = positionTime;
             _rotationTime = rotationTime;
             _positionReceivedTime = positionReceivedTime;
@@ -127,8 +132,8 @@ namespace Emas
             _position = spatial.Position;
             _observation = spatial.Position;
             _rotation = spatial.Rotation;
-            _hasPosition = spatial.HasPosition;
-            _hasRotation = spatial.HasRotation;
+            _hasPosition = spatial.HasInputPosition;
+            _hasRotation = spatial.HasInputRotation;
             _hasPose = true;
         }
 
@@ -155,11 +160,18 @@ namespace Emas
         }
 
         private static double TargetStep(Timestamp? sampleTime, Timestamp? previousSampleTime,
-            double receivedTime, double previousReceivedTime, double offset, double elapsed, double limit)
+            double receivedTime, double previousReceivedTime, double offset, double elapsed, double minimum, double limit)
         {
             double sourceAdvance = sampleTime.HasValue && previousSampleTime.HasValue
                 ? sampleTime.Value.ElapsedSince(previousSampleTime.Value) : receivedTime - previousReceivedTime;
-            return sourceAdvance + Math.Min(offset + elapsed - sourceAdvance, limit) - Math.Min(offset, limit);
+            // Buffered targets before the oldest observation remain held, just like targets beyond the prediction cap.
+            return sourceAdvance + Math.Min(Math.Max(offset + elapsed - sourceAdvance, minimum - sourceAdvance), limit)
+                - Math.Min(Math.Max(offset, minimum), limit);
+        }
+
+        private static double MinimumOffset(Timestamp? sampleTime, Timestamp? oldestTime)
+        {
+            return sampleTime.HasValue && oldestTime.HasValue ? oldestTime.Value.ElapsedSince(sampleTime.Value) : 0;
         }
     }
 }

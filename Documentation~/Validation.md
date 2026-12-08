@@ -65,7 +65,15 @@ Spatial input coverage checks independent coordinate origins and timestamps, dat
 
 Custom strategy coverage checks one full-pose Predict call per eligible Ghost per Realm projection, independent channel sampling times, filtered pose/motion input and one full-pose result, coherent context capture and live edits without old-strategy reevaluation. Attached, distant and disabled roots retain their prediction bypass contracts.
 
-Shared-clock coverage checks calibrated median packet-age diagnostics, cached reads, clock-mode/reset/disposal boundaries, and live fallback edits. Manual-mode coverage switches the whole Realm through lower and higher receipt-based intervals, restores automatic timing at zero or disable, samples newer peers from history and retains independent prediction caps.
+Shared-clock coverage checks calibrated packet ages, independent clock sources, one aligned tick before lead/playback,
+cached reads, reset/disposal boundaries and extreme epochs. Explicit timing coverage switches shared intervals,
+restores automatic timing at zero, samples newer peers from history and retains independent prediction caps.
+
+Frame composition coverage checks mixed local/shared populations, independent origins, same-origin cancellation,
+double-precision composition, scene-parent compensation, attachments, held origins and automatic component registration.
+Processing coverage separates reader release from estimator reset, excludes incompatible pose/motion history after a
+basis change, preserves history across origin/axis edits, releases unused source ports and bounds cached live-tuning
+trajectories when playback precedes the oldest retained sample.
 
 | Area | Contracts |
 | --- | --- |
