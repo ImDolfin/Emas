@@ -7,7 +7,7 @@ namespace Emas
 {
     /// <summary>Owns frame managers and evaluates source poses before committing composed output.</summary>
     /// <remarks>All registration, processing and disposal require Unity's main thread.</remarks>
-    public sealed class SpatialRuntime : IDisposable
+    public sealed partial class SpatialRuntime : IDisposable
     {
         private sealed class SourceComparer : IEqualityComparer<ISpatialSource>
         {
@@ -136,6 +136,7 @@ namespace Emas
         private bool _resettingTime;
         private bool _disposed;
         private double? _processingDistance;
+        private Action _updateHandler;
 
         /// <summary>Gets the timing policy independent of geometric frame selection.</summary>
         /// <value>Clock alignment and optional shared playback selection.</value>
@@ -150,7 +151,10 @@ namespace Emas
 
         /// <summary>Gets calibrated median packet creation age for an independent Unix clock source.</summary>
         /// <value>Signed receipt-age seconds, or null without an aligned Unix clock reference.</value>
-        public double? EstimatedPacketAge => _disposed ? (double?)null : _clock.EstimatedPacketAge;
+        public double? EstimatedPacketAge
+        {
+            get; private set;
+        }
 
         /// <summary>Gets the most recent aligned clock tick before optional buffering.</summary>
         /// <value>The immutable clock sample used by the last pass.</value>
@@ -311,6 +315,11 @@ namespace Emas
             {
                 throw new InvalidOperationException("Spatial updates cannot be reentrant.");
             }
+            if (_updateHandler != null)
+            {
+                _updateHandler();
+                return;
+            }
             CompletePass(_timeSource.ElapsedTime, _timeSource.UtcTime);
         }
 
@@ -337,6 +346,8 @@ namespace Emas
                 return;
             }
             _disposed = true;
+            CancelCycle();
+            _updateHandler = null;
             foreach (SpatialManager manager in _definitions.Values)
             {
                 manager.Active = false;
@@ -355,11 +366,14 @@ namespace Emas
             _outer = null;
             _requestedOuter = null;
             _clock.Reset();
+            _capturedGraph = null;
+            _appliedGraph = null;
             Timing.ClockReference = null;
             Timing.Playback = null;
             Tick = default(SpatialTick);
             _evaluation = default(SpatialEvaluation);
             ProjectedTime = null;
+            EstimatedPacketAge = null;
         }
 
         /// <summary>Registers a source and its guarded output adapter.</summary>
@@ -452,36 +466,8 @@ namespace Emas
             _updating = true;
             try
             {
-                _tick++;
-                _results.Clear();
-                _writes.Clear();
-                _referenced.Clear();
-                _currentInputs.Clear();
-                List<SpatialManager> managers = _passManagers;
-                managers.AddRange(_managers.Values);
-                foreach (SpatialManager manager in managers)
-                {
-                    manager.CaptureSettings();
-                    if (manager.Source != null)
-                    {
-                        _referenced.Add(manager.Source);
-                    }
-                }
-                if (Timing.ClockReference != null)
-                {
-                    _referenced.Add(Timing.ClockReference);
-                }
-                _passInputs.AddRange(_inputs);
-                foreach (InputRegistration input in _passInputs)
-                {
-                    if (input.Active)
-                    {
-                        input.Capture = CaptureFor(input.Source);
-                        _currentInputs[input.Source] = input;
-                    }
-                }
-                HashSet<ISpatialSource> sources = CollectSources(managers, _passSources);
-                foreach (ISpatialSource source in sources)
+                InitializePass();
+                foreach (ISpatialSource source in _passSources)
                 {
                     Observe(source);
                 }
@@ -489,124 +475,15 @@ namespace Emas
                 {
                     return;
                 }
-                CaptureClock(elapsedTime, utcTime);
-                foreach (ISpatialSource source in _referenced)
+                CaptureClock(elapsedTime, utcTime, Timing.ClockReference);
+                if (PrepareFrames())
                 {
-                    Sample(source, true);
-                    if (_disposed)
-                    {
-                        return;
-                    }
-                }
-                if (_disposed)
-                {
-                    return;
-                }
-                foreach (SpatialManager manager in managers)
-                {
-                    if (manager.Active)
-                    {
-                        SpatialSource sampled = manager.Source != null ? Sample(manager.Source, true) : default(SpatialSource);
-                        InputRegistration sourceInput;
-                        if (manager.Source != null && _currentInputs.TryGetValue(manager.Source, out sourceInput)
-                            && sourceInput.Output.AttachmentParent != null)
-                        {
-                            sampled = sampled.WithAvailability(false);
-                        }
-                        try
-                        {
-                            manager.Resolve(sampled);
-                        }
-                        catch (Exception exception)
-                        {
-                            manager.Resolve(default(SpatialSource));
-                            if (manager.Source != null)
-                            {
-                                Report(manager.Source, exception, ResolveReferenceOperation);
-                            }
-                        }
-                    }
-                }
-                _passInputs.Clear();
-                _passInputs.AddRange(_currentInputs.Values);
-                foreach (InputRegistration input in _passInputs)
-                {
-                    Sample(input.Source, false, input.Capture);
-                }
-                foreach (InputRegistration input in _passInputs)
-                {
-                    InputRegistration current;
-                    SourceCapture capture = input.Capture;
-                    if (input.Active && capture != null && capture.Tick == _tick && capture.HasSample
-                        && input.Output.AttachmentParent == null
-                        && _currentInputs.TryGetValue(input.Source, out current) && ReferenceEquals(current, input))
-                    {
-                        _results[input.Source] = Compose(capture.Sampled);
-                    }
-                    else
-                    {
-                        ResolveChain(input.Source);
-                    }
-                }
-                if (_disposed)
-                {
-                    return;
-                }
-                foreach (KeyValuePair<ISpatialSource, InputRegistration> item in _currentInputs)
-                {
-                    SpatialResult result;
-                    if (item.Value.Active && _results.TryGetValue(item.Key, out result))
-                    {
-                        _writes.Add(new PendingOutput(item.Value.Output, result));
-                    }
-                }
-                QueueGroups();
-                // Ordinary sibling roots are already ordered. Sort only when a shallower output follows one.
-                if (!WritesAreOrdered())
-                {
-                    _writes.Sort(_compareOutputs);
-                }
-                foreach (PendingOutput write in _writes)
-                {
-                    if (_disposed)
-                    {
-                        break;
-                    }
-                    if (write.Output.IsCurrent(write.Result.SourceVersion))
-                    {
-                        try
-                        {
-                            write.Output.Apply(write.Result);
-                        }
-                        catch (Exception exception)
-                        {
-                            write.Output.ProcessingFailed(exception, ApplyOutputOperation);
-                        }
-                    }
-                    if (_disposed)
-                    {
-                        return;
-                    }
-                }
-                _passKeys.Clear();
-                _passKeys.AddRange(_sources.Keys);
-                foreach (ISpatialSource source in _passKeys)
-                {
-                    if (!sources.Contains(source))
-                    {
-                        _sources.Remove(source);
-                    }
+                    CompletePreparedPass();
                 }
             }
             finally
             {
-                _passManagers.Clear();
-                _passInputs.Clear();
-                _passKeys.Clear();
-                _passSources.Clear();
-                _chain.Clear();
-                _visiting.Clear();
-                _updating = false;
+                EndPass();
             }
         }
 
@@ -664,9 +541,9 @@ namespace Emas
             return true;
         }
 
-        private void CaptureClock(double elapsedTime, Timestamp utcTime)
+        private void CaptureClock(double elapsedTime, Timestamp utcTime, ISpatialSource reference,
+            bool alignOnlyWithReference = false)
         {
-            ISpatialSource reference = Timing.ClockReference;
             _clock.SetReference(reference, Timing.ClockMode, Timing.ClockOffset);
             SpatialSource raw = reference != null ? Observe(reference) : default(SpatialSource);
             if (reference != null && !ParticipatesInClock(reference))
@@ -678,7 +555,7 @@ namespace Emas
             {
                 _clock.ObserveReference(sample.Value, received, elapsedTime, utcTime);
             }
-            if (!_clock.HasUnixClock)
+            if (!alignOnlyWithReference && !_clock.HasUnixClock)
             {
                 foreach (KeyValuePair<ISpatialSource, SourceCapture> item in _sources)
                 {
@@ -697,6 +574,7 @@ namespace Emas
                 }
             }
             _clock.Capture(elapsedTime);
+            EstimatedPacketAge = _clock.EstimatedPacketAge;
             Tick = new SpatialTick(_tick, elapsedTime, utcTime, _clock.ProjectedTime);
             Timestamp? target = Tick.SourceTime;
             double forwardTime = 0;
@@ -747,7 +625,7 @@ namespace Emas
 
         private SpatialSource Observe(ISpatialSource source, SourceCapture capture = null)
         {
-            if (_disposed)
+            if (_disposed || (_cycleIsReady != null && !_cycleIsReady(source)))
             {
                 return default(SpatialSource);
             }
@@ -772,7 +650,7 @@ namespace Emas
 
         private SpatialSource Sample(ISpatialSource source, bool forceProcessing, SourceCapture capture = null)
         {
-            if (_disposed)
+            if (_disposed || (_cycleIsReady != null && !_cycleIsReady(source)))
             {
                 return default(SpatialSource);
             }
@@ -980,7 +858,8 @@ namespace Emas
             }
         }
 
-        private HashSet<ISpatialSource> CollectSources(List<SpatialManager> managers, HashSet<ISpatialSource> sources)
+        private HashSet<ISpatialSource> CollectSources(List<SpatialManager> managers, HashSet<ISpatialSource> sources,
+            bool useLiveDefinitions = false)
         {
             sources.Clear();
             foreach (InputRegistration input in _inputs)
@@ -992,13 +871,14 @@ namespace Emas
             }
             foreach (SpatialManager manager in managers)
             {
-                if (manager.Active)
+                if (!manager.Active)
                 {
-                    manager.CaptureSettings();
-                    if (manager.Source != null)
-                    {
-                        sources.Add(manager.Source);
-                    }
+                    continue;
+                }
+                ISpatialSource source = useLiveDefinitions && manager.Frame != null ? manager.Frame.Source : manager.Source;
+                if (source != null)
+                {
+                    sources.Add(source);
                 }
             }
             if (Timing.ClockReference != null)
@@ -1066,10 +946,12 @@ namespace Emas
             _resettingTime = true;
             try
             {
+                _resetRevision++;
                 _clock.Reset();
                 ProjectedTime = null;
+                EstimatedPacketAge = null;
                 HashSet<ISpatialSource> sources = CollectSources(new List<SpatialManager>(_managers.Values),
-                    new HashSet<ISpatialSource>(Comparer));
+                    new HashSet<ISpatialSource>(Comparer), useLiveDefinitions: true);
                 foreach (ISpatialSource source in sources)
                 {
                     try

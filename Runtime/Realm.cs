@@ -65,6 +65,8 @@ namespace Emas
         private static readonly ProfilerMarker QueriesMarker = new ProfilerMarker("Emas.Queries");
         private readonly Dictionary<string, Anchor> _anchors = new Dictionary<string, Anchor>();
         private readonly List<Anchor> _updateAnchors = new List<Anchor>();
+        private readonly List<Record> _entityCycleRecords = new List<Record>();
+        private readonly List<Key> _spatialPriorityKeys = new List<Key>();
         private readonly IdentityMap _identities = new IdentityMap();
         private readonly ManifestationBlueprintRegistry _blueprints = new ManifestationBlueprintRegistry();
         private readonly Subscriptions _subscriptions;
@@ -556,13 +558,14 @@ namespace Emas
         }
 
         /// <summary>
-        /// Applies a bounded source batch, refreshes traits and Ghost behavior, projects spatial poses, then finalizes
-        /// availability, views and queries.
+        /// Applies a bounded source batch, publishes trait input, accepts completed spatial results and runs Ghost behavior.
         /// </summary>
         /// <remarks>
         /// Processes at most 256 queued actions present at update entry, then ticks attached detectors.
         /// Newly queued actions wait for a later update. Expiry runs after publications, and all trait reads finish
-        /// before Ghost.OnUpdate hooks and spatial projection. Availability and views finalize before query notifications.
+        /// before spatial input publication and frame-based Ghost.OnUpdate hooks. Built-in spatial processing runs
+        /// asynchronously; hooks see the latest completed pose and their Spatial writes enter the next input cycle.
+        /// Availability and views finalize before query notifications. Custom processing callbacks run on the main thread.
         /// A disposed realm does nothing.
         /// </remarks>
         /// <exception cref="InvalidOperationException">
@@ -670,6 +673,24 @@ namespace Emas
             _referenceFrame = null;
         }
 
+        /// <summary>Collects already computed spatial output before ordinary Unity LateUpdate callbacks.</summary>
+        internal void CollectCompletedSpatial()
+        {
+            if (_disposed || _updating || _sourceDepth > 0 || _finalizing || _population.IsInvokingEntityCallback)
+            {
+                return;
+            }
+            _finalizing = true;
+            try
+            {
+                SpatialSetup.CollectCompleted(this);
+            }
+            finally
+            {
+                _finalizing = false;
+            }
+        }
+
         internal void ThrowIfDisposed()
         {
             if (_disposed)
@@ -730,6 +751,17 @@ namespace Emas
             }
             root = new TrackedRoot(this, record);
             return true;
+        }
+
+        /// <summary>Copies current tracking membership for an explicit spatial update.</summary>
+        /// <param name="roots">The composition-owned list replaced with current entries.</param>
+        internal void CopyTrackedRoots(List<TrackedRoot> roots)
+        {
+            roots.Clear();
+            foreach (Record record in _identities.Snapshot())
+            {
+                roots.Add(new TrackedRoot(this, record));
+            }
         }
 
         internal List<IGhost> Evaluate(Query query)
@@ -1205,24 +1237,21 @@ namespace Emas
             _finalizing = true;
             try
             {
-                IReadOnlyList<Record> records = _identities.Snapshot();
+                IReadOnlyList<Record> records = OrderEntityCycle();
                 NotifyPhase(RealmPhase.BeforeData, records);
-                // Work on one copy of the root list. New roots wait for the next pass.
-                // Read all traits before any Ghost.OnUpdate can use another root's data.
-                using (TraitsMarker.Auto())
+                try
                 {
-                    _population.RefreshTraits(records, onlyOwner);
-                }
-                if (updateGhosts)
-                {
-                    using (GhostsMarker.Auto())
+                    for (int index = 0; index < records.Count && !_disposed; index++)
                     {
-                        _population.UpdateGhosts(records);
+                        Record record = records[index];
+                        using (TraitsMarker.Auto())
+                        {
+                            _population.RefreshEntity(record, onlyOwner, updateGhosts);
+                        }
+                        NotifyPhase(RealmPhase.EntityReady, Array.Empty<Record>(), record, true);
                     }
                 }
-
-                // Place roots using their finished data before activating roots or views.
-                using (ProjectionMarker.Auto())
+                finally
                 {
                     NotifyPhase(RealmPhase.DataReady, records);
                 }
@@ -1246,8 +1275,33 @@ namespace Emas
             }
             finally
             {
+                _entityCycleRecords.Clear();
+                _spatialPriorityKeys.Clear();
                 _finalizing = false;
             }
+        }
+
+        private IReadOnlyList<Record> OrderEntityCycle()
+        {
+            _entityCycleRecords.Clear();
+            _entityCycleRecords.AddRange(_identities.Snapshot());
+            SpatialSetup.CopyPriorityKeys(this, _spatialPriorityKeys);
+            int next = 0;
+            foreach (Key key in _spatialPriorityKeys)
+            {
+                for (int index = next; index < _entityCycleRecords.Count; index++)
+                {
+                    if (!_entityCycleRecords[index].Key.Equals(key))
+                    {
+                        continue;
+                    }
+                    Record record = _entityCycleRecords[index];
+                    _entityCycleRecords.RemoveAt(index);
+                    _entityCycleRecords.Insert(next++, record);
+                    break;
+                }
+            }
+            return _entityCycleRecords;
         }
     }
 }

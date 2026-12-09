@@ -108,6 +108,7 @@ namespace Emas.Tests
         [Test]
         public void Observe_ReportsVariantMembershipChanges()
         {
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             Variant red = new Variant("red");
             TestGhost root = _source.Publish("one", red, "selected");
             Spatial spatial = root.gameObject.AddComponent<Spatial>();

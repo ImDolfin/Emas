@@ -123,6 +123,7 @@ namespace Emas.Tests
         {
             _time = new TimeSource();
             _realm = new Realm(_time);
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
         }
 
         /// <summary>Releases tracking and temporary scene parents.</summary>
@@ -261,7 +262,7 @@ namespace Emas.Tests
             SpatialRuntime runtime = SpatialSetup.For(_realm);
             runtime.Timing.ClockReference = reference;
             runtime.Timing.ClockMode = TimestampClock.Simulation;
-            runtime.Timing.Playback = new BufferedInterpolation { Delay = 0.5f };
+            runtime.Timing.Playback = new SynchronousPlayback(0.5f);
             Ghost origin = sources.Arrive("reference");
             Ghost a = grouped.Arrive("a");
             Ghost b = direct.Arrive("b");

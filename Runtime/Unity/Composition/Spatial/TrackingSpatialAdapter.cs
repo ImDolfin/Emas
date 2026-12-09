@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Emas
 {
     /// <summary>Translates locally owned tracking state into spatial source and output contracts.</summary>
-    internal sealed class TrackingSpatialAdapter : IDisposable
+    internal sealed partial class TrackingSpatialAdapter : IDisposable
     {
         private sealed class Entry
         {
@@ -15,6 +15,28 @@ namespace Emas
             internal readonly Spatial Spatial;
             /// <summary>Stores the generation-specific input registration.</summary>
             internal readonly IDisposable Registration;
+            /// <summary>Stores the main-thread scene output adapter.</summary>
+            internal readonly TrackingSpatialOutput Output;
+            /// <summary>Stores the component lifetime used to reject late output.</summary>
+            internal readonly long Lifetime;
+            /// <summary>Stores the newest captured reset and configuration revision.</summary>
+            internal long ControlRevision;
+            /// <summary>Stores the last applied computed result identifier.</summary>
+            internal long AppliedSequence;
+            /// <summary>Stores the graph configuration owning cached visibility.</summary>
+            internal long CompletedGraphRevision;
+            /// <summary>Stores the clock reset owning cached visibility.</summary>
+            internal long CompletedResetRevision;
+            /// <summary>Stores the source ownership owning cached visibility.</summary>
+            internal long CompletedVersion;
+            /// <summary>Stores the processing settings owning cached visibility.</summary>
+            internal long CompletedControlRevision;
+            /// <summary>Stores the attachment source used by the applied result.</summary>
+            internal long CompletedParentId;
+            /// <summary>Stores the completed dependency snapshot owning cached visibility.</summary>
+            internal long CompletedSequence;
+            /// <summary>Stores completed presentation for newly activated views.</summary>
+            internal SpatialResult? CompletedResult;
             private readonly TrackedRoot.Callback<SpatialEvaluation, SpatialSource> _prepare;
             private readonly TrackingSpatialAdapter _owner;
             private readonly Anchor _anchor;
@@ -35,6 +57,8 @@ namespace Emas
                 Root = root;
                 Spatial = spatial;
                 Registration = registration;
+                Output = new TrackingSpatialOutput(root, spatial, owner.Source, owner.SceneParent);
+                Lifetime = ++owner._nextLifetime;
                 _prepare = Prepare;
                 _owner = owner;
                 _anchor = root.Root.Anchor;
@@ -50,6 +74,7 @@ namespace Emas
                 _outerRegistration = _owner._outer;
                 _owner._anchorFrames.TryGetValue(_anchor, out _localRegistration);
                 Spatial.SetCompositionGuard(_contextIsCurrent);
+                Spatial.SetDeferredProcessing(true);
             }
 
             /// <summary>Checks whether the same live registrations still provide these input defaults.</summary>
@@ -113,6 +138,9 @@ namespace Emas
             private readonly WeakReference<TrackingSpatialAdapter> _owner;
             private readonly Key _key;
 
+            /// <summary>Gets the tracked identity resolved by this source port.</summary>
+            internal Key Key => _key;
+
             /// <summary>Creates a weak, stable resolver for a tracking identity.</summary>
             /// <param name="owner">The locally composed tracking adapter.</param>
             /// <param name="key">The source identity, which may appear later.</param>
@@ -175,6 +203,14 @@ namespace Emas
                     out ignored, ResetProcessingOperation);
             }
 
+            /// <summary>Checks whether this port belongs to the current composition.</summary>
+            /// <param name="owner">The composition capturing source identities.</param>
+            /// <returns>True when the same live owner created this port.</returns>
+            internal bool IsOwnedBy(TrackingSpatialAdapter owner)
+            {
+                return _owner.TryGetTarget(out TrackingSpatialAdapter current) && ReferenceEquals(current, owner);
+            }
+
             private static bool Reset(Ghost root, in (Entry Entry, SpatialResetReason Reason, double Time) state)
             {
                 if (state.Reason == SpatialResetReason.Clock)
@@ -192,6 +228,7 @@ namespace Emas
         private const string PrepareSourceOperation = "Prepare spatial source";
         private const string ResetProcessingOperation = "Reset spatial processing";
         private const string ConfigureInputOperation = "Configure spatial input";
+        private const string ApplyOutputOperation = "Apply spatial output";
 
         private readonly Realm _realm;
         private readonly ITimeSource _timeSource;
@@ -229,6 +266,10 @@ namespace Emas
             Runtime = new SpatialRuntime(timeSource);
             _observePose = ProjectObservation;
             _bindInput = ConfigureInput;
+            _sourceNumber = SourceNumber;
+            _sourceNumberAfterFailures = SourceNumberAfterFailures;
+            _allocateSourceIdentity = NewSourceIdentity;
+            Runtime.SetUpdateHandler(CompleteDirect);
             _phase = realm.RegisterPhase(Complete);
         }
 
@@ -355,6 +396,8 @@ namespace Emas
                 return;
             }
             _disposed = true;
+            _worker.Dispose();
+            SealEntityCycle();
             _phase.Dispose();
             foreach (Entry entry in _entries.Values)
             {
@@ -365,6 +408,15 @@ namespace Emas
                 }
             }
             _entries.Clear();
+            _completedDependencies.Clear();
+            _completedFailures.Clear();
+            _reportedFailures.Clear();
+            _capturedEntries.Clear();
+            _capturedSources.Clear();
+            _groupOutputs.Clear();
+            _directRoots.Clear();
+            _validationRoots.Clear();
+            _currentGraph = null;
             _trackedRoots.Clear();
             _sources.Clear();
             _deadSources.Clear();
@@ -387,9 +439,20 @@ namespace Emas
             {
                 return;
             }
+            if (context.Phase == RealmPhase.EntityReady)
+            {
+                PublishEntity(context.Requested);
+                return;
+            }
+            if (context.Phase == RealmPhase.DataReady)
+            {
+                SealEntityCycle();
+                CollectCompleted(waitForCycle: false);
+                return;
+            }
             if (context.Phase == RealmPhase.ActivationComplete)
             {
-                Runtime.RefreshVisibility();
+                RefreshCompletedVisibility();
                 return;
             }
             IReadOnlyList<TrackedRoot> previousRoots = _phaseRoots;
@@ -400,13 +463,18 @@ namespace Emas
             {
                 SynchronizeFrames();
                 SynchronizeInputs(context.Roots);
-                if (context.Phase == RealmPhase.DataReady)
+                if (context.Phase == RealmPhase.BeforeData)
                 {
-                    Runtime.CompletePass(context.ElapsedTime, context.UtcTime);
+                    CollectCompleted(waitForCycle: false);
+                    BeginEntityCycle(context.Roots);
                 }
                 else if (context.Phase == RealmPhase.ViewRequested && context.Requested.Root != null)
                 {
-                    Runtime.RefreshOutput(Source(context.Requested.Root.Key), context.UseCaptured);
+                    if (!context.UseCaptured)
+                    {
+                        CompleteProcessing(context.ElapsedTime, context.UtcTime);
+                    }
+                    RefreshCompletedVisibility();
                 }
             }
             finally
@@ -547,12 +615,13 @@ namespace Emas
 
         private Pose? SceneParent(Key key)
         {
-            if (!_rootLookupReady && _phaseRoots != null)
+            IReadOnlyList<TrackedRoot> roots = _producerWork != null ? _cycleRoots : _phaseRoots;
+            if (!_rootLookupReady && roots != null)
             {
                 // Most populations have no attachments. Build the captured parent lookup only on demand.
-                for (int index = 0; index < _phaseRoots.Count; index++)
+                for (int index = 0; index < roots.Count; index++)
                 {
-                    TrackedRoot captured = _phaseRoots[index];
+                    TrackedRoot captured = roots[index];
                     if (captured.Root != null)
                     {
                         _trackedRoots[captured.Root.Key] = captured;

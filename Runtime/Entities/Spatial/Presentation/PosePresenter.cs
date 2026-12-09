@@ -35,17 +35,17 @@ namespace Emas
         internal bool HasRotation => _hasRotation;
 
         internal void Prepare(
-            Spatial spatial, in SpatialEvaluation clock, double timestamp, float interpolationDelay, CoordinateSystem sourceAxes)
+            SpatialProcessingState spatial, in SpatialEvaluation clock, double timestamp, float interpolationDelay,
+            CoordinateSystem sourceAxes)
         {
-            Extrapolation extrapolation = spatial.Extrapolation;
-            MotionProcessor processor = extrapolation != null || spatial.HasFilters ? spatial.Processor : null;
+            MotionProcessor processor = spatial.HasProcessing ? spatial.Processor : null;
             if (processor != null)
             {
                 // All observation filters finish before contexts or prediction history are read.
-                processor.Prepare(spatial, timestamp, sourceAxes);
+                processor.Prepare(timestamp, sourceAxes);
             }
 
-            PresentationSettings settings = new PresentationSettings(extrapolation,
+            PresentationSettings settings = spatial.GetSettings(
                 processor != null ? processor.Input.Signature : 0, interpolationDelay);
             Prediction prediction;
             if (processor != null)
@@ -137,7 +137,7 @@ namespace Emas
             _hasPose = true;
         }
 
-        internal void Observe(Spatial spatial)
+        internal void Observe(SpatialProcessingState spatial)
         {
             _position = spatial.Position;
             _observation = spatial.Position;

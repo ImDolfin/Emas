@@ -14,6 +14,26 @@ namespace Emas.Editor.Tests
     /// </summary>
     public sealed class InspectorTests
     {
+        private sealed class SynchronousPlayback : IPlaybackStrategy
+        {
+            private readonly IPlaybackStrategy _inner;
+
+            /// <summary>Wraps the current playback timing to select the synchronous spatial engine.</summary>
+            /// <param name="inner">The configured strategy to preserve, or null for direct source time.</param>
+            public SynchronousPlayback(IPlaybackStrategy inner)
+            {
+                _inner = inner;
+            }
+
+            /// <summary>Selects the presentation time used by the wrapped strategy.</summary>
+            /// <param name="tick">The shared pre-playback target capture.</param>
+            /// <returns>The wrapped selection, or source time when playback is null.</returns>
+            public Timestamp? SelectTime(SpatialTick tick)
+            {
+                return _inner == null ? tick.SourceTime : _inner.SelectTime(tick);
+            }
+        }
+
         private sealed class DiagnosticsProbe : PresenceDetector
         {
             internal int Updates;
@@ -133,8 +153,11 @@ namespace Emas.Editor.Tests
                         ObservedTime);
                 }
 
-                ObservedRotation = Edited.GetComponent<Spatial>().Rotation;
-                ObservedVelocity = Edited.GetComponent<Spatial>().Velocity;
+                var orientation = new ReferenceFrame { Space = ReferenceSpace.Geographic };
+                orientation.SetGeographicRotation(_headingDegrees, 0, 0);
+                ObservedRotation = orientation.Rotation;
+                double longitude = position.LongitudeDegrees * (Math.PI / 180d);
+                ObservedVelocity = new Double3(-Math.Sin(longitude) * 100, Math.Cos(longitude) * 100, 0);
             }
 
             internal Quaternion PredictedRotation(float horizon)
@@ -509,6 +532,7 @@ namespace Emas.Editor.Tests
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
             setup.StartRealm();
+            UseSynchronousProcessing(setup.Realm);
             setup.Realm.Update();
 
             IGhost ego;
@@ -523,6 +547,7 @@ namespace Emas.Editor.Tests
             ISpatialSource firstSource = setup.Realm.ReferenceFrame.Source;
             setup.StopRealm();
             setup.StartRealm();
+            UseSynchronousProcessing(setup.Realm);
             setup.Realm.Update();
             Assert.That(setup.Realm.ReferenceFrame.Source, Is.Not.SameAs(firstSource));
             Assert.That(setup.Realm.ReferenceFrame.Source,
@@ -557,6 +582,7 @@ namespace Emas.Editor.Tests
             setup.gameObject.SetActive(true);
             setup.StartRealm();
             Realm realm = setup.Realm;
+            UseSynchronousProcessing(realm);
             realm.Update();
 
             ReferenceFrame frame = realm.ReferenceFrame;
@@ -599,6 +625,7 @@ namespace Emas.Editor.Tests
             ISpatialSource runtimeOverride = frame.Source;
             setup.StopRealm();
             setup.StartRealm();
+            UseSynchronousProcessing(setup.Realm);
             setup.Realm.Update();
             // A runtime override is retained; its application chooses a source from the replacement Realm.
             Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(runtimeOverride));
@@ -823,6 +850,7 @@ namespace Emas.Editor.Tests
             yield return new EnterPlayMode();
             using (Realm realm = new Realm())
             {
+                UseSynchronousProcessing(realm);
                 LiveTuningDetector source = new LiveTuningDetector();
                 realm.ReferenceFrame = new ReferenceFrame
                 {
@@ -1572,12 +1600,22 @@ namespace Emas.Editor.Tests
 
         private static LocalProjection FrameProjection(Realm realm)
         {
+            UseSynchronousProcessing(realm);
             realm.Update();
             ProjectionContext context;
             Assert.That(SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out context), Is.True);
             return new LocalProjection(context.Local.HasPosition, context.Source.Position,
                 realm.ReferenceFrame.UnityPosition, context.Local.ToUnityRotation(Quaternion.identity),
                 context.Source.Context.Coordinates, realm.ReferenceFrame.MaxDistance, realm.ReferenceFrame.Space);
+        }
+
+        private static void UseSynchronousProcessing(Realm realm)
+        {
+            SpatialTiming timing = SpatialSetup.For(realm).Timing;
+            if (!(timing.Playback is SynchronousPlayback))
+            {
+                timing.Playback = new SynchronousPlayback(timing.Playback);
+            }
         }
 
         private RealmSetup CreateRealm()

@@ -86,6 +86,7 @@ namespace Emas.Tests
         {
             _time = new TimeSource();
             _realm = new Realm(_time);
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
         }
 
         /// <summary>Releases source and processing lifetimes.</summary>
@@ -280,7 +281,7 @@ namespace Emas.Tests
             SpatialRuntime runtime = SpatialSetup.For(_realm);
             runtime.Timing.ClockReference = SpatialSetup.Source(_realm, root.Key);
             runtime.Timing.ClockMode = TimestampClock.Simulation;
-            runtime.Timing.Playback = new BufferedInterpolation(2);
+            runtime.Timing.Playback = new SynchronousPlayback(2);
             Timestamp time = new Timestamp(1000, 0);
             spatial.SetCartesianPosition(new Double3(10, 0, 0), time);
             spatial.SetCartesianVelocity(new Double3(100, 0, 0), time);
@@ -289,7 +290,7 @@ namespace Emas.Tests
             _realm.Update();
             Assert.That(root.transform.position.x, Is.EqualTo(10).Within(0.001));
 
-            runtime.Timing.Playback = null;
+            runtime.Timing.Playback = new SynchronousPlayback();
             _time.ElapsedTime += 0.01;
             probe.Calls = 0;
             _realm.Update();

@@ -54,7 +54,7 @@ namespace Emas
         /// <param name="sourceCoordinates">The input's axis mapping.</param>
         /// <param name="time">Monotonic evaluation seconds.</param>
         /// <param name="deltaTime">Elapsed seconds since the previous filter evaluation.</param>
-        internal FilterContext(Spatial spatial, CoordinateSystem sourceCoordinates, double time, double deltaTime)
+        internal FilterContext(SpatialProcessingState spatial, CoordinateSystem sourceCoordinates, double time, double deltaTime)
         {
             SourceCoordinates = sourceCoordinates;
             Time = time;

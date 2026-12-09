@@ -88,6 +88,13 @@ Prediction-limit coverage checks the 7 ms minimum through API assignments, runti
 
 Spatial input coverage checks independent coordinate origins and timestamps, data supplied before prediction is added, retention after removing prediction, motion-assisted smoothing without Extrapolation, and attachment processing/clock bypass with clean recovery on Detach.
 
+Worker coverage checks per-entity trait and Ghost packet ordering, deferred result visibility, retained channels during input bursts,
+reference placement, reset/lower-timestamp recovery, replacement lifetimes and main-thread custom-strategy handoff.
+Deterministic spatial math scenarios use a custom pass-through playback strategy to exercise the same engine through
+its synchronous extension path. Worker scenarios yield Unity frames until their public completion condition holds.
+Late collection coverage checks current-cycle application after all script LateUpdate callbacks without additional input callbacks,
+and rejects results when prediction settings change between the normal update and late collection.
+
 Custom strategy coverage checks one full-pose Predict call per eligible Ghost per Realm projection, independent channel sampling times, filtered pose/motion input and one full-pose result, coherent context capture and live edits without old-strategy reevaluation. Attached, distant and disabled roots retain their prediction bypass contracts.
 
 Shared-clock coverage checks calibrated packet ages, independent clock sources, one aligned tick before lead/playback,

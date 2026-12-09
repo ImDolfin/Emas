@@ -1,0 +1,262 @@
+using System;
+using System.Collections;
+using System.Diagnostics;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.LowLevel;
+using UnityEngine.PlayerLoop;
+using UnityEngine.TestTools;
+
+namespace Emas.Tests
+{
+    /// <summary>Verifies completed spatial work is collected after the realm's Ghost phase.</summary>
+    public sealed class LateCollectionTests
+    {
+        private sealed class Detector : PresenceDetector
+        {
+            /// <summary>Counts source updates performed by Realm.Update.</summary>
+            internal int UpdateCount;
+
+            /// <summary>Publishes the test entity through the normal tracking contract.</summary>
+            /// <param name="id">The entity identity.</param>
+            /// <returns>The published pipeline Ghost.</returns>
+            internal PipelineGhost Publish(string id)
+            {
+                return GetOrCreate<PipelineGhost>(id, TestKind);
+            }
+
+            /// <summary>Counts normal source lifecycle updates.</summary>
+            protected override void OnUpdate()
+            {
+                UpdateCount++;
+            }
+        }
+
+        private sealed class SimulatedTimeSource : ITimeSource
+        {
+            /// <summary>Stores elapsed test time in seconds.</summary>
+            internal double Seconds;
+
+            /// <summary>Gets elapsed monotonic time.</summary>
+            /// <value>The manually advanced test time.</value>
+            public double ElapsedTime => Seconds;
+
+            /// <summary>Gets UTC time paired with the simulated clock.</summary>
+            /// <value>A stable epoch advanced with elapsed seconds.</value>
+            public Timestamp UtcTime => Timestamp.FromSeconds(1800000000 + Seconds);
+        }
+
+        private sealed class FrameDriver : MonoBehaviour
+        {
+            /// <summary>Stores the manually advanced Realm and source clock.</summary>
+            internal Realm Realm;
+            /// <summary>Stores the clock advanced before each input cycle.</summary>
+            internal SimulatedTimeSource Time;
+            /// <summary>Stores the tracked root observed at both presentation phases.</summary>
+            internal PipelineGhost Target;
+            /// <summary>Stores prediction settings replaced after capture, or null for unchanged settings.</summary>
+            internal Extrapolation ChangedPrediction;
+            /// <summary>Counts explicitly requested input cycles.</summary>
+            internal int UpdateCount;
+            /// <summary>Counts completed late observations.</summary>
+            internal int LateCount;
+            /// <summary>Counts late observations with output from the current input cycle.</summary>
+            internal int FreshCount;
+            /// <summary>Counts poses changed between the Ghost phase and LateUpdate.</summary>
+            internal int LateWriteCount;
+
+            /// <summary>Stores the entity pose after the ordinary Ghost update hook.</summary>
+            internal Vector3 PoseAfterUpdate;
+
+            /// <summary>Stores the pose after the PreLateUpdate collection barrier.</summary>
+            internal Vector3 PoseAfterLateUpdate;
+
+            /// <summary>Stores the last spatial tick observed after LateUpdate collection.</summary>
+            internal double TickElapsedTime;
+
+            /// <summary>Advances the Realm once, then leaves a short worker window.</summary>
+            private void Update()
+            {
+                Time.Seconds += 1d / 60d;
+                Realm.Update();
+                UpdateCount++;
+                PoseAfterUpdate = Target.transform.position;
+                if (ChangedPrediction != null)
+                {
+                    ChangedPrediction.MaximumExtrapolation = UpdateCount % 2 == 0 ? 0.1f : 0.2f;
+                }
+
+                Stopwatch timer = Stopwatch.StartNew();
+                while (timer.ElapsedMilliseconds < 3)
+                {
+                }
+            }
+
+            /// <summary>Samples the pose and tick after the late collection barrier.</summary>
+            internal void ObserveLateCollection()
+            {
+                if (UpdateCount == 0)
+                {
+                    return;
+                }
+                PoseAfterLateUpdate = Target.transform.position;
+                TickElapsedTime = SpatialSetup.For(Realm).Tick.ElapsedTime;
+                LateCount++;
+                if (Math.Abs(TickElapsedTime - Time.Seconds) < 0.000001)
+                {
+                    FreshCount++;
+                }
+                if (PoseAfterLateUpdate != PoseAfterUpdate)
+                {
+                    LateWriteCount++;
+                }
+            }
+
+        }
+
+        private static readonly Kind TestKind = new Kind("tests.spatial.late-collection");
+        private static PlayerLoopSystem _originalPlayerLoop;
+        private static FrameDriver _activeDriver;
+
+        /// <summary>Completed worker output reaches the transform after Ghost hooks without repeating inputs.</summary>
+        /// <returns>The Unity frame observations.</returns>
+        [UnityTest]
+        public IEnumerator LateCollection_AppliesCompletionWithoutRepeatingRealmWork()
+        {
+            return ObserveLateCollection(false);
+        }
+
+        /// <summary>Changing prediction settings after input capture prevents an obsolete late pose write.</summary>
+        /// <returns>The Unity frame observations.</returns>
+        [UnityTest]
+        public IEnumerator LateCollection_RejectsReplacedPredictionSettings()
+        {
+            return ObserveLateCollection(true);
+        }
+
+        private IEnumerator ObserveLateCollection(bool replaceSettings)
+        {
+            SimulatedTimeSource time = new SimulatedTimeSource();
+            Realm realm = new Realm(time);
+            GameObject driverObject = null;
+            _originalPlayerLoop = PlayerLoop.GetCurrentPlayerLoop();
+
+            try
+            {
+                PlayerLoopSystem playerLoop = _originalPlayerLoop;
+                Assert.That(AppendLateObserver(ref playerLoop), Is.True);
+                PlayerLoop.SetPlayerLoop(playerLoop);
+
+                Detector detector = new Detector();
+                realm.GetOrCreateAnchor("sdk", detector);
+                int reads = 0;
+                PipelineGhost ghost = detector.Publish("moving");
+                ghost.GetComponent<Spatial>().SetCartesianPosition(default(Double3));
+                Extrapolation prediction = replaceSettings ? ghost.gameObject.AddComponent<Extrapolation>() : null;
+                for (int frame = 0; frame < 60 && !ghost.IsAvailable; frame++)
+                {
+                    yield return new WaitForSecondsRealtime(0.005f);
+                    time.Seconds += 1d / 60d;
+                    realm.Update();
+                }
+
+                Spatial diagnostic = ghost.GetComponent<Spatial>();
+                SpatialTick tick = SpatialSetup.For(realm).Tick;
+                Assert.That(ghost.IsAvailable, Is.True,
+                    $"Warmup tick {tick.Number} at {tick.ElapsedTime:F3}. HasPosition {diagnostic.HasPosition}. "
+                    + $"Ghost updates {ghost.UpdateCount}. Detector updates {detector.UpdateCount}. Error {ghost.LastError}.");
+                Assert.That(ghost.UpdateCount, Is.GreaterThan(0));
+                ghost.GetComponent<PipelinePositionTrait>().Bind(() =>
+                {
+                    reads++;
+                    return new Double3(reads, 0, 0);
+                });
+                int baselineReads = reads;
+                int baselineGhostUpdates = ghost.UpdateCount;
+                int baselineDetectorUpdates = detector.UpdateCount;
+                driverObject = new GameObject("Late collection frame driver");
+                FrameDriver driver = driverObject.AddComponent<FrameDriver>();
+                driver.Realm = realm;
+                driver.Time = time;
+                driver.Target = ghost;
+                driver.ChangedPrediction = prediction;
+                _activeDriver = driver;
+
+                for (int frame = 0; frame < 120 && driver.LateCount < 60; frame++)
+                {
+                    yield return null;
+                    Assert.That(reads, Is.EqualTo(baselineReads + driver.UpdateCount));
+                    Assert.That(ghost.UpdateCount, Is.EqualTo(baselineGhostUpdates + driver.UpdateCount));
+                    Assert.That(detector.UpdateCount, Is.EqualTo(baselineDetectorUpdates + driver.UpdateCount));
+                }
+                driver.enabled = false;
+                Assert.That(driver.LateCount, Is.GreaterThanOrEqualTo(60));
+                if (replaceSettings)
+                {
+                    Assert.That(driver.LateWriteCount, Is.Zero, "Replaced settings invalidate the captured pose batch.");
+                }
+                else
+                {
+                    Assert.That(driver.FreshCount, Is.GreaterThan(0));
+                    Assert.That(driver.LateWriteCount, Is.GreaterThan(0),
+                        "At least one completed worker result should be applied after its Ghost hook.");
+                }
+            }
+            finally
+            {
+                _activeDriver = null;
+                PlayerLoop.SetPlayerLoop(_originalPlayerLoop);
+                realm.Dispose();
+                if (driverObject != null)
+                {
+                    UnityEngine.Object.Destroy(driverObject);
+                }
+            }
+        }
+
+        private static bool AppendLateObserver(ref PlayerLoopSystem system)
+        {
+            if (system.type == typeof(PreLateUpdate))
+            {
+                PlayerLoopSystem[] children = system.subSystemList ?? new PlayerLoopSystem[0];
+                Array.Resize(ref children, children.Length + 1);
+                children[children.Length - 1] = new PlayerLoopSystem
+                {
+                    type = typeof(LateCollectionTests),
+                    updateDelegate = ObserveLateCollection
+                };
+                system.subSystemList = children;
+                return true;
+            }
+
+            PlayerLoopSystem[] systems = system.subSystemList;
+            if (systems == null)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < systems.Length; index++)
+            {
+                PlayerLoopSystem child = systems[index];
+                if (!AppendLateObserver(ref child))
+                {
+                    continue;
+                }
+
+                systems[index] = child;
+                system.subSystemList = systems;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void ObserveLateCollection()
+        {
+            if (_activeDriver != null)
+            {
+                _activeDriver.ObserveLateCollection();
+            }
+        }
+    }
+}

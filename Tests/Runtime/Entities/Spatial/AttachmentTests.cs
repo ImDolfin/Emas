@@ -33,11 +33,12 @@ namespace Emas.Tests
         private Source _parents;
         private Anchor _partsAnchor;
 
-        /// <summary>Creates independent part and parent detectors in one realm.</summary>
+        /// <summary>Creates independent part and parent detectors with synchronous spatial computation.</summary>
         [SetUp]
         public void SetUp()
         {
             _realm = new Realm();
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             _parts = new Source();
             _parents = new Source();
             _partsAnchor = _realm.GetOrCreateAnchor("parts", _parts);
@@ -192,6 +193,7 @@ namespace Emas.Tests
             // Supply the release position and rotation before detaching, so normal placement can resume.
             spatial.SetGeographicPosition(movedPosition);
             spatial.SetGeographicRotation(180, 30, 20);
+            _realm.Update();
             Quaternion cachedRotation = spatial.Rotation;
             spatial.Detach();
             spatial.Detach();

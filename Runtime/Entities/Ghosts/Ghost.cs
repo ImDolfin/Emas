@@ -268,11 +268,13 @@ namespace Emas
             }
         }
 
-        /// <summary>Runs entity-specific behavior after all trait readers and before spatial projection.</summary>
+        /// <summary>Runs entity behavior after its trait reads and before its spatial packet is dispatched.</summary>
         /// <remarks>
         /// The realm calls this once per Update for each enabled, owned Ghost that is available or awaiting activation.
         /// It may run before the root's first activation. Prepared or disappeared Ghosts do not update.
-        /// Startup finalization and view requests do not invoke this hook. Ordering between Ghost hooks is unspecified.
+        /// Startup finalization and view requests do not invoke this hook. The reference-frame entity runs before dependent
+        /// entities; other hook ordering is unspecified. The packet includes this Ghost's Spatial writes and is released
+        /// after this hook, while remaining entities continue. Completed poses are applied after Unity's late callbacks.
         /// An exception leaves only this entity unavailable, releases its readers and retains LastError.
         /// Correct the code and start a new attachment to run initialization again.
         /// </remarks>

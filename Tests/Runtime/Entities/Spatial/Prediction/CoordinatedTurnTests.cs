@@ -32,6 +32,7 @@ namespace Emas.Tests
                     Coordinates = CoordinateSystem.NorthEastDown
                 }
             };
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             _source = new Detector();
             _realm.GetOrCreateAnchor("turns", _source);
         }
@@ -152,11 +153,14 @@ namespace Emas.Tests
         public IEnumerator ContinuousTurn_DefaultPacketCorrectionTracksThePredictedTrajectory()
         {
             ReferenceFrame frame = _realm.ReferenceFrame;
+            Double3 origin = frame.Position;
             frame.Source = SpatialSetup.Source(_realm, new Key("turns", new Kind("turn"), "reference"));
             SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             frame.FollowRotation = false;
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
             Spatial reference = _source.Publish("reference").gameObject.AddComponent<Spatial>();
+            reference.SetCartesianPosition(origin, Stamp(0));
+            _realm.Update();
             CoordinatedTurnExtrapolation model = new CoordinatedTurnExtrapolation();
             Spatial direct = Create("packet correction", model, out Extrapolation directMotion);
             Spatial filtered = Create("with smoothing", model, out Extrapolation filteredMotion);
@@ -173,7 +177,7 @@ namespace Emas.Tests
             do
             {
                 double time = Time.realtimeSinceStartupAsDouble - started;
-                reference.SetCartesianPosition(frame.Position, Stamp(time));
+                reference.SetCartesianPosition(origin, Stamp(time));
                 Quaternion attitude = Attitude(initial, rate, time);
                 Double3 position = Path(initial, rate, bodyVelocity, default(Double3), time);
                 SetPose(direct, position, attitude, time);

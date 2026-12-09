@@ -119,6 +119,7 @@ namespace Emas.Tests
         {
             LifecycleGhost.Preparing = null;
             _realm = new Realm();
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
         }
 
         /// <summary>Removes all tracked roots and clears static callback authoring.</summary>

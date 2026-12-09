@@ -6,7 +6,10 @@ namespace Emas
         /// <summary>Roots are known, before readers publish values for this pass.</summary>
         BeforeData,
 
-        /// <summary>Readers and Ghost updates finished, before availability and activation.</summary>
+        /// <summary>One entity finished its trait and Ghost updates and can publish its spatial input.</summary>
+        EntityReady,
+
+        /// <summary>All entity input was published, before availability and activation.</summary>
         DataReady,
 
         /// <summary>Roots and requested views were activated, before query notification.</summary>

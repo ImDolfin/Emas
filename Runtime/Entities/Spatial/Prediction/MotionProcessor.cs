@@ -23,7 +23,7 @@ namespace Emas
         private readonly PredictionCache _predictions = new PredictionCache();
         private long _predictionContext;
 
-        private readonly Spatial _spatial;
+        private readonly SpatialProcessingState _spatial;
 
         internal Prediction Trajectory
         {
@@ -47,9 +47,9 @@ namespace Emas
 
         private MotionData Motion => Input.Motion;
 
-        private Spatial Spatial => _spatial;
+        private SpatialProcessingState Spatial => _spatial;
 
-        internal MotionProcessor(Spatial spatial)
+        internal MotionProcessor(SpatialProcessingState spatial)
         {
             _spatial = spatial;
             Input = new PredictionInput(spatial);
@@ -63,7 +63,7 @@ namespace Emas
             _positionVersion = -1;
             _previousTime = null;
             _hasEstimatedVelocity = false;
-            Spatial spatial = Spatial;
+            SpatialProcessingState spatial = Spatial;
             if (spatial != null)
             {
                 spatial.History.RestartEstimation();
@@ -72,7 +72,7 @@ namespace Emas
             Input.Reset();
         }
 
-        internal void Prepare(Spatial spatial, double timestamp, CoordinateSystem sourceAxes)
+        internal void Prepare(double timestamp, CoordinateSystem sourceAxes)
         {
             // Context values depend on accepted inputs, not the render clock. Keep an
             // unchanged context across frames; CreateContext checks every input version.

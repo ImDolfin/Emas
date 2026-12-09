@@ -540,87 +540,30 @@ namespace Emas
 
         internal void RefreshTraits(IReadOnlyList<Record> records, PresenceDetector onlyOwner)
         {
-            // Use the saved root list, but check that each source still owns the root before reading its data.
             for (int recordIndex = 0; recordIndex < records.Count; recordIndex++)
             {
-                Record record = records[recordIndex];
-                if (!CanFinalize(record, onlyOwner) || (!record.PendingActivation && !record.Ghost.IsAvailable))
-                {
-                    continue;
-                }
-
-                PresenceDetector owner = record.Owner;
-                long generation = record.RegistrationGeneration;
-                long ownership = record.OwnershipVersion;
-                _entityCallbackDepth++;
-                try
-                {
-                    // Clear every cached packet, including readers whose traits are disabled in this pass.
-                    record.Bindings?.BeginReadPass();
-                    IReadOnlyList<Trait> traits = record.Ghost.Traits;
-                    for (int index = 0; index < traits.Count; index++)
-                    {
-                        Trait trait = traits[index];
-                        // Unbound traits and presentation-only traits cannot call user code.
-                        // Check ownership immediately before each actual reader instead.
-                        if (trait == null || !trait.enabled || !trait.NeedsRefresh)
-                        {
-                            continue;
-                        }
-
-                        // An earlier reader may restart the detector or change owners. Stop using the old readers then.
-                        if (!CanFinalize(record, onlyOwner) || record.Owner != owner
-                            || record.RegistrationGeneration != generation || record.OwnershipVersion != ownership)
-                        {
-                            break;
-                        }
-
-                        trait.Refresh();
-                    }
-                }
-                catch (ReadingUnavailableException)
-                {
-                    SuspendUnavailableReading(record, owner, generation, ownership);
-                }
-                catch (Exception exception)
-                {
-                    Fail(record, owner, generation, ownership, exception, UpdateTraitsOperation);
-                }
-                finally
-                {
-                    _entityCallbackDepth--;
-                }
+                RefreshEntityTraits(records[recordIndex], onlyOwner);
             }
         }
 
         internal void UpdateGhosts(IReadOnlyList<Record> records)
         {
-            // All trait reads are finished. Run Ghost.OnUpdate only on enabled roots that still have an owner.
             for (int recordIndex = 0; recordIndex < records.Count; recordIndex++)
             {
-                Record record = records[recordIndex];
-                if (!CanFinalize(record, null) || !record.Ghost.enabled
-                    || (!record.PendingActivation && !record.Ghost.IsAvailable))
-                {
-                    continue;
-                }
+                UpdateEntityGhost(records[recordIndex]);
+            }
+        }
 
-                PresenceDetector owner = record.Owner;
-                long generation = record.RegistrationGeneration;
-                long ownership = record.OwnershipVersion;
-                _entityCallbackDepth++;
-                try
-                {
-                    record.Ghost.Tick();
-                }
-                catch (Exception exception)
-                {
-                    Fail(record, owner, generation, ownership, exception, GhostUpdateOperation);
-                }
-                finally
-                {
-                    _entityCallbackDepth--;
-                }
+        /// <summary>Reads one entity's traits and then runs its eligible Ghost hook.</summary>
+        /// <param name="record">The current membership snapshot entry.</param>
+        /// <param name="onlyOwner">The source being finalized, or null for all sources.</param>
+        /// <param name="updateGhost">Whether this is a frame update that invokes Ghost behavior.</param>
+        internal void RefreshEntity(Record record, PresenceDetector onlyOwner, bool updateGhost)
+        {
+            RefreshEntityTraits(record, onlyOwner);
+            if (updateGhost)
+            {
+                UpdateEntityGhost(record);
             }
         }
 
@@ -632,6 +575,12 @@ namespace Emas
                 Record record = records[index];
                 if (!CanFinalize(record, onlyOwner) || !record.PendingActivation
                     || (record.Bindings != null && record.Bindings.Pass == UnstartedBindingPass))
+                {
+                    continue;
+                }
+
+                Spatial spatial = record.Ghost.GetComponent<Spatial>();
+                if (spatial != null && spatial.enabled && spatial.IsWaitingForProcessing)
                 {
                     continue;
                 }
@@ -665,6 +614,82 @@ namespace Emas
                 {
                     Fail(record, owner, generation, ownership, exception, ActivationOperation);
                 }
+            }
+        }
+
+        private void RefreshEntityTraits(Record record, PresenceDetector onlyOwner)
+        {
+            if (!CanFinalize(record, onlyOwner) || (!record.PendingActivation && !record.Ghost.IsAvailable))
+            {
+                return;
+            }
+            PresenceDetector owner = record.Owner;
+            long generation = record.RegistrationGeneration;
+            long ownership = record.OwnershipVersion;
+            _entityCallbackDepth++;
+            try
+            {
+                // One entity's readers share a packet, including its disabled traits.
+                record.Bindings?.BeginReadPass();
+                ReadEntityTraits(record, onlyOwner, owner, generation, ownership);
+            }
+            catch (ReadingUnavailableException)
+            {
+                SuspendUnavailableReading(record, owner, generation, ownership);
+            }
+            catch (Exception exception)
+            {
+                Fail(record, owner, generation, ownership, exception, UpdateTraitsOperation);
+            }
+            finally
+            {
+                _entityCallbackDepth--;
+            }
+        }
+
+        private void ReadEntityTraits(Record record, PresenceDetector onlyOwner, PresenceDetector owner,
+            long generation, long ownership)
+        {
+            IReadOnlyList<Trait> traits = record.Ghost.Traits;
+            for (int index = 0; index < traits.Count; index++)
+            {
+                Trait trait = traits[index];
+                if (trait == null || !trait.enabled || !trait.NeedsRefresh)
+                {
+                    continue;
+                }
+                // An earlier reader may replace the source. Never continue through old bindings.
+                if (!CanFinalize(record, onlyOwner) || record.Owner != owner
+                    || record.RegistrationGeneration != generation || record.OwnershipVersion != ownership)
+                {
+                    break;
+                }
+                trait.Refresh();
+            }
+        }
+
+        private void UpdateEntityGhost(Record record)
+        {
+            if (!CanFinalize(record, null) || !record.Ghost.enabled
+                || (!record.PendingActivation && !record.Ghost.IsAvailable))
+            {
+                return;
+            }
+            PresenceDetector owner = record.Owner;
+            long generation = record.RegistrationGeneration;
+            long ownership = record.OwnershipVersion;
+            _entityCallbackDepth++;
+            try
+            {
+                record.Ghost.Tick();
+            }
+            catch (Exception exception)
+            {
+                Fail(record, owner, generation, ownership, exception, GhostUpdateOperation);
+            }
+            finally
+            {
+                _entityCallbackDepth--;
             }
         }
 

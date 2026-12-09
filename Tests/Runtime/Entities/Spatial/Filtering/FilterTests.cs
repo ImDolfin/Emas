@@ -241,11 +241,12 @@ namespace Emas.Tests
         private Realm _realm;
         private Detector _source;
 
-        /// <summary>Creates an isolated Cartesian consumer with explicit source timestamps.</summary>
+        /// <summary>Creates an isolated Cartesian consumer with synchronous spatial computation.</summary>
         [SetUp]
         public void SetUp()
         {
             _realm = new Realm { ReferenceFrame = new ReferenceFrame { Position = default(Double3) } };
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             _source = new Detector();
             _realm.GetOrCreateAnchor("filters", _source);
         }
@@ -367,8 +368,12 @@ namespace Emas.Tests
             if (boundary == ResetBoundary.Clock)
             {
                 ExpectedErrors.Verify(
-                    SpatialSetup.For(_realm).ResetTime,
-                    "Reset spatial processing.*filter cleanup failed",
+                    () =>
+                    {
+                        SpatialSetup.For(_realm).ResetTime();
+                        _realm.Update();
+                    },
+                    "Accept spatial input.*filter cleanup failed",
                     "Clear trait bindings.*filter cleanup failed");
                 Assert.That(peer.PositionTime, Is.Null, "The failed reset must not skip later entities.");
             }
@@ -385,15 +390,18 @@ namespace Emas.Tests
                 }
                 ExpectedErrors.Verify(
                     _realm.Update,
-                    "Configure spatial input.*filter cleanup failed",
+                    "Accept spatial input.*filter cleanup failed",
                     "Clear trait bindings.*filter cleanup failed");
             }
             else
             {
                 spatial.SetCartesianPosition(new Double3(20, 0, 0), new Timestamp(11, 0));
+                // Committing the out-of-range pose stages the reset for the next update.
+                _realm.Update();
+                Assert.That(spatial.IsInRange, Is.False);
                 ExpectedErrors.Verify(
                     _realm.Update,
-                    "Apply spatial output.*filter cleanup failed",
+                    "Accept spatial input.*filter cleanup failed",
                     "Clear trait bindings.*filter cleanup failed");
             }
             Assert.That(_source.IsActive, Is.True);

@@ -106,6 +106,7 @@ namespace Emas.Tests
         public void SetUp()
         {
             _realm = new Realm();
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
         }
 
         /// <summary>Releases tracked roots and their binding scopes.</summary>

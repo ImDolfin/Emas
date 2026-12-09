@@ -30,6 +30,7 @@ namespace Emas.Tests
                     Coordinates = CoordinateSystem.NorthEastDown
                 }
             };
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             _source = new Detector();
             _realm.GetOrCreateAnchor("splines", _source);
         }

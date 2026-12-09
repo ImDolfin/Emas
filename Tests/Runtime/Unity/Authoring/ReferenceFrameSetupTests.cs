@@ -42,6 +42,7 @@ namespace Emas.Tests
             frame.Position = new Double3(100, 0, 0);
             Realm first = setup.Realm;
             SpatialRuntime firstRuntime = SpatialSetup.For(first);
+            firstRuntime.Timing.Playback = new SynchronousPlayback();
             Source source = new Source();
             first.GetOrCreateAnchor("source", source);
             Ghost root = source.Arrive();
@@ -64,6 +65,7 @@ namespace Emas.Tests
             Assert.Throws<ObjectDisposedException>(firstRuntime.Update);
             setup.StartRealm();
             Assert.That(setup.Realm, Is.Not.SameAs(first));
+            SpatialSetup.For(setup.Realm).Timing.Playback = new SynchronousPlayback();
             Assert.That(setup.Realm.ReferenceFrame, Is.SameAs(frame));
             Assert.That(frame.Position, Is.EqualTo(new Double3(100, 0, 0)));
             Source replacement = new Source();

@@ -69,6 +69,33 @@ namespace Emas
             Adapters.Remove(realm);
         }
 
+        /// <summary>Collects completed spatial results for live Realms without advancing their input cycle.</summary>
+        internal static void CollectCompleted()
+        {
+            foreach (Realm realm in RealmRegistry.Snapshot())
+            {
+                realm.CollectCompletedSpatial();
+            }
+        }
+
+        /// <summary>Collects an existing owner's output under its finalization guard.</summary>
+        /// <param name="realm">The guarded tracking owner.</param>
+        internal static void CollectCompleted(Realm realm)
+        {
+            if (Adapters.TryGetValue(realm, out TrackingSpatialAdapter adapter))
+            {
+                adapter.CollectCompleted();
+            }
+        }
+
+        /// <summary>Copies source identities that establish the shared reference before other entity packets.</summary>
+        /// <param name="realm">The tracking owner.</param>
+        /// <param name="destination">The reusable reference-first key list.</param>
+        internal static void CopyPriorityKeys(Realm realm, List<Key> destination)
+        {
+            Adapter(realm).CopyPriorityKeys(destination);
+        }
+
         private static TrackingSpatialAdapter Adapter(Realm realm)
         {
             if (realm == null)

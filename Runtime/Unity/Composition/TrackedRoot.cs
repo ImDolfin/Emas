@@ -13,6 +13,46 @@ namespace Emas
         /// <returns>The callback result.</returns>
         internal delegate TResult Callback<TState, TResult>(Ghost root, in TState state);
 
+        /// <summary>Identifies one source attachment immediately after its reported failure.</summary>
+        internal readonly struct FailureToken
+        {
+            private readonly TrackedRoot _tracked;
+            private readonly Ghost _ghost;
+            private readonly PresenceDetector _owner;
+            private readonly long _generation;
+            private readonly long _ownership;
+            private readonly Exception _exception;
+
+            /// <summary>Gets whether the exact failed attachment still belongs to this realm.</summary>
+            internal bool IsCurrent
+            {
+                get
+                {
+                    Record record = _tracked._record;
+                    Realm realm = _tracked._realm;
+                    return realm != null && !realm.IsDisposed && realm.ContainsTracked(record)
+                        && _ghost != null && ReferenceEquals(record.Ghost, _ghost)
+                        && ReferenceEquals(record.Owner, _owner) && _owner.IsRegistration(realm, _generation)
+                        && record.RegistrationGeneration == _generation && record.OwnershipVersion == _ownership
+                        && !_ghost.IsAvailable && !record.PendingActivation && ReferenceEquals(_ghost.LastError, _exception);
+                }
+            }
+
+            /// <summary>Captures the ownership expected after reporting one failure.</summary>
+            /// <param name="tracked">The live attachment about to fail.</param>
+            /// <param name="exception">The original failure.</param>
+            internal FailureToken(TrackedRoot tracked, Exception exception)
+            {
+                Record record = tracked._record;
+                _tracked = tracked;
+                _ghost = record.Ghost;
+                _owner = record.Owner;
+                _generation = record.RegistrationGeneration;
+                _ownership = unchecked(record.OwnershipVersion + 1);
+                _exception = exception;
+            }
+        }
+
         private readonly Realm _realm;
         private readonly Record _record;
 
@@ -43,6 +83,14 @@ namespace Emas
         {
             _realm = realm;
             _record = record;
+        }
+
+        /// <summary>Checks whether another guard identifies this exact tracking record.</summary>
+        /// <param name="other">The guard to compare.</param>
+        /// <returns>True when both guards refer to the same Realm and record.</returns>
+        internal bool RefersTo(TrackedRoot other)
+        {
+            return ReferenceEquals(_realm, other._realm) && ReferenceEquals(_record, other._record);
         }
 
         /// <summary>Runs application processing under this entity's failure and ownership boundary.</summary>
@@ -104,6 +152,29 @@ namespace Emas
                 _realm.FailGhost(_record, _record.Owner, _record.RegistrationGeneration,
                     _record.OwnershipVersion, exception, operation);
             }
+        }
+
+        /// <summary>Reports a failure and identifies the resulting unavailable attachment when it remains unchanged.</summary>
+        /// <param name="exception">The original callback error.</param>
+        /// <param name="operation">The failed operation.</param>
+        /// <param name="token">The exact post-failure ownership on success.</param>
+        /// <returns>True when the failure caused one availability transition for the same attachment.</returns>
+        internal bool TryReportFailure(Exception exception, string operation, out FailureToken token)
+        {
+            token = default;
+            if (!IsCurrent)
+            {
+                return false;
+            }
+            FailureToken expected = new FailureToken(this, exception);
+            _realm.FailGhost(_record, _record.Owner, _record.RegistrationGeneration,
+                _record.OwnershipVersion, exception, operation);
+            if (!expected.IsCurrent)
+            {
+                return false;
+            }
+            token = expected;
+            return true;
         }
     }
 }

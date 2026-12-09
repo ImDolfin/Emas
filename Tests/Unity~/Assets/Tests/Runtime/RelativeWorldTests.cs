@@ -447,6 +447,8 @@ namespace Emas.Tests.Samples
         {
             yield return Load(true);
             Realm realm = Find<RealmSetup>().Realm;
+            SpatialTiming timing = SpatialSetup.For(realm).Timing;
+            timing.Playback = new SynchronousPlayback(timing.Playback);
             Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
             Assert.That(source.SimulateJitterAndDelay, Is.True);
             Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(360));
@@ -674,6 +676,7 @@ namespace Emas.Tests.Samples
                 Assert.That(entity, Is.Not.Null, "The automatic feed must deliver its first delayed observation.");
                 Ghost bird = (Ghost)entity;
                 Ghost origin = Car(realm, "origin");
+                yield return WaitForMotionData(origin.GetRequired<Spatial>(), bird.GetRequired<Spatial>());
                 foreach (Ghost ghost in new[] { origin, bird })
                 {
                     Extrapolation extrapolation = ghost.GetRequired<Extrapolation>();
@@ -721,7 +724,7 @@ namespace Emas.Tests.Samples
                 origin.GetRequired<Smoothing>().enabled = false;
                 extrapolation.MaximumExtrapolation = 0.15f;
                 spatial.ResetPresentation(); // Establish extrapolation-only setup before measuring the independent SDK clock.
-                yield return null;
+                yield return WaitForSample(spatial);
 
                 Timestamp beforeSample = spatial.PositionTime.Value;
                 double beforeStall = Time.realtimeSinceStartupAsDouble;
@@ -729,6 +732,7 @@ namespace Emas.Tests.Samples
                 // Pause the Editor and check that delivery waits while the SDK clock keeps running.
                 System.Threading.Thread.Sleep(120);
                 yield return null;
+                yield return WaitForSampleAfter(spatial, beforeSample);
                 double elapsed = Time.realtimeSinceStartupAsDouble - beforeStall;
                 double sourceElapsed = spatial.PositionTime.Value.ElapsedSince(beforeSample);
                 Assert.That(sourceElapsed, Is.EqualTo(elapsed).Within(0.04),
@@ -737,7 +741,8 @@ namespace Emas.Tests.Samples
 
                 extrapolation.MaximumExtrapolation = 0.5f;
                 // Increase the prediction limit and check that fresh samples do not gain extra lead.
-                yield return null;
+                Timestamp beforeCapChange = spatial.PositionTime.Value;
+                yield return WaitForSampleAfter(spatial, beforeCapChange);
                 Assert.That(Double3.Distance(FrameContext(realm).Source.Position, spatial.Position), Is.LessThan(5),
                     "Fresh 100 m/s observations must not jump toward a larger cap when changing it from 0.15 s to 0.5 s.");
                 AssertOriginPose(origin);
@@ -746,8 +751,7 @@ namespace Emas.Tests.Samples
                 // Check that the SDK keeps sampling in real time when the scene's scaled time is paused.
                 Timestamp beforeScaledPause = spatial.PositionTime.Value;
                 double scaledPauseStarted = Time.realtimeSinceStartupAsDouble;
-                yield return null;
-                yield return null;
+                yield return WaitForSampleAfter(spatial, beforeScaledPause);
                 double scaledPauseElapsed = Time.realtimeSinceStartupAsDouble - scaledPauseStarted;
                 Assert.That(spatial.PositionTime.Value.ElapsedSince(beforeScaledPause), Is.GreaterThan(0));
                 Assert.That(spatial.PositionTime.Value.ElapsedSince(beforeScaledPause),
@@ -757,6 +761,7 @@ namespace Emas.Tests.Samples
                 source.AutomaticAdvance = false;
                 realm.Update();
                 // Step manually, then resume automatic time and check that distance and clock timing remain correct.
+                yield return WaitForStableSample(spatial);
                 Timestamp heldSample = spatial.PositionTime.Value;
                 Double3 heldPosition = spatial.Position;
                 yield return null;
@@ -764,10 +769,13 @@ namespace Emas.Tests.Samples
                 Assert.That(spatial.PositionTime.Value, Is.EqualTo(heldSample), "Manual mode holds the last SDK observation.");
                 source.Advance(1.0);
                 realm.Update();
+                yield return WaitForSampleAfter(spatial, heldSample);
                 Assert.That(Double3.Distance(spatial.Position, heldPosition), Is.EqualTo(100).Within(0.001));
                 Double3 manuallyAdvancedPosition = spatial.Position;
                 source.AutomaticAdvance = true;
                 realm.Update();
+                Timestamp manualSample = spatial.PositionTime.Value;
+                yield return WaitForSampleAfter(spatial, manualSample);
                 Assert.That(Double3.Distance(spatial.Position, manuallyAdvancedPosition), Is.LessThan(1),
                     "Resuming automatic mode preserves distance travelled instead of restarting the SDK.");
                 Assert.That(Double3.Distance(FrameContext(realm).Source.Position, spatial.Position), Is.LessThan(5),
@@ -783,8 +791,9 @@ namespace Emas.Tests.Samples
         /// Separate optional motion traits convert ENU linear motion and aircraft body angular rates independently of
         /// pose-reader order and clear unavailable channels.
         /// </summary>
-        [Test]
-        public void GeoMotionReaders_ApplyOptionalLinearAndAngularMotionThroughRealmTraitUpdates()
+        /// <returns>An iterator that waits for the worker result from direct spatial input.</returns>
+        [UnityTest]
+        public IEnumerator GeoMotionReaders_ApplyOptionalLinearAndAngularMotionThroughRealmTraitUpdates()
         {
             GameObject prefab = new GameObject("optional velocity root");
             prefab.SetActive(false);
@@ -824,6 +833,7 @@ namespace Emas.Tests.Samples
                         Source = SpatialSetup.Source(realm, ghost.Key)
                     };
                     realm.Update();
+                    SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback(null);
                     Assert.That(spatial.HasVelocity, Is.False);
                     // Check that missing motion stays missing instead of being supplied as zero.
                     Assert.That(spatial.HasAcceleration, Is.False);
@@ -849,8 +859,6 @@ namespace Emas.Tests.Samples
                     realm.Update();
                     Assert.That(Double3.Distance(spatial.AngularVelocity, new Double3(-1, 3, 2)), Is.LessThan(1e-12),
                         "World ENU input uses the reading's origin and takes precedence over optional body input.");
-                    spatial.SetEarthCenteredAcceleration(new Double3(7, 8, 9));
-                    Assert.That(spatial.Acceleration, Is.EqualTo(new Double3(7, 8, 9)));
                     reading = null;
                     // Remove optional motion data and check that the supplied rate is cleared while the Ghost remains.
                     realm.Update();
@@ -858,6 +866,16 @@ namespace Emas.Tests.Samples
                     Assert.That(spatial.HasAcceleration, Is.False);
                     Assert.That(spatial.HasAngularVelocity, Is.False);
                     Assert.That(spatial.IsInRange, Is.True);
+                    ghost.GetRequired<Emas.RelativeWorld.GeoAccelerationTrait>().enabled = false;
+                    spatial.SetEarthCenteredAcceleration(new Double3(7, 8, 9));
+                    realm.Update();
+                    for (int frame = 0; frame < 120
+                        && (!spatial.HasAcceleration || spatial.Acceleration != new Double3(7, 8, 9)); frame++)
+                    {
+                        yield return null;
+                        realm.Update();
+                    }
+                    Assert.That(spatial.Acceleration, Is.EqualTo(new Double3(7, 8, 9)));
                     AssertOriginPose(ghost);
                 }
             }
@@ -1079,9 +1097,11 @@ namespace Emas.Tests.Samples
             // noisy sample to create a correction, then hold that SDK packet without advancing time.
             source.AutomaticAdvance = false;
             realm.Update();
+            yield return WaitForStableSample(spatial);
             Timestamp beforeManualPacket = spatial.PositionTime.Value;
             source.Advance(0.2);
             realm.Update();
+            yield return WaitForSampleAfter(spatial, beforeManualPacket);
             Timestamp heldSample = spatial.PositionTime.Value;
             Double3 heldObservation = spatial.Position;
             Assert.That(heldSample.CompareTo(beforeManualPacket), Is.GreaterThan(0));
@@ -1139,7 +1159,7 @@ namespace Emas.Tests.Samples
         private static void UseDirectPresentation(Realm realm)
         {
             // These mapping tests advance SDK time in jumps, independently of the display clock.
-            SpatialSetup.For(realm).Timing.Playback = null;
+            SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback(null);
             foreach (IGhost entity in realm.Ghosts)
             {
                 Ghost ghost = (Ghost)entity;
@@ -1215,6 +1235,77 @@ namespace Emas.Tests.Samples
                 context.Local.ToUnityRotation(Quaternion.identity), context.Source.Context.Coordinates,
                 frame.MaxDistance, frame.Space);
         }
+
+        private static IEnumerator WaitForSample(Spatial spatial)
+        {
+            int frame = 0;
+            while (!spatial.PositionTime.HasValue && frame < 120)
+            {
+                frame++;
+                yield return null;
+            }
+
+            Assert.That(spatial.PositionTime.HasValue, Is.True,
+                "The asynchronous spatial result must arrive within the frame bound.");
+        }
+
+        private static IEnumerator WaitForSampleAfter(Spatial spatial, Timestamp previous)
+        {
+            int frame = 0;
+            while ((!spatial.PositionTime.HasValue
+                || spatial.PositionTime.Value.CompareTo(previous) <= 0) && frame < 120)
+            {
+                frame++;
+                yield return null;
+            }
+
+            Assert.That(spatial.PositionTime.HasValue, Is.True);
+            Assert.That(spatial.PositionTime.Value.CompareTo(previous), Is.GreaterThan(0),
+                "The asynchronous spatial result must advance beyond the previous sample.");
+        }
+
+        private static IEnumerator WaitForStableSample(Spatial spatial)
+        {
+            Timestamp? previous = spatial.PositionTime;
+            int stableFrames = 0;
+            for (int frame = 0; frame < 120 && stableFrames < 3; frame++)
+            {
+                yield return null;
+                Timestamp? current = spatial.PositionTime;
+                if (previous.HasValue && current.HasValue && current.Value.Equals(previous.Value))
+                {
+                    stableFrames++;
+                }
+                else
+                {
+                    stableFrames = 0;
+                }
+
+                previous = current;
+            }
+
+            Assert.That(stableFrames, Is.EqualTo(3),
+                "The stopped SDK sample must remain stable for consecutive Unity frames.");
+        }
+
+        private static IEnumerator WaitForMotionData(Spatial origin, Spatial bird)
+        {
+            int frame = 0;
+            while ((!origin.PositionTime.HasValue || !bird.PositionTime.HasValue
+                || !origin.HasVelocity || !bird.HasVelocity) && frame < 120)
+            {
+                frame++;
+                yield return null;
+            }
+
+            Assert.That(origin.PositionTime.HasValue, Is.True);
+            Assert.That(bird.PositionTime.HasValue, Is.True);
+            Assert.That(origin.HasVelocity, Is.True,
+                "The asynchronous origin observation must include velocity within the frame bound.");
+            Assert.That(bird.HasVelocity, Is.True,
+                "The asynchronous bird observation must include velocity within the frame bound.");
+        }
+
         private static void AssertProjectedTarget(Realm realm, Ghost target, Spatial spatial)
         {
             LocalProjection frame = FrameProjection(realm);

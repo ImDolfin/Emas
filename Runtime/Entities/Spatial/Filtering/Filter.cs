@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Emas
 {
     /// <summary>Base trait for filtering source observations before a Ghost's single prediction call.</summary>
-    /// <remarks>Enabled filters run on the main thread in Inspector component order after all input traits.
+    /// <remarks>Application filters run on the main thread in Inspector component order after all input traits.
     /// Attached and distant Ghosts bypass this stage. Each instance owns its estimator state. Do not write
     /// back to Spatial or project into the future here; retain timestamps or declare the estimate's actual age.</remarks>
     [RequireComponent(typeof(Spatial))]
@@ -18,6 +18,9 @@ namespace Emas
         internal sealed override bool NeedsRefresh => false;
 
         internal int SettingsVersion => unchecked(ConfigurationVersion * 397 ^ _resetVersion);
+
+        /// <summary>Gets the revision of the latest explicit reset.</summary>
+        internal int ResetVersion => _resetVersion;
 
         internal bool HasResetFailure => _resetFailed;
 
@@ -55,7 +58,7 @@ namespace Emas
             }
         }
 
-        internal FilterState Apply(FilterState input, Spatial spatial, CoordinateSystem axes, double timestamp)
+        internal FilterState Apply(FilterState input, SpatialProcessingState spatial, CoordinateSystem axes, double timestamp)
         {
             if (_resetFailed)
             {

@@ -35,7 +35,7 @@ namespace Emas.Tests.Samples
             Realm realm = setup.Realm;
             FlightSource source = Find<FlightSource>();
             Camera camera = Find<Camera>();
-            SpatialSetup.For(realm).Timing.Playback = null;
+            SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback(null);
             foreach (IGhost entity in realm.Ghosts)
             {
                 Ghost ghost = (Ghost)entity;

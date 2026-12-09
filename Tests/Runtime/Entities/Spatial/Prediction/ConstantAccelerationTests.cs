@@ -38,6 +38,7 @@ namespace Emas.Tests
         public void SetUp()
         {
             _realm = new Realm { ReferenceFrame = new ReferenceFrame { Position = default(Double3) } };
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             _source = new Detector();
             _realm.GetOrCreateAnchor("samples", _source);
         }
@@ -178,11 +179,10 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// A strategy can evaluate a built-in model again after restarting estimation during the same callback; retained raw
-        /// readers stay live and later samples recover prediction.
+        /// A reset requested by a strategy preserves the current prediction context and restarts estimation on the next pass.
         /// </summary>
         [Test]
-        public void StrategyComposition_SeesLiveHistoryResetWithinOneCall()
+        public void StrategyComposition_AppliesHistoryResetOnNextPass()
         {
             Probe probe = new Probe();
             Spatial spatial = Create("live history", probe, 0.1f, out Extrapolation motion);
@@ -217,12 +217,13 @@ namespace Emas.Tests
                         0.1d,
                         0)).Position;
                 Assert.That(before.X, Is.EqualTo(0.05d).Within(0.00001d));
-                Assert.That(after, Is.EqualTo(default(Double3)));
+                Assert.That(after, Is.EqualTo(before));
                 checkedHistory = true;
             };
             AdvanceClock(1.2d);
             _realm.Update();
             Assert.That(checkedHistory, Is.True);
+            _realm.Update();
             Assert.That(spatial.transform.position.x, Is.EqualTo(0.04d).Within(0.00001d));
             spatial.SetCartesianPosition(new Double3(0.09d, 0, 0), Stamp(0.3d));
             spatial.SetCartesianPosition(new Double3(0.16d, 0, 0), Stamp(0.4d));

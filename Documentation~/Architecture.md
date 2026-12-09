@@ -1,6 +1,6 @@
 # Architecture
 
-Emas separates SDK membership, root state and presentation. All operations run on Unity's main thread. Applications own SDK clients, integrations and prefab assets; a Realm owns the tracked Unity objects and their lifecycle.
+Emas separates SDK membership, root state and presentation. Public operations and application callbacks run on Unity's main thread. A Realm owns tracked Unity objects and one detached spatial processing worker. Applications own SDK clients, integrations and prefab assets.
 
 ## Ownership
 
@@ -89,16 +89,40 @@ Each `Realm.Update()` performs these phases:
 1. Execute at most 256 queued actions present at update entry.
 2. Tick current detector attachments.
 3. Complete handovers and expire silent/disappeared identities.
-4. Read and apply all enabled, bound traits.
-5. Invoke enabled `Ghost.OnUpdate()` hooks.
-6. Capture one aligned tick, select optional playback time, process source poses and compose each frame path.
-7. Publish availability, invoke `Ghost.OnAvailable()` and activate initialized roots.
-8. Refresh requested views and presentation suppression.
-9. Notify query observers, delivering departures before arrivals for each paired subscription.
+4. For each entity, read and apply its enabled traits, invoke its `Ghost.OnUpdate`, and dispatch its complete spatial packet.
+5. Publish availability, invoke `Ghost.OnAvailable()` and activate initialized roots.
+6. Refresh requested views and presentation suppression.
+7. Notify query observers, delivering departures before arrivals for each paired subscription.
+8. After late behavior callbacks, wait for the worker cycle and apply valid completed spatial output.
 
-Trait reads complete across all roots before `Ghost.OnUpdate` hooks. These hooks may run before initial activation;
-their order across roots is unspecified. Prepared and disappeared roots do not tick. Successful startup can
-finalize directly reported entities and invoke `OnAvailable` before the next update, without invoking `OnUpdate`.
+Each entity's traits run before its own hook; unrelated hooks do not wait for all other trait readers. The reference-frame
+entity runs first. Hooks may run before initial activation. Other hook ordering is unspecified. Prepared and disappeared
+roots do not tick. Successful startup can finalize directly reported entities and invoke `OnAvailable` before the next
+update, without invoking `OnUpdate`.
+
+Built-in conversion, history, interpolation, prediction, smoothing and frame composition run on a persistent worker.
+Each entity reads its enabled traits and runs `Ghost.OnUpdate` before its complete input packet is dispatched. The
+reference-frame entity runs first. The worker begins each packet immediately and aligns it to the common reference time.
+It drains pending input before evaluating the newest pass. Its four-packet pending queue discards the oldest waiting
+observation on overflow. Full membership and retained controls preserve removals, resets and basis changes across
+discarded packets. Worker state never reads Unity objects or SDK readers. The main thread applies each computed result at
+most once, checking entity lifetime, source/control revisions, frame configuration and attachment identity. A changed
+dependency rejects the completed batch before any observation, frame or pose is committed. Cached visibility uses the
+same dependency checks.
+
+After `PreLateUpdate.ScriptRunBehaviourLateUpdate`, the Unity player loop waits for the current worker cycle and applies
+its completed results. The barrier covers all registered Realms, including manually updated Realms. A slow worker can
+delay the LateUpdate tail. It does not publish input or repeat tracking callbacks. First activation, view requests and
+query notifications use the regular update boundaries.
+
+The public spatial runtime retains its identity and imports completed timing and projection values. A private runtime
+uses detached source/output ports for computation. Core owns the worker and entity processing state; the existing
+Core → Spatial dependency direction stays unchanged. `Realm.Update` does not wait for worker results; the late player-loop
+barrier waits before applying the current cycle.
+Custom filters, extrapolation/playback strategies and external source callbacks select the same engine on the main
+thread. Changing execution modes transfers exclusive engine ownership after outstanding work finishes.
+Platforms without worker threads use the synchronous path.
+Pending Spatial roots wait for their source's first completion before activation; their eligible frame hooks still run.
 
 Tracking assigns `Ghost.Stage` and invokes separate optional protected stage hooks. `OnPrepared` runs once after
 inactive registration and before source initialization. Availability loss releases readers before `OnUnavailable`

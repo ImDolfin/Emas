@@ -6,6 +6,60 @@ namespace Emas
     /// <summary>Resolves one frame from immutable source values without tracking-host access.</summary>
     internal sealed class SpatialManager
     {
+        /// <summary>Copies completed projection state without the frame definition or its source port.</summary>
+        internal readonly struct Completed
+        {
+            private readonly LocalProjection _projection;
+            private readonly SpatialSource _lastSource;
+            private readonly bool _hasSource;
+            private readonly FrameSnapshot _settings;
+            private readonly Quaternion _sourceRotation;
+            private readonly Double3 _sourcePosition;
+            private readonly ReferenceSpace _sourceSpace;
+            private readonly GeographicBasis _geographicBasis;
+            private readonly bool _isAvailable;
+            private readonly ProjectionContext? _context;
+
+            /// <summary>Gets the identity of the completed frame.</summary>
+            internal long Id
+            {
+                get;
+            }
+
+            /// <summary>Copies the values needed for completed projection.</summary>
+            /// <param name="manager">The evaluated frame.</param>
+            internal Completed(SpatialManager manager)
+            {
+                Id = manager.Id;
+                _projection = manager._projection;
+                _lastSource = manager._lastSource;
+                _hasSource = manager._hasSource;
+                _settings = manager._settings;
+                _sourceRotation = manager._sourceRotation;
+                _sourcePosition = manager._sourcePosition;
+                _sourceSpace = manager._sourceSpace;
+                _geographicBasis = manager._geographicBasis;
+                _isAvailable = manager.IsAvailable;
+                _context = manager.Context;
+            }
+
+            /// <summary>Imports completed values without changing the registered definition.</summary>
+            /// <param name="manager">The facade frame with the same identity.</param>
+            internal void ApplyTo(SpatialManager manager)
+            {
+                manager._projection = _projection;
+                manager._lastSource = _lastSource;
+                manager._hasSource = _hasSource;
+                manager._settings = _settings;
+                manager._sourceRotation = _sourceRotation;
+                manager._sourcePosition = _sourcePosition;
+                manager._sourceSpace = _sourceSpace;
+                manager._geographicBasis = _geographicBasis;
+                manager.IsAvailable = _isAvailable;
+                manager.Context = _context;
+            }
+        }
+
         private LocalProjection _projection;
         private SpatialSource _lastSource;
         private bool _hasSource;
@@ -14,13 +68,14 @@ namespace Emas
         private Double3 _sourcePosition;
         private ReferenceSpace _sourceSpace;
         private GeographicBasis _geographicBasis;
+        private ISpatialSource _source;
 
         /// <summary>Gets the active registration identity.</summary>
         internal long Id
         {
             get;
         }
-        /// <summary>Gets the referenced frame definition.</summary>
+        /// <summary>Gets the live definition, or null for a computation frame.</summary>
         internal ReferenceFrame Frame
         {
             get;
@@ -48,7 +103,7 @@ namespace Emas
             get; private set;
         }
         /// <summary>Gets the source captured before processing callbacks.</summary>
-        internal ISpatialSource Source => _settings.Source;
+        internal ISpatialSource Source => _source;
 
         /// <summary>Creates one frame graph node.</summary>
         /// <param name="id">The registration identity.</param>
@@ -64,14 +119,26 @@ namespace Emas
         /// <summary>Copies frame settings before any source callback can edit them.</summary>
         internal void CaptureSettings()
         {
-            _settings = new FrameSnapshot(Frame);
+            if (Frame != null)
+            {
+                SetSettings(new FrameSnapshot(Frame), Frame.Source);
+            }
+        }
+
+        /// <summary>Installs copied settings and a source port owned by this runtime.</summary>
+        /// <param name="settings">The copied settings.</param>
+        /// <param name="source">The resolved source port, or null for a manual origin.</param>
+        internal void SetSettings(FrameSnapshot settings, ISpatialSource source)
+        {
+            _settings = settings;
+            _source = source;
         }
 
         /// <summary>Resolves one source and retains the last valid origin during temporary loss.</summary>
         /// <param name="source">The source sampled at the shared target.</param>
         internal void Resolve(SpatialSource source)
         {
-            if (_settings.Source == null)
+            if (_source == null)
             {
                 source = _settings.Manual;
             }

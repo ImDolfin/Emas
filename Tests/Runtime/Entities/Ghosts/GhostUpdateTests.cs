@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace Emas.Tests
 {
@@ -41,6 +43,7 @@ namespace Emas.Tests
         public void SetUp()
         {
             _realm = new Realm();
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
         }
 
         /// <summary>Releases the realm and its population.</summary>
@@ -50,25 +53,43 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>All readers precede Ghost behavior, which precedes projection and query notification.</summary>
-        [Test]
-        public void OnUpdate_UsesFreshTraitsBeforeReferenceProjectionAndQueries()
+        /// <summary>Reference traits precede dependent hooks and hook writes join the current spatial batch.</summary>
+        /// <returns>Frames used to collect the current packet before the next Realm update.</returns>
+        [UnityTest]
+        public IEnumerator OnUpdate_RunsAfterOwnTraitsAndWritesIntoTheCurrentSpatialBatch()
         {
-            // Ghost behavior changes the input after readers finish. The followed Ghost must use those changes too.
-            int reads = 0;
+            int originReads = 0;
+            int targetReads = 0;
+            bool originUpdated = false;
             _realm.RegisterPresenceInitializer<PipelineGhost>(TestKind, (presence, root) =>
             {
+                bool isOrigin = presence.Key.EntityId == "origin";
                 root.GetComponent<PipelinePositionTrait>().Bind(() =>
                 {
-                    reads++;
-                    return new Double3(presence.Key.EntityId == "origin" ? 1000 : 1010, 0, 0);
+                    if (isOrigin)
+                    {
+                        originReads++;
+                    }
+                    else
+                    {
+                        targetReads++;
+                    }
+                    return new Double3(isOrigin ? 1000 : 1010, 0, 0);
                 });
                 root.Updating = () =>
                 {
-                    Assert.That(reads, Is.EqualTo(2), "Every trait reader must finish before any Ghost hook.");
+                    if (isOrigin)
+                    {
+                        Assert.That(originReads, Is.EqualTo(root.UpdateCount));
+                        root.GetComponent<Spatial>().SetCartesianPosition(new Double3(1002, 0, 0));
+                        originUpdated = true;
+                        return;
+                    }
+
+                    Assert.That(targetReads, Is.EqualTo(root.UpdateCount));
+                    Assert.That(originUpdated, Is.True, "The reference entity must update before its dependent.");
                     Spatial spatial = root.GetComponent<Spatial>();
-                    spatial.SetCartesianPosition(
-                        spatial.Position + new Double3(presence.Key.EntityId == "origin" ? 2 : 5, 0, 0));
+                    spatial.SetCartesianPosition(new Double3(1015, 0, 0));
                 };
             });
             Detector detector = new Detector();
@@ -82,26 +103,20 @@ namespace Emas.Tests
             SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             PipelineGhost target = (PipelineGhost)detector.Arrive("target").Root;
             PipelineGhost origin = (PipelineGhost)detector.Arrive("origin").Root;
-            int arrivals = 0;
-            // Send arrival callbacks only after behavior and final placement are done.
-            using (_realm.Query().OnAvailable(ghost =>
-            {
-                Assert.That(((PipelineGhost)ghost).UpdateCount, Is.EqualTo(1));
-                Assert.That(((Ghost)ghost).transform.position,
-                    Is.EqualTo(ghost.Key.EntityId == "origin" ? Vector3.zero : new Vector3(13, 0, 0)));
-                arrivals++;
-            }))
-            {
-                Assert.That(target.gameObject.activeSelf, Is.False);
-                _realm.Update();
-                Assert.That(arrivals, Is.EqualTo(2));
-                Assert.That(origin.UpdateCount, Is.EqualTo(1));
-                reads = 0;
-                _realm.Update();
-                Assert.That(target.UpdateCount, Is.EqualTo(2));
-                Assert.That(origin.UpdateCount, Is.EqualTo(2));
-                Assert.That(target.transform.position, Is.EqualTo(new Vector3(13, 0, 0)));
-            }
+            _realm.Update();
+            Assert.That(origin.UpdateCount, Is.EqualTo(1));
+            Assert.That(originReads, Is.EqualTo(1));
+            Assert.That(targetReads, Is.EqualTo(1));
+            yield return WaitForPoseWithoutRealmUpdate(origin, target);
+            Assert.That(origin.transform.position, Is.EqualTo(Vector3.zero));
+            Assert.That(target.transform.position, Is.EqualTo(new Vector3(13, 0, 0)));
+
+            originUpdated = false;
+            _realm.Update();
+            Assert.That(target.UpdateCount, Is.EqualTo(2));
+            Assert.That(origin.UpdateCount, Is.EqualTo(2));
+            Assert.That(originReads, Is.EqualTo(2));
+            Assert.That(targetReads, Is.EqualTo(2));
         }
 
         /// <summary>Only realm updates invoke the hook; startup, view requests and rejected nested updates do not.</summary>
@@ -247,6 +262,23 @@ namespace Emas.Tests
             Assert.That(replacement.UpdateCount, Is.EqualTo(1));
             Assert.That(replacement.IsAvailable, Is.True);
             Assert.That(_realm.Query().Single(), Is.SameAs(replacement));
+        }
+
+        private IEnumerator WaitForPoseWithoutRealmUpdate(PipelineGhost origin, PipelineGhost target)
+        {
+            for (int frame = 0; frame < 60; frame++)
+            {
+                if (origin.transform.position == Vector3.zero
+                    && Vector3.Distance(target.transform.position, new Vector3(13, 0, 0)) < 0.01f)
+                {
+                    yield break;
+                }
+
+                yield return null;
+            }
+
+            Assert.That(origin.transform.position, Is.EqualTo(Vector3.zero));
+            Assert.That(target.transform.position, Is.EqualTo(new Vector3(13, 0, 0)));
         }
     }
 }

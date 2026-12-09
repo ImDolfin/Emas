@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+- Process each entity's traits and Ghost hook before dispatching its packet; run the reference entity first. Start worker
+  processing immediately and apply the current cycle after Unity's late behavior callbacks.
+
+- Move built-in spatial conversion, interpolation, prediction, smoothing and frame composition to a persistent worker.
+  Stage complete raw entity snapshots, drain pending input and drop the oldest waiting packet on overflow. Preserve
+  channel/control state across drops, reject stale output and apply each completed pose set once. Preserve main-thread
+  custom callbacks.
 
 - Name coordinate encodings, conversion units, spatial tolerances, runtime policies, sample identifiers and editor
   layout/property paths. Share related constants within their owning feature while preserving values and defaults.

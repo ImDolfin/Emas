@@ -9,8 +9,11 @@ namespace Emas
         private double _clockOffset;
         private float _predictionTime;
 
-        /// <summary>Gets or sets the independent source used for absolute clock alignment.</summary>
-        /// <value>A source port, or null for relative alignment from all timed observations.</value>
+        /// <summary>Gets or sets the independent source used for shared clock alignment.</summary>
+        /// <value>
+        /// A source port, or null. Realm cycles then use their primary frame source when available;
+        /// standalone cycles use timed observations.
+        /// </value>
         public ISpatialSource ClockReference
         {
             get; set;

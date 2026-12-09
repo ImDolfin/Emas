@@ -17,7 +17,29 @@ Examples assume `using Emas;` and `using UnityEngine;`. `realm`, `ghost` and SDK
 | `SetGeographicRotation(yaw, pitch, roll)`      | Degrees: heading clockwise from true north, nose-up pitch, then right-wing-down roll. | Geographic.                                                  |
 | `SetEarthCenteredRotation(rotation, bodyAxes)` | Active body-to-ECEF quaternion; default body axes are X forward, Y right, Z down.     | Geographic.                                                  |
 
-Position and attitude arrive independently. Setters retain accepted input for the next Realm projection. `Position` is Cartesian XYZ or ECEF metres, never latitude/longitude. `RotationSpace` identifies the stored quaternion basis. Check `HasPosition` / `HasRotation` before reading channels. Convert mean-sea-level altitude to ellipsoidal height in the application.
+Position and attitude arrive independently. On tracked roots, setters stage raw input for the next processing cycle.
+The worker converts complete entity snapshots and publishes canonical raw observations separately from presented poses.
+`Position` is Cartesian XYZ or ECEF metres, never latitude/longitude; getters expose the latest completed observation.
+Channel values, flags and timestamps update together when its result is accepted. Unbound components process input
+synchronously. `RotationSpace` identifies the stored quaternion basis. Check `HasPosition` / `HasRotation` before reading
+channels. Convert mean-sea-level altitude to ellipsoidal height in the application.
+
+`Realm.Update()` processes each entity's enabled traits, then its `Ghost.OnUpdate()`, before dispatching that entity's
+input packet. The reference-frame entity runs first so dependent entities use its current observation. Hook writes join the
+same packet. The worker starts with the first released packet and consumes later packets as they arrive.
+Presentation uses the common reference time; an explicit `Timing.ClockReference` selects an independent clock.
+After Unity's `PreLateUpdate.ScriptRunBehaviourLateUpdate` callbacks, Emas waits for the current cycle and applies its
+completed results. This barrier covers default, setup-owned and manually updated Realms. A slow worker can delay the tail
+of LateUpdate. Direct root transform edits from `OnUpdate` can be overwritten by the cycle's later result. The barrier
+does not repeat detector, trait or Ghost updates. Initial availability, view activation and query notifications stay in
+the regular `Realm.Update` cycle.
+Spatial roots wait for their first completed source result before availability and initial activation.
+An already applied result does not write the pose again. The worker aligns presentation with a usable reference;
+without one, it uses available source timing without waiting for a reference packet. Geographic placement still needs
+a valid origin. Queue overload drops the oldest waiting observation packet; retained channel/control state survives.
+Custom filters, extrapolation/playback strategies and external sources keep their main-thread execution contract.
+Configuration or ownership changes discard incompatible completed batches, including dependent attachment poses.
+Continuously changing controls can delay output for the Realm; ordinary observations do not invalidate a batch.
 
 For native ECEF attitude, decode SDK quaternion ordering and invert passive ECEF-to-body attitudes before supplying them. A custom right-handed body mapping can be passed explicitly:
 

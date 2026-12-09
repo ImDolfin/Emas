@@ -37,8 +37,7 @@ namespace Emas
         private readonly Timestamp?[] _seen = new Timestamp?[ObservationChannelCount];
         private FilterState _source;
         private bool _initialized;
-        private readonly Spatial _spatial;
-        private readonly List<Filter> _filters = new List<Filter>();
+        private readonly SpatialProcessingState _spatial;
         private PoseHistory _history;
         private MotionData _motion;
         private FilterState _state;
@@ -53,8 +52,7 @@ namespace Emas
         private double? _positionReceivedTime;
         private double? _rotationReceivedTime;
 
-        internal Spatial Spatial => _spatial;
-        internal Ghost Ghost => _spatial.Ghost;
+        internal SpatialProcessingState Spatial => _spatial;
         internal RotationSpace RotationSpace => _spatial.InputRotationSpace;
         internal CoordinateSystem? EarthCenteredBodyAxes => _spatial.EarthCenteredBodyAxes;
         internal bool HasPosition => _filtering ? _state.Position.HasValue : _spatial.HasInputPosition;
@@ -84,7 +82,7 @@ namespace Emas
         internal bool HasAngularVelocity => _filtering ? _motion.HasAngularVelocity : _spatial.HasInputAngularVelocity;
         internal int Signature => _signature;
 
-        internal PredictionInput(Spatial spatial)
+        internal PredictionInput(SpatialProcessingState spatial)
         {
             _spatial = spatial;
         }
@@ -95,16 +93,15 @@ namespace Emas
         /// <returns>Whether the active filter configuration changed.</returns>
         internal bool Refresh(CoordinateSystem axes, double timestamp)
         {
-            _spatial.GetComponents(_filters);
             int signature = 0;
             bool filtering = false;
-            for (int index = 0; index < _filters.Count; index++)
+            for (int index = 0; index < _spatial.Filters.Count; index++)
             {
-                Filter filter = _filters[index];
-                if (Enabled(filter))
+                SpatialFilterProcessor filter = _spatial.Filters[index];
+                if (filter.Enabled)
                 {
                     filtering = true;
-                    signature = unchecked((signature * 397 ^ filter.GetInstanceID()) * 397 ^ filter.SettingsVersion);
+                    signature = unchecked((signature * 397 ^ filter.Id) * 397 ^ filter.SettingsVersion);
                 }
             }
 
@@ -125,9 +122,9 @@ namespace Emas
             _filtering = filtering;
             if (!filtering)
             {
-                for (int index = 0; index < _filters.Count; index++)
+                for (int index = 0; index < _spatial.Filters.Count; index++)
                 {
-                    _filters[index].Deactivate();
+                    _spatial.Filters[index].Deactivate();
                 }
 
                 _initialized = false;
@@ -168,9 +165,9 @@ namespace Emas
 
             // Reset application estimators only after the accepted-input caches are consistent.
             System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
-            for (int index = 0; index < _filters.Count; index++)
+            for (int index = 0; index < _spatial.Filters.Count; index++)
             {
-                Filter filter = _filters[index];
+                SpatialFilterProcessor filter = _spatial.Filters[index];
                 if (filter == null)
                 {
                     continue;
@@ -207,9 +204,9 @@ namespace Emas
 
             // Replaying accepted batches preserves interpolation and derivative history.
             // Samples with the same SDK timestamp enter the filters as one coherent state.
-            for (int index = 0; index < _filters.Count; index++)
+            for (int index = 0; index < _spatial.Filters.Count; index++)
             {
-                _filters[index].ClearState();
+                _spatial.Filters[index].ClearState();
             }
 
             _initialized = true;
@@ -394,10 +391,10 @@ namespace Emas
 
         private void Apply(FilterState state, CoordinateSystem axes, double timestamp)
         {
-            for (int index = 0; index < _filters.Count; index++)
+            for (int index = 0; index < _spatial.Filters.Count; index++)
             {
-                Filter filter = _filters[index];
-                if (Enabled(filter))
+                SpatialFilterProcessor filter = _spatial.Filters[index];
+                if (filter.Enabled)
                 {
                     try
                     {
@@ -660,23 +657,6 @@ namespace Emas
                 }
             }
             return true;
-        }
-
-        private static bool Enabled(Filter filter)
-        {
-            if (!filter.enabled)
-            {
-                return false;
-            }
-
-            Smoothing smoothing = filter as Smoothing;
-            if (smoothing != null)
-            {
-                return smoothing.PositionHalfLife > 0 || smoothing.RotationHalfLife > 0;
-            }
-
-            PacketCorrection correction = filter as PacketCorrection;
-            return correction == null || correction.Duration > 0;
         }
     }
 }
