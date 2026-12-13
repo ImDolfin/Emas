@@ -22,6 +22,7 @@ namespace Emas.Tests
         [Test]
         public void BurstPositionBasisRoundTrip_KeepsCartesianAttitudeOutOfGeographicProjection()
         {
+            // Arrange. Start in geographic space with an accepted geographic attitude.
             var origin = new GeoPosition(52, 13, 1000);
             var frame = new ReferenceFrame
             {
@@ -38,9 +39,12 @@ namespace Emas.Tests
                 Double3 position = origin.ToEarthCentered();
                 spatial.SetEarthCenteredPosition(position, Timestamp.FromSeconds(1));
                 spatial.SetGeographicRotation(0, 0, 0, Timestamp.FromSeconds(1));
+
+                // Act and assert. Complete the first sample and confirm that the attitude is available.
                 realm.Update();
                 Assert.That(source.Observe().HasRotation, Is.True);
 
+                // Act. Switch through Cartesian input and overfill the pending capture after returning to geographic input.
                 Quaternion cartesianAttitude = Quaternion.AngleAxis(30, Vector3.up);
                 spatial.SetCartesianPosition(default(Double3), Timestamp.FromSeconds(2));
                 spatial.SetSourceRotation(cartesianAttitude, Timestamp.FromSeconds(2));
@@ -55,6 +59,7 @@ namespace Emas.Tests
                 }
                 realm.Update();
 
+                // Assert. The incompatible Cartesian attitude is retained in raw data and excluded from geographic projection.
                 SpatialSource snapshot = source.Observe();
                 Assert.That(snapshot.IsAvailable, Is.True);
                 Assert.That(snapshot.PositionTime, Is.EqualTo(Timestamp.FromSeconds(805)));
@@ -62,6 +67,7 @@ namespace Emas.Tests
                 Assert.That(spatial.HasRotation, Is.True);
                 Assert.That(Quaternion.Angle(spatial.Rotation, cartesianAttitude), Is.LessThan(0.01f));
 
+                // Act and assert. A fresh geographic attitude restores projected rotation.
                 spatial.SetGeographicRotation(10, 0, 0, Timestamp.FromSeconds(806));
                 realm.Update();
                 Assert.That(source.Observe().HasRotation, Is.True);

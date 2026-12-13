@@ -17,6 +17,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void SteadyTurn_PositionHistoryRecoversEndpointVelocity(bool suppliedRate)
         {
+            // Arrange
             CoordinatedTurnExtrapolation model = new CoordinatedTurnExtrapolation();
             Spatial estimated = Create("pose-derived", model);
             Spatial supplied = Create("SDK velocity", model);
@@ -48,10 +49,13 @@ namespace Emas.Tests
                 }
             }
 
+            Double3 expected = Path(initial, rate, bodyVelocity, default(Double3), 0.64d);
+
+            // Act. Advance the common clock to the prediction target.
             AdvanceClock();
             Realm.Update();
 
-            Double3 expected = Path(initial, rate, bodyVelocity, default(Double3), 0.64d);
+            // Assert
             double estimateError = Error(estimated, expected);
             double suppliedError = Error(supplied, expected);
             TestContext.WriteLine("Turn error: pose-derived=" + estimateError + " m; supplied=" + suppliedError + " m");
@@ -60,8 +64,10 @@ namespace Emas.Tests
             Assert.That(Quaternion.Angle(estimated.transform.rotation, Attitude(initial, rate, 0.64d)), Is.LessThan(0.08f));
             Assert.That(Error(straight, Path(initial, rate, bodyVelocity, default(Double3), 0.24d)), Is.LessThan(0.002d));
 
-            // Repeated evaluation must not feed predictions back into the raw samples.
+            // Act. Repeated evaluation must not feed predictions back into the raw samples.
             Realm.Update();
+
+            // Assert
             Assert.That(Error(estimated, expected), Is.LessThan(0.004d));
             Assert.That(estimated.PositionTime, Is.EqualTo(Stamp(0.24d)));
         }
@@ -72,6 +78,7 @@ namespace Emas.Tests
         [Test]
         public void PositionHistory_UsesInertialAccelerationAndRestartsAfterTeleport()
         {
+            // Arrange
             Realm.ReferenceFrame = new ReferenceFrame
             {
                 Space = ReferenceSpace.Geographic,
@@ -95,21 +102,29 @@ namespace Emas.Tests
                     Stamp(time));
             }
 
+            // Act. Advance past the newest observed turn.
             AdvanceClock();
             Realm.Update();
 
+            // Assert
             Assert.That(Error(spatial, Path(initial, rate, velocity, acceleration, 0.64d)), Is.LessThan(0.004d));
 
-            // A teleport cannot fit against motion on the other side of the discontinuity.
+            // Act. A teleport cannot fit against motion on the other side of the discontinuity.
             SetPose(spatial, new Double3(1000, 0, 0), Quaternion.identity, 0.3d);
             spatial.ClearAcceleration();
             spatial.ClearAngularVelocity();
             spatial.ResetPresentation();
             Realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(1000, 0, 0)), Is.LessThan(0.001d));
+
+            // Act. Publish a second sample after the teleport.
             SetPose(spatial, new Double3(1001, 0, 0), Quaternion.identity, 0.4d);
             SetAcceleration(spatial, default(Double3), Stamp(0.4d));
             Realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
         }
 
@@ -120,6 +135,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator ContinuousTurn_DefaultPacketCorrectionTracksThePredictedTrajectory()
         {
+            // Arrange
             ReferenceFrame frame = Realm.ReferenceFrame;
             Double3 origin = frame.Position;
             frame.Source = SpatialSetup.Source(Realm, new Key("turns", new Kind("turn"), "reference"));
@@ -142,6 +158,8 @@ namespace Emas.Tests
             double maxPositionError = 0;
             float maxAngularError = 0;
             int checkedFrames = 0;
+
+            // Act. Stream the same turn to both roots.
             do
             {
                 double time = Time.realtimeSinceStartupAsDouble - started;
@@ -176,6 +194,7 @@ namespace Emas.Tests
             }
             while (Time.realtimeSinceStartupAsDouble - started < 0.55d);
 
+            // Assert
             TestContext.WriteLine(
                 "Continuous turn: max position error=" + maxPositionError
                     + " m; max angular error=" + maxAngularError + " degrees");

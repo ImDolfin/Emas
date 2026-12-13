@@ -64,7 +64,7 @@ namespace Emas.Tests
         [Test]
         public void LateParent_ResolvesChainsAndRecoversAfterRediscovery()
         {
-            // Find the last child first. It must wait for its missing parents before it can be shown.
+            // Arrange. Find the last child first. It must wait for its missing parents before it can be shown.
             RegisterView();
             _partsAnchor.Transform.SetPositionAndRotation(new Vector3(100, -20, 7), Quaternion.AngleAxis(20, Vector3.up));
             _partsAnchor.Transform.localScale = new Vector3(2, 3, 4);
@@ -80,8 +80,11 @@ namespace Emas.Tests
             _realm.Manifest(mount);
             MeshRenderer renderer = tip.gameObject.AddComponent<MeshRenderer>();
             BoxCollider collider = tip.gameObject.AddComponent<BoxCollider>();
+
+            // Act. Process the pending attachment chain.
             _realm.Update();
 
+            // Assert. The children remain tracked and wait for placement.
             Assert.That(tip.IsAvailable, Is.True);
             Assert.That(_realm.Query().Count, Is.EqualTo(2));
             Assert.That(tipSpatial.IsInRange, Is.False);
@@ -90,7 +93,7 @@ namespace Emas.Tests
             Assert.That(renderer.enabled, Is.False);
             Assert.That(collider.enabled, Is.False);
 
-            // Parent scale must not change the offsets. Parts must stay under their own Anchors.
+            // Act and assert. Parent scale must not change the offsets. Parts must stay under their own Anchors.
             Ghost parent = _parents.Arrive("vehicle");
             Spatial parentSpatial = parent.GetComponent<Spatial>();
             parentSpatial.SetCartesianPosition(new Double3(10, 20, 30));
@@ -142,6 +145,7 @@ namespace Emas.Tests
         [Test]
         public void GeographicReference_AttachmentOverridesPacketsAndDetachResumesLatestPose()
         {
+            // Arrange. Use a geographic reference and give a future attached part a raw position.
             Key parentKey = new Key("parents", AttachmentKind, "vehicle");
             ReferenceFrame frame = new ReferenceFrame
             {
@@ -161,19 +165,25 @@ namespace Emas.Tests
             spatial.SetGeographicPosition(stalePosition);
             spatial.SetGeographicRotation(10, 20, 30);
             spatial.Attach(parentKey, new Vector3(1, 0, 2));
+
+            // Act. Project the part before attaching it.
             _realm.Update();
+
+            // Assert. The distant source pose is outside the visible range.
             Assert.That(spatial.IsInRange, Is.False);
 
             Ghost parent = _parents.Arrive("vehicle");
             Spatial parentSpatial = parent.GetComponent<Spatial>();
             parentSpatial.SetGeographicPosition(new GeoPosition(0, 0, 0));
             parentSpatial.SetGeographicRotation(90, 0, 0);
+
+            // Act and assert. Attaching changes the presented pose while retaining the raw observation.
             _realm.Update();
             AssertPosition(part, new Vector3(7, 6, 6));
             AssertRotation(part, frame.UnityRotation);
             Assert.That(spatial.Position, Is.EqualTo(stalePosition.ToEarthCentered()));
 
-            // Move the reference and parent while sending unrelated source positions for the part.
+            // Act and assert. Move the reference and parent while sending unrelated source positions for the part.
             GeoPosition movedPosition = new GeoPosition(10, 10, 100);
             parentSpatial.SetGeographicPosition(movedPosition);
             parentSpatial.SetGeographicRotation(180, 30, 20);
@@ -182,7 +192,8 @@ namespace Emas.Tests
             AssertPosition(part, new Vector3(7, 6, 6));
             AssertRotation(part, frame.UnityRotation);
 
-            // Offsets use Unity axes even with NED source quaternions, and apply the presentation range themselves.
+            // Act and assert. Offsets use Unity axes even with NED source quaternions, and apply the presentation range
+            // themselves.
             spatial.Attach(parentKey, new Vector3(11, 0, 0));
             _realm.Update();
             Assert.That(spatial.IsInRange, Is.False);
@@ -213,7 +224,7 @@ namespace Emas.Tests
         [Test]
         public void AttachmentCycle_HidesDependentsAndRecoversWhenBroken()
         {
-            // A part cannot be placed while its chain of parents loops back on itself.
+            // Arrange. A part cannot be placed while its chain of parents loops back on itself.
             Ghost child = _parts.Arrive("child");
             Ghost first = _parts.Arrive("first");
             Ghost second = _parts.Arrive("second");
@@ -224,15 +235,18 @@ namespace Emas.Tests
             firstSpatial.Attach(second.Key, Vector3.right);
             secondSpatial.Attach(first.Key, Vector3.up);
             secondSpatial.SetCartesianPosition(new Double3(10, 20, 30));
+
+            // Act. Resolve the cyclic graph.
             _realm.Update();
 
+            // Assert. All dependents are hidden until the chain can be evaluated.
             Assert.That(firstSpatial.IsInRange, Is.False);
             Assert.That(secondSpatial.IsInRange, Is.False);
             Assert.That(childSpatial.IsInRange, Is.False);
             Assert.That(_realm.Query().Count, Is.EqualTo(3));
             Assert.That(_parts.LastError, Is.Null);
 
-            // Break the loop so Emas can place each parent before its child.
+            // Act and assert. Break the loop so Emas can place each parent before its child.
             secondSpatial.Detach();
             _realm.Update();
             AssertPosition(second, new Vector3(10, 20, 30));
@@ -240,7 +254,8 @@ namespace Emas.Tests
             AssertPosition(child, new Vector3(11, 20, 31));
             Assert.That(childSpatial.IsInRange, Is.True);
 
-            // An unavailable spatial parent suppresses its attached dependents and recovers with a new absolute pose.
+            // Act and assert. An unavailable spatial parent suppresses its attached dependents and recovers with a new absolute
+            // pose.
             _realm.ReferenceFrame = new ReferenceFrame { Position = default, MaxDistance = 5 };
             _realm.Update();
             Assert.That(childSpatial.IsInRange, Is.False);
@@ -257,17 +272,20 @@ namespace Emas.Tests
         [Test]
         public void InvalidAttachment_PreservesPendingTargetAndDetachWaitsForAbsolutePose()
         {
+            // Arrange. Retain a pending attachment with no absolute position.
             Ghost part = _parts.Arrive("part");
             Spatial spatial = part.GetComponent<Spatial>();
             Key missing = new Key("parents", AttachmentKind, "later");
             spatial.Attach(missing, Vector3.right);
+
+            // Act and assert. Reject invalid reattachments without replacing the existing target.
             Assert.Throws<ArgumentException>(() => spatial.Attach(default, Vector3.zero));
             Assert.Throws<ArgumentException>(() => spatial.Attach(part.Key, Vector3.zero));
             Assert.Throws<ArgumentOutOfRangeException>(() => spatial.Attach(missing, new Vector3(float.NaN, 0, 0)));
             Assert.Throws<ArgumentOutOfRangeException>(() => spatial.Attach(missing, Vector3.zero, default));
             Assert.That(spatial.AttachedTo, Is.EqualTo(missing));
 
-            // Detaching cannot invent a source position that was never supplied.
+            // Act and assert. Detaching cannot invent a source position that was never supplied.
             spatial.Detach();
             _realm.Update();
             Assert.That(spatial.AttachedTo, Is.Null);

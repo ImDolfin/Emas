@@ -53,6 +53,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void TurningClimb_UsesHistoryAndPreservesIndependentVerticalMotion(bool geographic)
         {
+            // Arrange
             if (geographic)
             {
                 _realm.ReferenceFrame = new ReferenceFrame
@@ -91,8 +92,13 @@ namespace Emas.Tests
 
             SetRotation(courseAttitude, Attitude(0.24d), 0.24d);
             AdvanceClock();
-            _realm.Update();
+
             Double3 expected = Path(0.64d);
+
+            // Act
+            _realm.Update();
+
+            // Assert
             foreach (Spatial spatial in new[] { poses, sdk, positionsOnly, velocitiesOnly, courseAttitude })
             {
                 double error = Error(spatial, expected);
@@ -102,19 +108,29 @@ namespace Emas.Tests
 
             Assert.That(Quaternion.Angle(poses.transform.rotation, Attitude(0.64d)), Is.LessThan(0.08f));
             Assert.That(Quaternion.Angle(courseAttitude.transform.rotation, Attitude(0.64d)), Is.LessThan(0.08f));
+
+            // Act. Repeat projection of the retained samples.
             _realm.Update();
+
+            // Assert
             Assert.That(Error(positionsOnly, expected), Is.LessThan(0.01d));
             Assert.That(poses.PositionTime, Is.EqualTo(Stamp(0.24d)));
 
-            // Inertial acceleration includes the normal turn component. Its vertical
+            // Act. Inertial acceleration includes the normal turn component. Its vertical
             // component must not accelerate climb, either in prediction or time alignment.
             SetAcceleration(sdkMotion.GetComponent<Spatial>(), SourceVector(Acceleration(0.24d)), Stamp(0.24d));
             _realm.Update();
+
+            // Assert
             Assert.That(Error(sdk, expected), Is.LessThan(0.01d));
+
+            // Act. Advance the pose past the last SDK motion sample.
             SetPosition(sdk, Path(0.3d), 0.3d);
             SetRotation(sdk, Attitude(0.3d), 0.3d);
             SetAcceleration(sdkMotion.GetComponent<Spatial>(), SourceVector(Acceleration(0.3d)), Stamp(0.3d));
             _realm.Update();
+
+            // Assert
             Assert.That(Error(sdk, Path(0.7d)), Is.LessThan(0.01d));
         }
 
@@ -127,6 +143,7 @@ namespace Emas.Tests
         [TestCase(false)]
         public void BankAndPitch_PredictAttitudeWithoutBendingTheClimb(bool roll)
         {
+            // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             _realm.ReferenceFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
             Spatial spatial = Create(
@@ -144,9 +161,14 @@ namespace Emas.Tests
                 origin,
                 Stamp(0.24d));
             AdvanceClock();
-            _realm.Update();
-            Assert.That(Error(spatial, velocity * 0.4d), Is.LessThan(0.001d));
+
             Quaternion expected = Quaternion.AngleAxis(angular.magnitude * 0.4f * Mathf.Rad2Deg, angular.normalized) * attitude;
+
+            // Act
+            _realm.Update();
+
+            // Assert
+            Assert.That(Error(spatial, velocity * 0.4d), Is.LessThan(0.001d));
             Assert.That(Quaternion.Angle(spatial.transform.rotation, expected), Is.LessThan(0.08f));
         }
 
@@ -157,34 +179,54 @@ namespace Emas.Tests
         [Test]
         public void SparseHistory_ResetsAndHonorsVerticalRateAndPredictionCaps()
         {
+            // Arrange
             ConstantTurnClimbAccelerationExtrapolation strategy = new ConstantTurnClimbAccelerationExtrapolation { };
             Spatial spatial = Create("sparse", strategy, out Extrapolation motion);
             SetPosition(spatial, default(Double3), 0);
             SetAcceleration(motion.GetComponent<Spatial>(), SourceVector(new Double3(100, 200, 0)), Stamp(0));
             AdvanceClock();
+
+            // Act
             _realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, default(Double3)), Is.LessThan(0.001d));
+
+            // Act. Add successive positions to build the fit.
             motion.GetComponent<Spatial>().ClearAcceleration();
             SetPosition(spatial, new Double3(1, 2, 0), 0.1d);
             _realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(5, 10, 0)), Is.LessThan(0.001d));
             SetPosition(spatial, new Double3(4, 4, 0), 0.2d);
             _realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(36, 12, 0)), Is.LessThan(0.001d));
 
+            // Act. Reset after a discontinuity.
             SetPosition(spatial, new Double3(1000, 100, 0), 0.3d);
             spatial.ResetPresentation();
             _realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(1000, 100, 0)), Is.LessThan(0.001d));
+
+            // Act. Restore motion after the reset.
             SetVelocity(motion.GetComponent<Spatial>(), SourceVector(new Double3(0, 5, 0)), Stamp(0.3d));
             motion.GetComponent<Spatial>().SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, Stamp(0.3d));
             _realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(1000, 102, 0)), Is.LessThan(0.001d));
             SetAcceleration(motion.GetComponent<Spatial>(), SourceVector(new Double3(100, 200, 0)), Stamp(0.3d));
             _realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(1008, 102, 0)), Is.LessThan(0.001d));
 
-            // The latest SDK velocity is still zero horizontally at t=0.3. A newer
+            // Act. The latest SDK velocity is still zero horizontally at t=0.3. A newer
             // pose/acceleration at t=0.4 must align that velocity through a turning start.
             SetPosition(spatial, new Double3(1000, 100, 0), 0.4d);
             SetRotation(spatial, Quaternion.AngleAxis(0.06f * Mathf.Rad2Deg, Vector3.up), 0.4d);
@@ -198,13 +240,20 @@ namespace Emas.Tests
                     8d * Math.Cos(0.06d) - 0.48d * Math.Sin(0.06d))),
                 Stamp(0.4d));
             _realm.Update();
-            // Independent midpoint integral, 80,000 steps over t=0.1..0.5 with
+
+            // Assert. Independent midpoint integral, 80,000 steps over t=0.1..0.5 with
             // speed=8*t and course=0.6*t. Step halving agrees within 2e-11 metres.
             Assert.That(Error(spatial, new Double3(1000.196606352d, 102, 0.937648240d)), Is.LessThan(0.001d));
+
+            // Act. Disable prediction and reset presentation.
             motion.enabled = false;
             spatial.ResetPresentation();
             _realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(1000, 100, 0)), Is.LessThan(0.001d));
+
+            // Act and assert. Reject invalid gravity and prediction horizons.
             Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Gravity = 0);
             Assert.Throws<ArgumentOutOfRangeException>(
                 () => strategy.Predict(new PredictionRequest(

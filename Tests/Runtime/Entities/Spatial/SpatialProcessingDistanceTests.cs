@@ -27,7 +27,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void RealmProcessingDistance_BypassesDistantMotionAndRecoversAtTheBoundary(bool geographic)
         {
-            // Hold the reference between captures so a point exactly on its radius remains an exact boundary.
+            // Arrange. Hold the reference between captures so a point exactly on its radius remains an exact boundary.
             _realm.Dispose();
             _realm = CreateSynchronousRealm(new FixedTimeSource());
             _source = new TestSource();
@@ -71,7 +71,11 @@ namespace Emas.Tests
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
             SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
+
+            // Act. Resolve the followed reference while its input lies beyond the processing radius.
             _realm.Update();
+
+            // Assert. The reference is still predicted and maintains its placed origin.
             Assert.That(ProjectionTestValues.Local(_realm, frame).DistanceTo(referenceSpatial.Position), Is.GreaterThan(150));
             AssertPosition(reference.transform.position, frame.UnityPosition);
             AssertRotation(reference.transform.rotation, frame.UnityRotation);
@@ -109,7 +113,10 @@ namespace Emas.Tests
                 smoothing.PositionHalfLife = 10;
                 smoothing.RotationHalfLife = 10;
             }
+            // Act. Process a distant entity alongside an unprocessed control.
             _realm.Update();
+
+            // Assert. Distant output uses the observed pose without calling prediction.
             Assert.That(distant.TryGetObservedUnityPose(out Pose observed), Is.True);
             AssertPosition(distant.transform.position, observed.position, 0.01f);
             AssertRotation(distant.transform.rotation, observed.rotation);

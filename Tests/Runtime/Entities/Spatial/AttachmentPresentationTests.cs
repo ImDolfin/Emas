@@ -16,7 +16,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator Smoothing_GeographicReferenceAndAttachmentsSharePresentationPose()
         {
-            // The followed root, a separate target and an attached part must all use the same smoothed reference.
+            // Arrange. The followed root, a separate target and an attached part must all use the same smoothed reference.
             GeoPosition origin = new GeoPosition(52.520008, 13.404954, 40);
             ReferenceFrame frame = new ReferenceFrame
             {
@@ -50,7 +50,11 @@ namespace Emas.Tests
             partSpatial.SetBodyAngularVelocity(new Double3(10, 20, 30), CoordinateSystem.Unity, ignoredPartTime);
             Vector3 offset = new Vector3(2, 0, 0);
             partSpatial.Attach(reference.Key, offset);
+
+            // Act. Update once to initialize the accepted pose.
             _realm.Update();
+
+            // Assert. The first observation establishes the reference position.
             Assert.That(
                 SpatialSetup.For(_realm).ProjectedTime,
                 Is.Null,
@@ -59,7 +63,11 @@ namespace Emas.Tests
             Double3 input = new GeoPosition(52.520058, 13.404954, 40).ToEarthCentered();
             spatial.SetEarthCenteredPosition(input);
             spatial.SetGeographicRotation(90, 0, 0);
+
+            // Act. Advance smoothing after changing the reference pose.
             yield return AdvanceSmoothing(0.08);
+
+            // Assert. The followed origin, target, and attached part share the smoothed presentation.
             Assert.That(
                 Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, origin.ToEarthCentered()),
                 Is.GreaterThan(0));
@@ -76,7 +84,7 @@ namespace Emas.Tests
             AssertPosition(target.transform.position, targetPosition);
             AssertPosition(part.transform.position, reference.transform.position + reference.transform.rotation * offset);
 
-            // Change one filter while the other continues smoothing.
+            // Act and assert. Change one filter while the other continues smoothing.
             smoothing.RotationHalfLife = 0;
             spatial.SetGeographicRotation(180, 0, 0);
             _realm.Update();
@@ -136,7 +144,7 @@ namespace Emas.Tests
         [Test]
         public void Manifest_FromArrivalObserversPreservesSharedAttachmentPresentation()
         {
-            // Request views in arrival callbacks. All roots must already be at their final positions for this update.
+            // Arrange. Request views in arrival callbacks. All roots must already be at their final positions for this update.
             RegisterView(observeEnable: true);
             ReferenceFrame frame = new ReferenceFrame
             {
@@ -186,9 +194,12 @@ namespace Emas.Tests
                     smoothing.RotationHalfLife = 0.04f;
                     sourceRequestReturnedView = _realm.Manifest(parent) != null;
                 };
+
+                // Act. Process detection, projection, and the arrival callbacks in one update.
                 _realm.Update();
             }
 
+            // Assert. Arrival callbacks see complete attachment poses, and their view requests preserve them.
             Assert.That(sourceRequestReturnedView, Is.False, "Source-phase requests still wait for complete projection.");
             Assert.That(arrivals, Is.EqualTo(4));
             Assert.That(presentationChanged, Is.False,
@@ -207,6 +218,8 @@ namespace Emas.Tests
             parent.GetComponent<Smoothing>().enabled = false;
             Spatial parentSpatial = parent.GetComponent<Spatial>();
             parentSpatial.SetCartesianPosition(new Double3(1020, 0, 0));
+
+            // Act and assert. Resetting presentation before a later request applies fresh data to the existing view.
             parentSpatial.ResetPresentation(); // This standalone request deliberately teleports to the fresh pose.
             Assert.That(_realm.Manifest(parent), Is.SameAs(existingView));
             Assert.That(

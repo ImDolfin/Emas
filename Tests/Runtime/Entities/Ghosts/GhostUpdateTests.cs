@@ -58,6 +58,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator OnUpdate_RunsAfterOwnTraitsAndWritesIntoTheCurrentSpatialBatch()
         {
+            // Arrange. Record trait reads and hook order for a followed origin and its target.
             int originReads = 0;
             int targetReads = 0;
             bool originUpdated = false;
@@ -103,14 +104,23 @@ namespace Emas.Tests
             SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             PipelineGhost target = (PipelineGhost)detector.Arrive("target").Root;
             PipelineGhost origin = (PipelineGhost)detector.Arrive("origin").Root;
+
+            // Act. Run one Realm update to publish both Ghost packets.
             _realm.Update();
+
+            // Assert. The origin reports once and both traits are read once.
             Assert.That(origin.UpdateCount, Is.EqualTo(1));
             Assert.That(originReads, Is.EqualTo(1));
             Assert.That(targetReads, Is.EqualTo(1));
+
+            // Act. Let Unity collect the pending spatial result.
             yield return WaitForPoseWithoutRealmUpdate(origin, target);
+
+            // Assert. The applied target pose includes the data written by its hook.
             Assert.That(origin.transform.position, Is.EqualTo(Vector3.zero));
             Assert.That(target.transform.position, Is.EqualTo(new Vector3(13, 0, 0)));
 
+            // Act. Advance again and check for a single new read and hook call per Ghost.
             originUpdated = false;
             _realm.Update();
             Assert.That(target.UpdateCount, Is.EqualTo(2));
@@ -123,10 +133,15 @@ namespace Emas.Tests
         [Test]
         public void OnUpdate_RunsOncePerUpdateWithoutStartupOrViewRequestTicks()
         {
+            // Arrange. Publish the Ghost from the detector's startup callback.
             PipelineGhost ghost = null;
             Detector detector = new Detector();
             detector.Starting = () => ghost = detector.Publish("one");
+
+            // Act. Start the detector.
             _realm.GetOrCreateAnchor("sdk", detector);
+
+            // Assert. Startup activates the Ghost without calling its frame hook.
             Assert.That(ghost.IsAvailable, Is.True);
             Assert.That(ghost.UpdateCount, Is.Zero);
             ghost.Updating = () =>
@@ -135,6 +150,8 @@ namespace Emas.Tests
                 Assert.Throws<InvalidOperationException>(() => _realm.Update());
                 _realm.Manifest(ghost);
             };
+
+            // Act and assert. Only Realm.Update advances the hook count.
             _realm.Update();
             Assert.That(ghost.UpdateCount, Is.EqualTo(1));
             _realm.Manifest(ghost);
@@ -148,20 +165,25 @@ namespace Emas.Tests
         [Test]
         public void OnUpdate_SkipsIneligibleGhostsAndResumesAfterRediscovery()
         {
+            // Arrange. Retain a disappeared Ghost long enough to test rediscovery.
             Detector detector = new Detector { DisappearanceGracePeriod = TimeSpan.FromMinutes(1) };
             _realm.GetOrCreateAnchor("sdk", detector);
-            // Preparing a Ghost does not mark it as detected. Disabling its behavior must not remove it.
+            // Act and assert. Preparing a Ghost does not mark it as detected. Disabling its behavior must not remove it.
             PipelineGhost ghost = _realm.Prepare<PipelineGhost>("sdk", TestKind, "one");
             _realm.Update();
             Assert.That(ghost.UpdateCount, Is.Zero);
+
+            // Act and assert. A disabled Ghost remains tracked while its frame hook is skipped.
             Assert.That(detector.Publish("one"), Is.SameAs(ghost));
             ghost.enabled = false;
             _realm.Update();
             Assert.That(ghost.UpdateCount, Is.Zero);
+
+            // Act and assert. Re-enabling the Ghost restores its frame hook.
             ghost.enabled = true;
             _realm.Update();
             Assert.That(ghost.UpdateCount, Is.EqualTo(1));
-            // Keep the object during the grace period. Run its behavior again when it returns.
+            // Act and assert. Keep the object during the grace period. Run its behavior again when it returns.
             detector.Lose("one");
             _realm.Update();
             Assert.That(ghost.IsAvailable, Is.False);
@@ -178,6 +200,7 @@ namespace Emas.Tests
         [Test]
         public void OnUpdate_FailureIsolatesOnlyItsEntity()
         {
+            // Arrange. Place a failing Ghost beside healthy Ghosts on the same and separate detectors.
             Detector failing = new Detector();
             Detector healthy = new Detector();
             _realm.GetOrCreateAnchor("sdk", failing, healthy);
@@ -198,10 +221,12 @@ namespace Emas.Tests
                     throw;
                 }
             };
-            // Keep the same detector running for its healthy sibling.
+            // Act. Keep the same detector running for its healthy sibling.
             ExpectedErrors.Verify(
                 _realm.Update,
                 "operation 'Ghost.OnUpdate'.*entity 'bad'.*The ghost is owned by another source");
+
+            // Assert. The failure is confined to the Ghost that threw.
             Assert.That(failing.IsActive, Is.True);
             Assert.That(failing.LastError, Is.Null);
             Assert.That(bad.LastError, Is.SameAs(error));
@@ -210,6 +235,8 @@ namespace Emas.Tests
             Assert.That(healthy.IsActive, Is.True);
             Assert.That(good.UpdateCount, Is.EqualTo(1));
             Assert.That(_realm.Query().Count, Is.EqualTo(2));
+
+            // Act and assert. On the next update only the healthy Ghosts keep running.
             _realm.Update();
             Assert.That(bad.UpdateCount, Is.EqualTo(1));
             Assert.That(sibling.UpdateCount, Is.EqualTo(2));
@@ -221,13 +248,18 @@ namespace Emas.Tests
         [Test]
         public void OnUpdate_DisposalStopsRemainingCallbacks()
         {
+            // Arrange. Make either Ghost dispose the Realm from its first hook.
             Detector detector = new Detector();
             _realm.GetOrCreateAnchor("sdk", detector);
             PipelineGhost first = detector.Publish("first");
             PipelineGhost second = detector.Publish("second");
             first.Updating = _realm.Dispose;
             second.Updating = _realm.Dispose;
+
+            // Act. Run the update that disposes the Realm.
             _realm.Update();
+
+            // Assert. The remaining hook is skipped, including on a later update.
             Assert.That(_realm.Query().Count, Is.Zero);
             _realm.Update();
             Assert.That(first.UpdateCount + second.UpdateCount, Is.EqualTo(1));
@@ -239,6 +271,7 @@ namespace Emas.Tests
         [Test]
         public void OnUpdate_PopulationChangesWaitForNextPass()
         {
+            // Arrange. Have an existing Ghost replace itself during its frame hook.
             Detector detector = new Detector();
             _realm.GetOrCreateAnchor("sdk", detector);
             PipelineGhost original = detector.Publish("one");
@@ -251,13 +284,16 @@ namespace Emas.Tests
                 replacement = detector.Publish("one");
             };
 
-            // Removal invalidates the current population, while the Ghost pass keeps its original snapshot.
+            // Act. Removal invalidates the current population, while the Ghost pass keeps its original snapshot.
             _realm.Update();
+
+            // Assert. The replacement is retained but has not entered the current pass.
             Assert.That(replacement, Is.Not.SameAs(original));
             Assert.That(replacement.UpdateCount, Is.Zero);
             Assert.That(replacement.IsAvailable, Is.False);
             Assert.That(_realm.Ghosts.Count, Is.EqualTo(1));
 
+            // Act and assert. The next pass activates and updates the replacement.
             _realm.Update();
             Assert.That(replacement.UpdateCount, Is.EqualTo(1));
             Assert.That(replacement.IsAvailable, Is.True);

@@ -17,8 +17,9 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator Smoothing_WithoutVelocityFiltersIndependentChannelsAndCanBeResetOrDisabled()
         {
+            // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
-            // Start both filters at the first sample. Reject invalid half-lives and keep the previous settings.
+            // Start both filters at the first sample.
             TestGhost ghost = _source.PublishPosition("smooth", new Double3(1e9, 0, 0));
             Spatial spatial = ghost.GetComponent<Spatial>();
             Smoothing smoothing = ghost.gameObject.AddComponent<Smoothing>();
@@ -27,10 +28,16 @@ namespace Emas.Tests
             Quaternion initialRotation = Quaternion.Euler(0, 350, 0);
             spatial.SetSourceRotation(initialRotation);
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e9, 0, 0) };
+
+            // Act
             _realm.Update();
+
+            // Assert
             AssertPosition(ghost.transform.position, Vector3.zero);
             AssertRotation(ghost.transform.rotation, initialRotation);
             Assert.That(ghost.GetComponent<Extrapolation>(), Is.Null);
+
+            // Act and assert. Reject invalid half-lives and preserve both settings.
             Assert.Throws<ArgumentOutOfRangeException>(() => smoothing.PositionHalfLife = float.NaN);
             Assert.Throws<ArgumentOutOfRangeException>(() => smoothing.PositionHalfLife = -1);
             Assert.Throws<ArgumentOutOfRangeException>(() => smoothing.RotationHalfLife = float.PositiveInfinity);
@@ -42,7 +49,7 @@ namespace Emas.Tests
             float timeScale = Time.timeScale;
             try
             {
-                // Smoothing must keep using real time when game time is paused. Rotation must take the shortest path.
+                // Act. Smoothing must keep using real time when game time is paused. Rotation must take the shortest path.
                 Time.timeScale = 0;
                 double positionStarted = clock.ElapsedTime;
                 Double3 input = new Double3(1e9 + 10, 2, 0);
@@ -51,6 +58,8 @@ namespace Emas.Tests
                 spatial.SetSourceRotation(targetRotation);
                 spatial.Detach(); // A detached attachment reader can publish this state on every update.
                 yield return AdvanceSmoothing(0.08, clock);
+
+                // Assert
                 Assert.That(ghost.transform.position.x, Is.GreaterThan(0).And.LessThan(10));
                 Assert.That(ghost.transform.position.y, Is.GreaterThan(0).And.LessThan(2));
                 Assert.That(Quaternion.Angle(initialRotation, ghost.transform.rotation), Is.GreaterThan(0).And.LessThan(20));
@@ -70,12 +79,16 @@ namespace Emas.Tests
                 Assert.That(spatial.Position, Is.EqualTo(input));
                 AssertRotation(spatial.Rotation, targetRotation);
 
-                // Changing position or rotation smoothing must keep the other filter's state.
+                // Act. Changing position or rotation smoothing must keep the other filter's state.
                 smoothing.RotationHalfLife = 0;
                 _realm.Update();
                 yield return AdvanceSmoothing(0.3, clock);
+
+                // Assert
                 AssertRotation(ghost.transform.rotation, targetRotation);
                 Assert.That(ghost.transform.position.x, Is.LessThan(10), "Changing rotation smoothing keeps position history.");
+
+                // Act. Change position smoothing while a rotation correction is active.
                 smoothing.RotationHalfLife = 2;
                 _realm.Update();
                 Quaternion nextRotation = Quaternion.Euler(0, 90, 0);
@@ -83,18 +96,26 @@ namespace Emas.Tests
                 smoothing.PositionHalfLife = 0;
                 _realm.Update();
                 yield return AdvanceSmoothing(0.3, clock);
+
+                // Assert
                 AssertPosition(ghost.transform.position, new Vector3(10, 2, 0));
                 Assert.That(Quaternion.Angle(targetRotation, ghost.transform.rotation), Is.GreaterThan(0).And.LessThan(80),
                     "Disabling position smoothing keeps rotation smoothing active.");
 
-                // Resetting must clear the remaining smoothing offset and show the current input immediately.
+                // Act. Resetting must clear the remaining smoothing offset and show the current input immediately.
                 spatial.ResetPresentation();
                 _realm.Update();
+
+                // Assert
                 AssertPosition(ghost.transform.position, new Vector3(10, 2, 0));
                 AssertRotation(ghost.transform.rotation, nextRotation);
+
+                // Act. Publish a fresh sample with position smoothing disabled.
                 spatial.SetCartesianPosition(new Double3(1e9 + 20, 2, 0));
                 smoothing.PositionHalfLife = 0;
                 _realm.Update();
+
+                // Assert
                 AssertPosition(ghost.transform.position, new Vector3(20, 2, 0));
             }
             finally
@@ -111,6 +132,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator Smoothing_VelocityPredictsMotionWithoutRejectingCorrections()
         {
+            // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
             // Accept a new position behind the current one, even with a strong forward velocity.
             _realm.ReferenceFrame = new ReferenceFrame
@@ -126,26 +148,36 @@ namespace Emas.Tests
             extrapolation.MaximumExtrapolation = 0.1f;
             spatial.SetCartesianVelocity(new Double3(8, 0, 0));
             _realm.Update();
+
+            // Assert. Check the initial displayed position.
             AssertPosition(ghost.transform.position, new Vector3(0, 0, 10), 0.02f);
+
+            // Act. Send a correction against the supplied velocity.
             spatial.SetCartesianPosition(new Double3(-10, 2, 0));
             yield return AdvanceSmoothing(0.04, clock);
+
+            // Assert
             Assert.That(ghost.transform.position.z, Is.LessThan(10), "A correction opposite strong velocity is accepted.");
             Assert.That(ghost.transform.position.x, Is.GreaterThan(0));
             Assert.That(spatial.Position, Is.EqualTo(new Double3(-10, 2, 0)));
             Assert.That(spatial.HasVelocity, Is.True);
             Assert.That(spatial.Velocity, Is.EqualTo(new Double3(8, 0, 0)));
 
-            // Stop predicting acceleration at the time limit, even if the same position is sent repeatedly.
+            // Act. Stop predicting acceleration at the time limit, even if the same position is sent repeatedly.
             spatial.ResetPresentation();
             spatial.SetCartesianPosition(default(Double3));
             spatial.SetCartesianVelocity(new Double3(8, 0, 0));
             spatial.SetCartesianAcceleration(new Double3(4, 0, 0));
             _realm.Update();
             yield return AdvanceSmoothing(0.3, clock);
+
+            // Assert
             Assert.That(
                 ghost.transform.position.z,
                 Is.EqualTo(0.82f).Within(0.02f),
                 "Extrapolation is capped independently of smoothing, including acceleration.");
+
+            // Act. Keep publishing the same observation past the prediction cap.
             float stoppedExtrapolation = ghost.transform.position.z;
             double cachedUntil = clock.ElapsedTime + 0.08;
             do
@@ -156,10 +188,14 @@ namespace Emas.Tests
                 _realm.Update();
             }
             while (clock.ElapsedTime < cachedUntil);
+
+            // Assert
             Assert.That(ghost.transform.position.z, Is.EqualTo(stoppedExtrapolation).Within(0.01f));
             Assert.That(spatial.Position, Is.EqualTo(default(Double3)), "Extrapolation never changes the SDK input.");
             Assert.That(spatial.HasAcceleration, Is.True);
             Assert.That(spatial.Acceleration, Is.EqualTo(new Double3(4, 0, 0)));
+
+            // Act and assert. Clear motion channels independently.
             spatial.ClearVelocity();
             yield return AdvanceSmoothing(0.04, clock);
             Assert.That(
@@ -167,26 +203,39 @@ namespace Emas.Tests
             spatial.ClearAcceleration();
             _realm.Update();
             Assert.That(spatial.HasAcceleration, Is.False);
+
+            // Act. Remove prediction while retaining the supplied motion.
             spatial.SetCartesianVelocity(new Double3(8, 0, 0));
             UnityEngine.Object.DestroyImmediate(extrapolation);
             _realm.Update();
+
+            // Assert
             Assert.That(ghost.GetComponent<Extrapolation>(), Is.Null);
             Assert.That(
                 spatial.Velocity,
                 Is.EqualTo(new Double3(8, 0, 0)),
                 "Removing a processing component must retain Spatial inputs.");
+
+            // Act and assert. Check motion assistance without extrapolation.
             yield return AssertMotionWithoutExtrapolation(ghost, spatial, smoothing, clock);
 
+            // Act. Check pose corrections after clearing velocity.
             spatial.ClearVelocity();
             float before = ghost.transform.position.z;
             spatial.SetCartesianPosition(new Double3(-8, 0, 0));
             yield return AdvanceSmoothing(0.04, clock);
+
+            // Assert
             Assert.That(spatial.HasVelocity, Is.False);
             Assert.That(ghost.transform.position.z, Is.LessThan(before));
+
+            // Act. Supply motion again and disable smoothing.
             spatial.SetCartesianVelocity(new Double3(8, 0, 0));
             smoothing.enabled = false;
             _realm.Update();
             yield return AdvanceSmoothing(0.3, clock);
+
+            // Assert
             AssertPosition(ghost.transform.position, new Vector3(0, 0, -8));
         }
 
@@ -197,7 +246,7 @@ namespace Emas.Tests
         [Test]
         public void Smoothing_RangeRecoveryAndReenableDiscardOldHistory()
         {
-            // Moving the reference can put the smoothed pose outside range while the raw position stays inside.
+            // Arrange. Moving the reference can put the smoothed pose outside range while the raw position stays inside.
             ReferenceFrame frame = new ReferenceFrame { Position = default(Double3), MaxDistance = 10 };
             _realm.ReferenceFrame = frame;
             TestGhost ghost = _source.PublishPosition("smooth", new Double3(5, 0, 0));
@@ -206,14 +255,21 @@ namespace Emas.Tests
             smoothing.PositionHalfLife = 10;
             _realm.Update();
 
+            // Act. Place the raw pose inside range while the smoothed pose stays outside.
             frame.Position = new Double3(20, 0, 0);
             spatial.SetCartesianPosition(new Double3(20, 0, 0));
             _realm.Update();
+
+            // Assert
             Assert.That(spatial.IsInRange, Is.False,
                 "The raw observation is eligible while the slower presentation remains outside the new frame's range.");
+
+            // Act and assert. Check that a second projection still culls the same pose.
             _realm.Update();
             Assert.That(spatial.IsInRange, Is.False,
                 "Culling only the filtered pose must not reset history and snap it into range on the next update.");
+
+            // Act and assert. Reveal the retained smoothed pose by widening the range.
             frame.MaxDistance = 100;
             _realm.Update();
             Assert.That(spatial.IsInRange, Is.True);
@@ -221,25 +277,35 @@ namespace Emas.Tests
                 "Widening the range must reveal the retained filtered pose, not a reset at the latest raw position.");
             Assert.That(spatial.Position, Is.EqualTo(new Double3(20, 0, 0)));
 
-            // When raw input moves outside range, clear the filter. Returning to range must show the new input immediately.
+            // Act. When raw input moves outside range, clear the filter. Returning to range must show the new input immediately.
             frame.Position = default(Double3);
             frame.MaxDistance = 10;
             spatial.SetCartesianPosition(new Double3(100, 0, 0));
             _realm.Update();
+
+            // Assert
             Assert.That(spatial.IsInRange, Is.False);
+
+            // Act. Return to range after an out-of-range observation.
             spatial.SetCartesianPosition(new Double3(7, 0, 0));
             _realm.Update();
+
+            // Assert
             Assert.That(spatial.IsInRange, Is.True);
             AssertPosition(ghost.transform.position, new Vector3(7, 0, 0));
 
-            // Re-enabling must start from current source input, not the old displayed pose.
+            // Act. Re-enabling must start from current source input, not the old displayed pose.
             spatial.enabled = false;
             ghost.transform.position = Vector3.zero;
             spatial.SetCartesianPosition(new Double3(8, 0, 0));
             _realm.Update();
             AssertPosition(ghost.transform.position, Vector3.zero);
+
+            // Act. Re-enable the root.
             spatial.enabled = true;
             _realm.Update();
+
+            // Assert
             AssertPosition(ghost.transform.position, new Vector3(8, 0, 0));
         }
 

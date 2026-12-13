@@ -15,6 +15,7 @@ namespace Emas.Tests
         [Test]
         public void PacketCorrection_PreservesEstimatedMotionAndBlendsMeasurementJumps()
         {
+            // Arrange
             Spatial inferred = Create("estimated packet motion", out Probe model);
             SpatialSetup.For(TestRealm).Timing.PredictionTime = 0;
             inferred.gameObject.AddComponent<PacketCorrection>().Duration = 0.1f;
@@ -26,7 +27,7 @@ namespace Emas.Tests
             stopped.SetBodyAngularVelocity(default(Double3), sampleTime: new Timestamp(1000, 0));
             Vector3 axis = new Vector3(1, 2, -1).normalized;
 
-            // Replay a complete stream in one update so packet cadence and the correction curve are deterministic.
+            // Act. Replay a complete stream in one update so packet cadence and the correction curve are deterministic.
             for (int index = 0; index < 48; index++)
             {
                 double seconds = index * 0.05d;
@@ -42,7 +43,7 @@ namespace Emas.Tests
             }
             TestRealm.Update();
 
-            // Correction must preserve sustained movement before and after the measurement jump.
+            // Assert. Correction must preserve sustained movement before and after the measurement jump.
             FilterState before = capture.Samples[Timestamp.FromSeconds(1001.55d)];
             Assert.That(before.Position.Value.X, Is.EqualTo(15.5d).Within(0.002d));
             Assert.That(Quaternion.Angle(before.Rotation.Value, Quaternion.AngleAxis(69.75f, axis)), Is.LessThan(0.03f));
@@ -57,7 +58,7 @@ namespace Emas.Tests
             Assert.That(inferred.Position.X - stoppedModel.Request.Position.X, Is.GreaterThan(0.3d));
             Assert.That(Quaternion.Angle(stoppedModel.Request.Rotation, stopped.Rotation), Is.GreaterThan(1f));
 
-            // A single correction must not create a speed spike that overshoots on the next packet.
+            // Assert. A single correction must not create a speed spike that overshoots on the next packet.
             FilterState arrival = capture.Samples[Timestamp.FromSeconds(1001.6d)];
             FilterState next = capture.Samples[Timestamp.FromSeconds(1001.65d)];
             Assert.That(arrival.Position.Value.X, Is.EqualTo(16d).Within(0.002d));
@@ -65,10 +66,13 @@ namespace Emas.Tests
             Assert.That(26.5d - next.Position.Value.X, Is.InRange(2d, 8d));
             Assert.That(Quaternion.Angle(next.Rotation.Value, Quaternion.AngleAxis(74.25f, axis)), Is.InRange(4f, 16f));
 
+            // Act. Replace the pose and reset presentation.
             inferred.SetCartesianPosition(new Double3(500, 0, 0), new Timestamp(1003, 0));
             inferred.SetSourceRotation(Quaternion.identity, new Timestamp(1003, 0));
             inferred.ResetPresentation();
             TestRealm.Update();
+
+            // Assert
             Assert.That(model.Request.Position.X, Is.EqualTo(500d));
             Assert.That(Quaternion.Angle(model.Request.Rotation, Quaternion.identity), Is.LessThan(0.01f));
         }
@@ -81,6 +85,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator PacketCorrection_PreservesUntimedMovementAtAutomaticTarget()
         {
+            // Arrange
             Spatial spatial = Create("untimed estimated motion", out Probe model);
             model.Model = new ConstantVelocityExtrapolation();
             SpatialSetup.For(TestRealm).Timing.PredictionTime = 0;
@@ -88,6 +93,8 @@ namespace Emas.Tests
             double started = Time.realtimeSinceStartupAsDouble;
             double elapsed;
             int checkedPackets = 0;
+
+            // Act. Replay untimed packets at a steady cadence.
             do
             {
                 elapsed = Time.realtimeSinceStartupAsDouble - started;
@@ -98,6 +105,7 @@ namespace Emas.Tests
                 TestRealm.Update();
                 if (elapsed > 0.4d)
                 {
+                    // Assert. Check each packet once the correction settles.
                     Assert.That(model.Request.Position.X, Is.EqualTo(position.X).Within(0.03d));
                     Assert.That(Quaternion.Angle(model.Request.Rotation, rotation), Is.LessThan(0.15f));
                     Assert.That(spatial.transform.position.x, Is.EqualTo(position.X).Within(0.04d));
@@ -106,6 +114,8 @@ namespace Emas.Tests
                 yield return new WaitForSecondsRealtime(0.025f);
             }
             while (elapsed < 0.65d);
+
+            // Assert
             Assert.That(checkedPackets, Is.GreaterThan(2));
             Assert.That(spatial.HasVelocity || spatial.HasAngularVelocity, Is.False);
         }
@@ -118,6 +128,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator Smoothing_PredictsFromTheFilteredStateTime()
         {
+            // Arrange
             Spatial spatial = Create("smooth before predict", out Probe model);
             model.Model = new ConstantVelocityExtrapolation();
             Smoothing smoothing = spatial.gameObject.AddComponent<Smoothing>();
@@ -127,6 +138,8 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1000, 0));
             TestRealm.Update();
             yield return new WaitForSecondsRealtime(0.03f);
+
+            // Act. Publish the next pose and process it across frames.
             Timestamp creation = new Timestamp(1000, 100000000);
             spatial.SetCartesianPosition(new Double3(1, 0, 0), creation);
             spatial.SetSourceRotation(Quaternion.AngleAxis(9, Vector3.forward), creation);
@@ -134,6 +147,8 @@ namespace Emas.Tests
             {
                 model.Calls = 0;
                 TestRealm.Update();
+
+                // Assert
                 Assert.That(model.Calls, Is.EqualTo(1));
                 double positionDelay = creation.ElapsedSince(model.Request.PositionContext.PositionTime.Value);
                 double rotationDelay = creation.ElapsedSince(model.Request.RotationContext.RotationTime.Value);

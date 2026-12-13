@@ -123,6 +123,7 @@ namespace Emas.Tests
         [Test]
         public void Bind_SharesPacketsAndPreservesExplicitObservationOutcomes()
         {
+            // Arrange. Bind position and number channels to a shared packet reader.
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
                 Reader<Packet> packet = presence.Read<Feed, Packet>(ReadFeed);
@@ -140,19 +141,25 @@ namespace Emas.Tests
             BindingPositionTrait position = presence.Root.GetRequired<BindingPositionTrait>();
             BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
             Spatial spatial = presence.Root.GetRequired<Spatial>();
+
+            // Act. Consume the initial packet.
             _realm.Update();
+
+            // Assert. One read supplies both channels and preserves their timestamps.
             Assert.That(feed.Reads, Is.EqualTo(1));
             Assert.That(spatial.Position, Is.EqualTo(feed.Current.Position));
             Assert.That(spatial.PositionTime, Is.EqualTo(feed.Current.PositionTime));
             Assert.That(number.Time, Is.EqualTo(feed.Current.NumberTime));
             Assert.That(number.Value, Is.EqualTo(1));
 
+            // Act and assert. A missing observation does not reapply either channel.
             feed.Status = ReadStatus.NoNewObservation;
             _realm.Update();
             Assert.That(feed.Reads, Is.EqualTo(2));
             Assert.That(position.Applies, Is.EqualTo(1));
             Assert.That(number.Applies, Is.EqualTo(1));
 
+            // Act and assert. A supplied zero is applied as an observation.
             feed.Status = ReadStatus.Value;
             SetPacket(feed, 0);
             _realm.Update();
@@ -161,7 +168,7 @@ namespace Emas.Tests
             Assert.That(number.Applies, Is.EqualTo(2));
             Assert.That(number.HasValue, Is.True);
 
-            // Even disabled consumers must release a packet cached during the preceding root read pass.
+            // Act and assert. Even disabled consumers must release a packet cached during the preceding root read pass.
             WeakReference oldPacket = ReplacePacket(feed);
             position.enabled = false;
             number.enabled = false;
@@ -178,6 +185,7 @@ namespace Emas.Tests
         [Test]
         public void Bind_ClearsChannelsAndRecoversUnavailableRootsOnPublication()
         {
+            // Arrange. Bind channels with distinct missing-data policies.
             Reader<(int Value, Timestamp Time)> firstReader = null;
             int initializations = 0;
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
@@ -205,14 +213,19 @@ namespace Emas.Tests
             BindingGhost root = (BindingGhost)presence.Root;
             BindingNumberTrait numberTrait = root.GetRequired<BindingNumberTrait>();
             _realm.Update();
+
+            // Act. Publish a packet that explicitly clears the number channel.
             feed.Current = new Packet(2, false);
             _realm.Update();
+
+            // Assert. The root remains available and clears only the missing channel.
             Assert.That(presence.IsAvailable, Is.True);
             Assert.That(numberTrait.HasValue, Is.False);
             Assert.That(numberTrait.Clears, Is.EqualTo(1));
             Assert.That(numberTrait.Applies, Is.EqualTo(1));
             Assert.That(numberTrait.Value, Is.EqualTo(1));
 
+            // Act and assert. An unavailable result invalidates the old reader.
             root.Unavailable = () => Assert.Throws<InvalidOperationException>(() => firstReader.Select(value => value));
             feed.Status = ReadStatus.Unavailable;
             _realm.Update();
@@ -220,12 +233,15 @@ namespace Emas.Tests
             Assert.That(presence.LastError, Is.Null);
             Assert.That(root.LastError, Is.Null);
             int missingReads = feed.Reads;
+
+            // Act and assert. A data change alone does not reopen the unavailable reader.
             feed.Status = ReadStatus.Value;
             feed.Current = new Packet(4);
             _realm.Update();
             Assert.That(feed.Reads, Is.EqualTo(missingReads));
             Assert.That(presence.IsAvailable, Is.False);
 
+            // Act and assert. A fresh detector report rebinds the retained root.
             Assert.That(detector.Arrive("one", feed), Is.SameAs(presence));
             Assert.That(presence.Root, Is.SameAs(root));
             Assert.That(initializations, Is.EqualTo(2));
@@ -244,6 +260,7 @@ namespace Emas.Tests
         [Test]
         public void Read_UsesWeakSourcesAndRetainsLastDataWhenCollected()
         {
+            // Arrange. Publish a temporary source without retaining a strong reference.
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
                 presence.Bind(root.GetRequired<BindingNumberTrait>(), presence.Read<Feed, Packet>(ReadFeed)
@@ -254,10 +271,14 @@ namespace Emas.Tests
             WeakReference source = PublishTemporaryFeed(detector);
             Assert.That(_realm.TryGetPresence(new Key("typed", TestKind, "temporary"), out Presence presence), Is.True);
             BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
+
+            // Act. Collect the source and let the next update observe its loss.
             CollectSourceGarbage();
             Assert.That(source.IsAlive, Is.False);
             Assert.That(presence.Source, Is.Null);
             _realm.Update();
+
+            // Assert. The last good number remains available after collection.
             Assert.That(presence.IsAvailable, Is.True);
             Assert.That(number.Value, Is.EqualTo(1));
             Assert.That(number.Applies, Is.EqualTo(1));
@@ -269,6 +290,7 @@ namespace Emas.Tests
         [Test]
         public void Read_TreatsDestroyedUnitySourcesAsUnavailable()
         {
+            // Arrange. Bind a number from a Unity object that can be destroyed externally.
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
                 Reader<(int Value, Timestamp Time)> number = presence.Read<UnityFeed, Packet>(
@@ -287,9 +309,13 @@ namespace Emas.Tests
                 Presence presence = detector.Arrive("one", source);
                 _realm.Update();
                 Assert.That(presence.Root.GetRequired<BindingNumberTrait>().Value, Is.EqualTo(3));
+
+                // Act. Destroy the SDK proxy and update the Realm.
                 UnityEngine.Object.DestroyImmediate(sourceObject);
                 Assert.That(presence.Source, Is.Null);
                 _realm.Update();
+
+                // Assert. The destroyed source makes the root unavailable without reporting an error.
                 Assert.That(presence.IsAvailable, Is.False);
                 Assert.That(presence.LastError, Is.Null);
                 Assert.That(presence.Root.LastError, Is.Null);
@@ -309,6 +335,7 @@ namespace Emas.Tests
         [Test]
         public void Read_IsolatesMappingFailuresWithoutAutomaticRetries()
         {
+            // Arrange. Attach the typed reader and report a source of the wrong type.
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
                 presence.Bind(root.GetRequired<BindingNumberTrait>(), presence.Read<Feed, Packet>(ReadFeed)
@@ -318,17 +345,27 @@ namespace Emas.Tests
             _realm.GetOrCreateAnchor("typed", detector);
             object invalidSource = new object();
             Presence wrongType = detector.Arrive("wrong", invalidSource);
+
+            // Act. Collect the rejected source error.
             ExpectedErrors.Verify(_realm.Update, "typed reader requires");
+
+            // Arrange. Add a throwing reader and a healthy reader to the same detector.
             Feed brokenFeed = new Feed { Reading = () => throw new InvalidOperationException("typed mapper failed") };
             Presence broken = detector.Arrive("broken", brokenFeed);
             Feed healthyFeed = new Feed();
             Presence healthy = detector.Arrive("healthy", healthyFeed);
+
+            // Act. Update both sources.
             ExpectedErrors.Verify(_realm.Update, "typed mapper failed");
+
+            // Assert. Only the failed sources become unavailable.
             Assert.That(wrongType.IsAvailable, Is.False);
             Assert.That(wrongType.LastError, Is.TypeOf<InvalidOperationException>());
             Assert.That(broken.IsAvailable, Is.False);
             Assert.That(broken.LastError.Message, Is.EqualTo("typed mapper failed"));
             Assert.That(healthy.IsAvailable, Is.True);
+
+            // Act and assert. The next update does not retry the failed mapping.
             brokenFeed.Reading = null;
             _realm.Update();
             Assert.That(brokenFeed.Reads, Is.EqualTo(1));
@@ -341,6 +378,7 @@ namespace Emas.Tests
         [Test]
         public void Bind_DropsResultsAfterReentrantRebindingAndRemoval()
         {
+            // Arrange. Configure callbacks that replace, rebind, or remove a source during a read.
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
                 presence.Bind(root.GetRequired<BindingNumberTrait>(), presence.Read<Feed, Packet>(ReadFeed)
@@ -371,7 +409,11 @@ namespace Emas.Tests
             Presence removed = detector.Arrive("removed", removedFeed);
             BindingNumberTrait removedNumber = removed.Root.GetRequired<BindingNumberTrait>();
             removedFeed.Reading = () => detector.Lose("removed");
+
+            // Act. Run the source mutations while their original reads are in flight.
             _realm.Update();
+
+            // Assert. The results from the superseded reads are discarded.
             Assert.That(reboundNumber.Applies, Is.Zero);
             Assert.That(rebound.IsAvailable, Is.True);
             Assert.That(replacedNumber.Applies, Is.EqualTo(1));
@@ -380,6 +422,8 @@ namespace Emas.Tests
             Assert.That(replaced.Root.LastError, Is.Null);
             Assert.That(removedNumber.Applies, Is.Zero);
             Assert.That(removed.IsRemoved, Is.True);
+
+            // Act and assert. The next update reads the new bindings and leaves removed sources untouched.
             _realm.Update();
             Assert.That(reboundNumber.Value, Is.EqualTo(99));
             Assert.That(reboundNumber.Applies, Is.EqualTo(1));
@@ -398,6 +442,7 @@ namespace Emas.Tests
         [Test]
         public void Bind_RejectsOtherRootsAndSupersededSourceGenerations()
         {
+            // Arrange. Bind two roots and prepare a replacement for the first detector.
             Reader<(int Value, Timestamp Time)> firstReader = null;
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
             {
@@ -415,6 +460,8 @@ namespace Emas.Tests
             Presence first = detector.Arrive("one", firstFeed);
             Feed otherFeed = new Feed();
             Presence other = detector.Arrive("other", otherFeed);
+
+            // Act and assert. A reader cannot be attached to a different root.
             Assert.Throws<ArgumentException>(() => other.Bind(other.Root.GetRequired<BindingNumberTrait>(), firstReader));
             BindingNumberTrait number = first.Root.GetRequired<BindingNumberTrait>();
             Feed nextFeed = new Feed { Current = new Packet(8) };
@@ -425,11 +472,17 @@ namespace Emas.Tests
                 anchor.ReplaceDetector(detector, replacement);
                 Assert.That(replacement.Arrive("one", nextFeed), Is.SameAs(first));
             };
+
+            // Act. Replace the detector while its original reader runs.
             _realm.Update();
+
+            // Assert. The stale result does not affect the retained root.
             Assert.That(first.Root.GetRequired<BindingNumberTrait>(), Is.SameAs(number));
             Assert.That(number.Applies, Is.Zero);
             Assert.That(first.LastError, Is.Null);
             Assert.Throws<InvalidOperationException>(() => first.Bind(number, firstReader));
+
+            // Act and assert. The next update reads the replacement source.
             _realm.Update();
             Assert.That(first.IsAvailable, Is.True);
             Assert.That(number.Value, Is.EqualTo(8));

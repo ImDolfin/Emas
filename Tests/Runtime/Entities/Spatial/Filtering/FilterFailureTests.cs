@@ -97,6 +97,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void ProcessingFailure_IsolatesReferenceAndPreservesPrimaryError(bool failInStrategy)
         {
+            // Arrange
             Ghost reference = Source.Publish("reference");
             Spatial spatial = reference.gameObject.AddComponent<Spatial>();
             spatial.SetCartesianPosition(new Double3(10, 0, 0));
@@ -119,7 +120,7 @@ namespace Emas.Tests
             TestRealm.Update();
             Assert.That(healthy.transform.position.x, Is.EqualTo(2).Within(0.001f));
 
-            // Fail the next evaluation after the reference has positioned its healthy peer.
+            // Act. Fail the next evaluation after the reference has positioned its healthy peer.
             if (failInStrategy)
             {
                 strategy.Failure = new InvalidOperationException("strategy calculation failed");
@@ -132,6 +133,8 @@ namespace Emas.Tests
             }
             spatial.SetCartesianPosition(new Double3(20, 0, 0));
             peer.SetCartesianPosition(new Double3(22, 0, 0));
+
+            // Act and assert. Check the expected processing and cleanup errors.
             if (failInStrategy)
             {
                 ExpectedErrors.Verify(TestRealm.Update, "Prepare spatial source.*strategy calculation failed");
@@ -143,6 +146,8 @@ namespace Emas.Tests
                     "Prepare spatial source.*filter calculation failed",
                     "Clear trait bindings.*Cannot report an entity while its initializer or binding cleanup is running");
             }
+
+            // Assert
             Assert.That(Source.IsActive, Is.True);
             Assert.That(reference.IsAvailable, Is.False);
             Assert.That(reference.LastError.Message, Does.Contain("calculation failed"));
@@ -151,7 +156,7 @@ namespace Emas.Tests
             Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
             TestRealm.Update();
 
-            // Clearing the application error must leave the failed reference isolated.
+            // Act. Clearing the application error must leave the failed reference isolated.
             if (failInStrategy)
             {
                 strategy.Failure = null;
@@ -161,6 +166,8 @@ namespace Emas.Tests
                 filter.Fail = false;
             }
             TestRealm.Update();
+
+            // Assert
             Assert.That(reference.IsAvailable, Is.False);
             Assert.That(reference.LastError, Is.Not.Null);
             Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
@@ -177,6 +184,7 @@ namespace Emas.Tests
         [TestCase(ResetBoundary.InputBasisSetter)]
         public void ResetFailure_IsolatesEntityAndCompletesOtherClockResets(ResetBoundary boundary)
         {
+            // Arrange
             bool basisReset = boundary == ResetBoundary.InputBasis || boundary == ResetBoundary.InputBasisSetter;
             Anchor anchor = TestRealm.GetOrCreateAnchor("filters", Source);
             if (basisReset)
@@ -194,7 +202,7 @@ namespace Emas.Tests
             TestRealm.ReferenceFrame.MaxDistance = 5;
             TestRealm.Update();
 
-            // Trigger the reset through the public operation for this boundary.
+            // Act and assert. Trigger the reset through its public operation and check the reported error.
             int resetCalls = 0;
             filter.Resetting = () => resetCalls++;
             filter.Fail = true;
@@ -208,6 +216,8 @@ namespace Emas.Tests
                     },
                     "Accept spatial input.*filter cleanup failed",
                     "Clear trait bindings.*filter cleanup failed");
+
+                // Assert
                 Assert.That(peer.PositionTime, Is.Null, "The failed reset must not skip later entities.");
             }
             else if (basisReset)
@@ -237,6 +247,8 @@ namespace Emas.Tests
                     "Accept spatial input.*filter cleanup failed",
                     "Clear trait bindings.*filter cleanup failed");
             }
+
+            // Assert
             Assert.That(Source.IsActive, Is.True);
             Assert.That(Source.LastError, Is.Null);
             Assert.That(bad.LastError.Message, Is.EqualTo("filter cleanup failed"));
@@ -245,7 +257,7 @@ namespace Emas.Tests
             Assert.That(healthy.IsAvailable, Is.True);
             Assert.That(TestRealm.Query().Single(), Is.SameAs(healthy));
 
-            // Later scope changes must skip the failed root.
+            // Act. Later scope changes must skip the failed root.
             int completedResets = resetCalls;
             filter.Fail = false;
             if (basisReset)
@@ -253,6 +265,8 @@ namespace Emas.Tests
                 anchor.ReferenceFrame = new ReferenceFrame { Position = default(Double3) };
             }
             TestRealm.Update();
+
+            // Assert
             Assert.That(
                 resetCalls,
                 Is.EqualTo(completedResets),
@@ -268,20 +282,25 @@ namespace Emas.Tests
         [Test]
         public void Filters_InvalidOutputRetainsValidStateAndCanRecover()
         {
+            // Arrange
             Spatial spatial = Create("recovering filter", out Probe model);
             spatial.SetCartesianPosition(default(Double3), new Timestamp(1000, 0));
             RecoveringFilter filter = spatial.gameObject.AddComponent<RecoveringFilter>();
 
+            // Act
             TestRealm.Update();
 
+            // Assert
             Assert.That(filter.Resets, Is.GreaterThanOrEqualTo(1));
             Assert.That(model.Calls, Is.EqualTo(1));
             Assert.That(spatial.transform.position, Is.EqualTo(Vector3.zero));
             Assert.That(spatial.HasRotation, Is.False);
 
-            // The same filter can return a valid estimate on a later update.
+            // Act. The same filter can return a valid estimate on a later update.
             filter.Invalid = false;
             TestRealm.Update();
+
+            // Assert
             Assert.That(model.Calls, Is.EqualTo(2));
             Assert.That(spatial.transform.position.x, Is.EqualTo(10).Within(0.0001f));
             Assert.That(spatial.Position, Is.EqualTo(default(Double3)));

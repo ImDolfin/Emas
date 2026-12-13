@@ -14,11 +14,17 @@ namespace Emas.Tests
         [Test]
         public void Serialization_RoundTrips()
         {
+            // Arrange. Use a named variant and an empty serialized record.
             Variant value = new Variant("cars.truck");
-            Variant copy = JsonUtility.FromJson<Variant>(JsonUtility.ToJson(value));
+            string emptyJson = "{}";
 
+            // Act
+            Variant copy = JsonUtility.FromJson<Variant>(JsonUtility.ToJson(value));
+            Variant missing = JsonUtility.FromJson<Variant>(emptyJson);
+
+            // Assert
             Assert.That(copy, Is.EqualTo(value));
-            Assert.That(JsonUtility.FromJson<Variant>("{}"), Is.EqualTo(Variant.None));
+            Assert.That(missing, Is.EqualTo(Variant.None));
         }
 
     }

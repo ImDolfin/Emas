@@ -17,6 +17,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void ConstantTurnAcceleration_EstimatesAcceleratingTurns(bool geographic)
         {
+            // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             if (geographic)
             {
@@ -63,9 +64,13 @@ namespace Emas.Tests
             SetVelocity(currentOnly, ToSourceVector(Rotate(Attitude(initial, rate, 0.24d),
                 velocity + acceleration * 0.24d)), Stamp(0.24d));
             AdvanceClock();
-            Realm.Update();
 
             Double3 expected = Path(initial, rate, velocity, acceleration, 0.64d);
+
+            // Act
+            Realm.Update();
+
+            // Assert
             double poseError = Error(poses, expected);
             double velocityError = Error(supplied, expected);
             double turnError = Error(control, expected);
@@ -77,14 +82,20 @@ namespace Emas.Tests
             Assert.That(Error(currentOnly, expected), Is.LessThan(0.008d));
             Assert.That(turnError, Is.GreaterThan(0.3d));
             Assert.That(Quaternion.Angle(poses.transform.rotation, Attitude(initial, rate, 0.64d)), Is.LessThan(0.08f));
+
+            // Act. Repeat the same prediction.
             Realm.Update();
+
+            // Assert
             Assert.That(Error(poses, expected), Is.LessThan(0.008d));
             Assert.That(poses.PositionTime, Is.EqualTo(Stamp(0.24d)));
 
-            // SDK velocity predates the new pose. The fit must supply its endpoint value,
+            // Act. SDK velocity predates the new pose. The fit must supply its endpoint value,
             // rather than starting the next prediction with an old held speed.
             SetPose(supplied, Path(initial, rate, velocity, acceleration, 0.3d), Attitude(initial, rate, 0.3d), 0.3d);
             Realm.Update();
+
+            // Assert
             Assert.That(Error(supplied, Path(initial, rate, velocity, acceleration, 0.7d)), Is.LessThan(0.008d));
         }
 
@@ -94,6 +105,7 @@ namespace Emas.Tests
         [Test]
         public void ConstantTurnAcceleration_PreservesSdkOverridesAndResetRecovery()
         {
+            // Arrange
             ConstantTurnAccelerationExtrapolation strategy = new ConstantTurnAccelerationExtrapolation();
             Spatial spatial = Create("CTA overrides", strategy);
             Quaternion initial = Quaternion.Euler(15, 20, -30);
@@ -117,28 +129,39 @@ namespace Emas.Tests
             Quaternion observed = Attitude(initial, rate, 0.24d);
             Double3 currentVelocity = velocity + acceleration * 0.24d;
 
-            // Explicit zero acceleration and velocity each take priority over the sample history.
+            // Act. Explicit zero acceleration and velocity each take priority over the sample history.
             SetAcceleration(spatial, default(Double3), Stamp(0.24d));
             Realm.Update();
+
+            // Assert
             Double3 expected = position + Path(observed, rate, currentVelocity, Cross(rate, currentVelocity) * -1d, 0.4d);
             Assert.That(Error(spatial, expected), Is.LessThan(0.008d));
 
+            // Act. Replace fitted velocity with an explicit zero.
             spatial.ClearVelocity();
             SetVelocity(spatial, default(Double3), Stamp(0.24d));
             Realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, position), Is.LessThan(0.002d));
 
-            // The first teleported sample holds position. Later samples recover velocity and acceleration.
+            // Act. The first teleported sample holds position. Later samples recover velocity and acceleration.
             spatial.ClearVelocity();
             spatial.ClearAcceleration();
             spatial.ClearAngularVelocity();
             SetPose(spatial, new Double3(1000, 0, 0), Quaternion.identity, 0.3d);
             spatial.ResetPresentation();
             Realm.Update();
+
+            // Assert
             Assert.That(Error(spatial, new Double3(1000, 0, 0)), Is.LessThan(0.001d));
+
+            // Act and assert. Check the initial recovery from the new samples.
             SetPose(spatial, new Double3(1001, 0, 0), Quaternion.identity, 0.4d);
             Realm.Update();
             Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
+
+            // Act and assert. Check the recovered acceleration on the next sample.
             SetPose(spatial, new Double3(1004, 0, 0), Quaternion.identity, 0.5d);
             Realm.Update();
             Assert.That(Error(spatial, new Double3(1036, 0, 0)), Is.LessThan(0.001d));
@@ -148,8 +171,10 @@ namespace Emas.Tests
         [Test]
         public void ConstantTurnAcceleration_RejectsInvalidSettingsAndHorizons()
         {
+            // Arrange
             ConstantTurnAccelerationExtrapolation strategy = new ConstantTurnAccelerationExtrapolation();
 
+            // Act and assert
             Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Gravity = float.NaN);
             Assert.Throws<ArgumentOutOfRangeException>(
                 () => strategy.Predict(new PredictionRequest(
@@ -175,21 +200,28 @@ namespace Emas.Tests
         [Test]
         public void ConstantTurnAcceleration_MissingAttitudeUsesWorldMotion()
         {
+            // Arrange
             Spatial spatial = Create("CTA no attitude", new ConstantTurnAccelerationExtrapolation());
             Double3 origin = ProjectionTestValues.Source(Realm).Position;
             spatial.SetCartesianPosition(origin, Stamp(0.2d));
             SetVelocity(spatial, new Double3(5, 0, 0), Stamp(0));
             SetVelocity(spatial, new Double3(7, 0, 0), Stamp(0.1d));
             AdvanceClock();
+
+            // Act
             Realm.Update();
 
+            // Assert
             Assert.That(Double3.Distance(ProjectionTestValues.Local(Realm).ToSimulationPosition(spatial.transform.position),
                 origin + new Double3(5.2d, 0, 0)), Is.LessThan(0.001d));
 
+            // Act. Clear the velocity and reset presentation.
             spatial.ClearVelocity();
             SetAcceleration(spatial, new Double3(20, 0, 0), Stamp(0.2d));
             spatial.ResetPresentation();
             Realm.Update();
+
+            // Assert
             Assert.That(
                 Double3.Distance(ProjectionTestValues.Local(Realm).ToSimulationPosition(spatial.transform.position), origin),
                 Is.LessThan(0.001d));

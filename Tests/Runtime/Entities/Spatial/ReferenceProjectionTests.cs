@@ -16,7 +16,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void ReferenceAttitude_SuddenBankAndPitchImmediatelyRepositionSideTargets(bool geographic)
         {
-            // Keep positions still and independently timed so rotation alone determines the response.
+            // Arrange. Keep positions still and independently timed so rotation alone determines the response.
             GeoPosition location = new GeoPosition(52, 13, 1000);
             Double3 origin = geographic ? location.ToEarthCentered() : new Double3(1e9, 0, 0);
             TestGhost reference = _source.PublishPosition("banking reference", origin);
@@ -60,6 +60,8 @@ namespace Emas.Tests
                 float pitch = attitudes[step].x;
                 float bank = attitudes[step].y;
                 Timestamp time = new Timestamp(2 + step, 0);
+
+                // Act. Apply a large attitude step without extrapolation.
                 if (geographic)
                 {
                     spatial.SetGeographicRotation(0, pitch, bank, time);
@@ -71,6 +73,8 @@ namespace Emas.Tests
                 }
 
                 _realm.Update();
+
+                // Assert. The reference stays at its configured pose and targets compensate for its attitude.
                 AssertRotation(reference.transform.rotation, Quaternion.identity);
                 Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(1, 0)));
                 double p = pitch * Math.PI / 180d;
@@ -87,7 +91,7 @@ namespace Emas.Tests
                 }
             }
 
-            // A world-level view follows position only: its targets stay level while the reference model banks.
+            // Act and assert. A world-level view follows position only: its targets stay level while the reference model banks.
             frame.FollowRotation = false;
             _realm.Update();
             for (int index = 0; index < targets.Length; index++)
@@ -103,7 +107,7 @@ namespace Emas.Tests
         [Test]
         public void MissingReference_UsesIdentityWorldPoseAndClearingRestoresIt()
         {
-            // With no reference set, source positions must map directly to world positions even under a moved anchor.
+            // Arrange. With no reference set, source positions must map directly to world positions even under a moved anchor.
             Assert.That(_realm.ReferenceFrame, Is.Null);
             _anchor.Transform.position = new Vector3(50, 20, -10);
             _anchor.Transform.rotation = Quaternion.Euler(0, 30, 0);
@@ -111,7 +115,11 @@ namespace Emas.Tests
             TestGhost ghost = _source.PublishPosition("remote", new Double3(1000, 2, 10));
             Quaternion rotation = Quaternion.Euler(10, 45, 20);
             ghost.transform.rotation = rotation;
+
+            // Act. Project the position-only observation.
             _realm.Update();
+
+            // Assert. Identity projection uses world position and preserves the existing rotation.
             AssertPosition(ghost.transform.position, new Vector3(1000, 2, 10), 0.001f);
             AssertRotation(ghost.transform.rotation, rotation);
             Assert.That(ghost.GetComponent<Spatial>().TryGetObservedUnityPose(out Pose observed), Is.True);
@@ -121,6 +129,7 @@ namespace Emas.Tests
                 Is.EqualTo(Quaternion.identity),
                 "Position-only observations must not invent an attitude from the presented transform.");
 
+            // Act and assert. Publishing attitude takes control of the corresponding world rotation.
             rotation = Quaternion.Euler(20, 60, 30);
             _source.PublishRotation("remote", rotation);
             _realm.Update();
@@ -131,11 +140,14 @@ namespace Emas.Tests
                 Position = new Double3(1000, 0, 0),
                 Rotation = Quaternion.Euler(0, 90, 0)
             };
+
+            // Act and assert. Pairing a reference with this Ghost reprojects the same accepted world input.
             _realm.ReferenceFrame = frame;
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(-10, 2, 0), 0.001f);
             AssertRotation(ghost.transform.rotation, ProjectionTestValues.Local(_realm, frame).ToUnityRotation(rotation));
 
+            // Act and assert. Clearing the reference restores identity projection.
             _realm.ReferenceFrame = null;
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(1000, 2, 10), 0.001f);
@@ -161,12 +173,18 @@ namespace Emas.Tests
         [Test]
         public void ReferenceMovement_ReprojectsCachedEntityPosition()
         {
+            // Arrange. Create a stationary observation and a manual reference origin.
             ReferenceFrame frame = new ReferenceFrame { Position = new Double3(1e12, 0, 0) };
             _realm.ReferenceFrame = frame;
             TestGhost ghost = _source.PublishPosition("remote", new Double3(1e12 + 20.25, 0, 0));
+
+            // Act. Project the observation at the initial origin.
             _realm.Update();
+
+            // Assert. The transform reflects the initial offset.
             AssertPosition(ghost.transform.position, new Vector3(20.25f, 0, 0));
 
+            // Act and assert. Moving only the origin reprojects the same cached position.
             frame.Position = new Double3(1e12 + 2, 0, 0);
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(18.25f, 0, 0));
@@ -178,6 +196,7 @@ namespace Emas.Tests
         [Test]
         public void CoordinateChanges_ReprojectCachedPoseAndKeepView()
         {
+            // Arrange. Use a source convention with non-Unity axes and request a view for the Ghost.
             RegisterView();
             ReferenceFrame frame = new ReferenceFrame
             {
@@ -189,11 +208,16 @@ namespace Emas.Tests
             Quaternion sourceRotation = Quaternion.AngleAxis(90, Vector3.forward);
             TestGhost ghost = _source.PublishPosition("car", sourcePosition);
             _source.PublishRotation("car", sourceRotation);
+
+            // Act. Project the initial source pose.
             _realm.Update();
             View view = _realm.Manifest(ghost);
+
+            // Assert. The initial frame maps the pose into Unity axes.
             AssertPosition(ghost.transform.position, new Vector3(20, 3, 10));
             AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(90, Vector3.up));
 
+            // Act and assert. Changing axes affects the next projection and reuses the tracked root and view.
             frame.Coordinates = CoordinateSystem.Unity;
             AssertPosition(ghost.transform.position, new Vector3(20, 3, 10));
             _realm.Update();
@@ -211,6 +235,7 @@ namespace Emas.Tests
         [Test]
         public void FollowedCoordinates_AlignAndRetainReferencePose()
         {
+            // Arrange. Give the followed reference a known position and attitude.
             Double3 origin = new Double3(1e12, 1e12, -1e12);
             Quaternion heading = Quaternion.AngleAxis(90, Vector3.forward);
             TestGhost ego = _source.PublishPosition("ego", origin);
@@ -224,12 +249,17 @@ namespace Emas.Tests
             };
             SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
+
+            // Act. Project the reference and another entity in the same frame.
             _realm.Update();
+
+            // Assert. The reference settles at the origin and expresses the target in its axes.
             AssertPosition(ego.transform.position, Vector3.zero);
             AssertRotation(ego.transform.rotation, Quaternion.identity);
             AssertPosition(target.transform.position, new Vector3(-10, 0, 0));
             AssertRotation(target.transform.rotation, Quaternion.identity);
 
+            // Act and assert. Losing the followed source retains its last projected frame.
             _source.RemoveEntity("ego");
             _realm.Update();
             Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
@@ -244,6 +274,7 @@ namespace Emas.Tests
         [Test]
         public void Projection_CompensatesTransformedAnchorParents()
         {
+            // Arrange. Use a transformed Anchor with a reference configured in world space.
             GameObject parent = new GameObject("transformed anchor parent");
             _assets.Add(parent);
             parent.transform.position = new Vector3(200, -30, 100);
@@ -260,8 +291,11 @@ namespace Emas.Tests
             TestGhost ghost = _source.PublishPosition("remote", new Double3(10010, 20020, 30030));
             Quaternion orientation = Quaternion.Euler(20, 40, 60);
             _source.PublishRotation("remote", orientation);
+
+            // Act. Project the source pose beneath that Anchor.
             _realm.Update();
 
+            // Assert. The logical parent stays the same and the transform matches the requested world pose.
             Assert.That(ghost.transform.parent, Is.SameAs(_anchor.Transform));
             AssertPosition(ghost.transform.position, new Vector3(11, 22, 33), 0.001f);
             AssertRotation(ghost.transform.rotation, orientation);

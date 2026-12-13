@@ -17,6 +17,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator TimestampedExtrapolation_LatePacketsPreserveMotionAfterTheExtrapolationCap()
         {
+            // Arrange
             int targetFrameRate = Application.targetFrameRate;
             int verticalSync = QualitySettings.vSyncCount;
             try
@@ -30,6 +31,8 @@ namespace Emas.Tests
                 extrapolation.MaximumExtrapolation = 0.05f;
                 ghost.gameObject.AddComponent<Smoothing>().PositionHalfLife = 0.3f;
                 Spatial clock = _source.Publish("fresh clock witness").gameObject.AddComponent<Spatial>();
+
+                // Act and assert. Run the late-packet stream with and without buffering.
                 foreach (float delay in new[] { 0f, 0.1f })
                 {
                     yield return AssertLatePacketsPreserveCappedMotion(spatial, extrapolation, clock, delay);
@@ -49,6 +52,7 @@ namespace Emas.Tests
         [Test]
         public void TimestampedExtrapolation_ManeuversPreserveMotionWithoutSmoothingTheExtrapolationLead()
         {
+            // Arrange
             TestGhost reference = _source.Publish("maneuvering reference");
             Spatial spatial = reference.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = reference.gameObject.AddComponent<Extrapolation>();
@@ -60,6 +64,8 @@ namespace Emas.Tests
             // The witness advances the common clock while the followed frame remains the maneuvering reference.
             SpatialSetup.For(_realm).Timing.ClockReference = SpatialSetup.Source(_realm, witness.GetComponent<Ghost>().Key);
             TestGhost target = _source.PublishPosition("stationary target", new Double3(30, 0, 0));
+
+            // Act. Project the maneuver with immediate and buffered playback.
             foreach (float delay in new[] { 0f, 0.1f })
             {
                 SpatialSetup.For(_realm).ResetTime();
@@ -70,9 +76,11 @@ namespace Emas.Tests
                 extrapolation.GetComponent<Spatial>().ClearAcceleration();
                 witness.SetCartesianPosition(default(Double3), new Timestamp(1, 0));
                 _realm.Update();
+
+                // Assert. Check the initial followed position.
                 Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(10).Within(0.001));
 
-                // These positions and velocities describe the same period of constant acceleration.
+                // Act. These positions and velocities describe the same period of constant acceleration.
                 // The new acceleration changes predicted movement without changing the position measurement error.
                 Timestamp turnTime = new Timestamp(0, 20000000);
                 Double3 position = new Double3(1.8, 0.2, 0);
@@ -83,6 +91,8 @@ namespace Emas.Tests
                 extrapolation.GetComponent<Spatial>().SetCartesianVelocity(velocity, turnTime);
                 extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(acceleration, turnTime);
                 _realm.Update();
+
+                // Assert
                 double horizon = extrapolation.MaximumExtrapolation;
                 Double3 expected = position + velocity * horizon + acceleration * (0.5 * horizon * horizon);
                 Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, expected), Is.LessThan(0.001),
@@ -94,6 +104,7 @@ namespace Emas.Tests
                 AssertPosition(reference.transform.position, frame.UnityPosition);
                 Assert.That(spatial.Position, Is.EqualTo(position));
 
+                // Act. Send the next maneuver packet with position noise.
                 Timestamp nextTime = new Timestamp(0, 40000000);
                 Double3 nextVelocity = new Double3(60, 40, 0);
                 Double3 cleanPosition = new Double3(3.2, 0.8, 0);
@@ -101,6 +112,8 @@ namespace Emas.Tests
                 extrapolation.GetComponent<Spatial>().SetCartesianVelocity(nextVelocity, nextTime);
                 extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(acceleration, nextTime);
                 _realm.Update();
+
+                // Assert
                 Assert.That(
                     ProjectionTestValues.Source(_realm, frame).Position.Z,
                     Is.LessThan(1),
@@ -118,12 +131,15 @@ namespace Emas.Tests
         [Test]
         public void TimestampedExtrapolation_IndependentMotionAndOrientationShareThePoseTimeline()
         {
+            // Arrange
             // Later velocity can help interpolate earlier motion. Do not use acceleration with no sample at or before the pose.
             TestGhost ghost = _source.Publish("independent channels");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
             extrapolation.MaximumExtrapolation = 0.05f;
             Spatial witness = _source.Publish("current clock").gameObject.AddComponent<Spatial>();
+
+            // Act. Publish independent pose and motion timestamps.
             foreach (float delay in new[] { 0f, 0.01f })
             {
                 SpatialSetup.For(_realm).ResetTime();
@@ -137,6 +153,8 @@ namespace Emas.Tests
                     .SetCartesianAcceleration(new Double3(4000, 0, 0), new Timestamp(2, 10000000));
                 witness.SetCartesianPosition(default(Double3), new Timestamp(4, 0));
                 _realm.Update();
+
+                // Assert
                 AssertPosition(ghost.transform.position, new Vector3(5, 0, 0), 0.001f);
                 AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(42, new Vector3(1, 0, 1).normalized));
                 Assert.That(
@@ -145,9 +163,12 @@ namespace Emas.Tests
                     "Later input remains accepted without replacing earlier motion.");
                 Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(new Double3(4000, 0, 0)));
 
+                // Act. Disable extrapolation and reset presentation.
                 extrapolation.enabled = false;
                 spatial.ResetPresentation();
                 _realm.Update();
+
+                // Assert
                 AssertPosition(ghost.transform.position, Vector3.zero);
                 AssertRotation(ghost.transform.rotation, spatial.Rotation);
                 extrapolation.enabled = true;
@@ -170,6 +191,7 @@ namespace Emas.Tests
         private IEnumerator AssertLatePacketsPreserveCappedMotion(Spatial spatial, Extrapolation extrapolation,
             Spatial clock, float interpolationDelay)
         {
+            // Arrange
             SpatialSetup.For(_realm).ResetTime();
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(interpolationDelay);
             const double speed = 560d * 1852d / 3600d;
@@ -183,8 +205,11 @@ namespace Emas.Tests
                 clock.SetCartesianPosition(new Double3(1e9, 0, 0), Timestamp.FromSeconds(1000.3 + observedSeconds));
             }
 
+            // Act. Process the first late packet.
             Publish(0);
             _realm.Update();
+
+            // Assert
             AssertPosition(
                 spatial.transform.position, new Vector3((float)(speed * extrapolation.MaximumExtrapolation), 0, 0), 0.001f);
             double started = Time.realtimeSinceStartupAsDouble;
@@ -192,6 +217,8 @@ namespace Emas.Tests
             double maximumError = 0;
             int nextPacket = 1;
             int updates = 0;
+
+            // Act. Continue delivering late packets at 60 Hz.
             do
             {
                 yield return null;
@@ -211,6 +238,7 @@ namespace Emas.Tests
             }
             while (elapsed < 1);
 
+            // Assert
             TestContext.WriteLine("Late capped packets: delay=" + interpolationDelay + " s; maximum filter error="
                 + maximumError + " m; observed updates=" + updates / elapsed + " Hz");
             Assert.That(spatial.PositionTime, Is.EqualTo(latest));
@@ -219,6 +247,7 @@ namespace Emas.Tests
                 "Fresh late packets must advance motion assistance even when the previous observation already reached its "
                 + "extrapolation cap.");
 
+            // Act. Hold the last packet through additional projections.
             Double3 heldPosition = spatial.Position;
             Double3 heldTarget = heldPosition
                 + extrapolation.GetComponent<Spatial>().Velocity * extrapolation.MaximumExtrapolation;
@@ -229,6 +258,8 @@ namespace Emas.Tests
             {
                 yield return null;
                 _realm.Update();
+
+                // Assert
                 Assert.That(extrapolation.enabled, Is.True);
                 Assert.That(spatial.PositionTime, Is.EqualTo(latest));
                 Assert.That(spatial.Position, Is.EqualTo(heldPosition));

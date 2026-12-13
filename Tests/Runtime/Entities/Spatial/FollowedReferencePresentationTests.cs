@@ -15,6 +15,7 @@ namespace Emas.Tests
         [Test]
         public void FollowedGhost_WaitsForPositionThenResolvesDuringPublicationUpdate()
         {
+            // Arrange. Publish another entity before the followed source has a position.
             RegisterView();
             ReferenceFrame frame = new ReferenceFrame
             {
@@ -24,11 +25,16 @@ namespace Emas.Tests
             _realm.ReferenceFrame = frame;
             TestGhost remote = _source.PublishPosition("remote", new Double3(1020, 0, 0));
             _source.PublishRotation("reference", Quaternion.identity);
+
+            // Act. Run the update with the incomplete reference.
             _realm.Update();
+
+            // Assert. The projection and view wait for a usable reference pose.
             Assert.That(ProjectionTestValues.Source(_realm, frame).HasPosition, Is.False);
             Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
             Assert.That(_realm.Manifest(remote), Is.Null);
 
+            // Act and assert. The first reference position resolves the pending placement.
             _source.NextUpdate = () => _source.PublishPosition("reference", new Double3(1000, 0, 0));
             _realm.Update();
             Assert.That(ProjectionTestValues.Source(_realm, frame).HasPosition, Is.True);
@@ -43,6 +49,7 @@ namespace Emas.Tests
         [Test]
         public void FollowedGhost_LossFreezesPoseAndIdentityRecreationReacquiresIt()
         {
+            // Arrange. Project a followed source and remote target before removing the source.
             ReferenceFrame frame = new ReferenceFrame
             {
                 Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference")),
@@ -53,6 +60,8 @@ namespace Emas.Tests
             TestGhost reference = _source.PublishPosition("reference", new Double3(1000, 0, 0));
             _source.PublishRotation("reference", Quaternion.Euler(0, 90, 0));
             TestGhost remote = _source.PublishPosition("remote", new Double3(1000, 0, 20));
+
+            // Act and assert. Complete the first available reference projection.
             _realm.Update();
             Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
             AssertPosition(reference.transform.position, frame.UnityPosition);
@@ -60,13 +69,17 @@ namespace Emas.Tests
             Vector3 retainedPosition = remote.transform.position;
             Quaternion retainedRotation = remote.transform.rotation;
 
+            // Act. Remove the entity that supplies the reference.
             _source.RemoveEntity("reference");
             _realm.Update();
+
+            // Assert. The reference becomes unavailable while retaining its last usable pose.
             Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
             Assert.That(ProjectionTestValues.Source(_realm, frame).HasPosition, Is.True);
             AssertPosition(remote.transform.position, retainedPosition);
             AssertRotation(remote.transform.rotation, retainedRotation);
 
+            // Act and assert. Recreating the identity rebinds the reference to the new root.
             TestGhost replacement = _source.PublishPosition("reference", new Double3(1000, 0, 2));
             _source.PublishRotation("reference", Quaternion.identity);
             _realm.Update();
@@ -83,7 +96,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator UntimedExtrapolation_CachedReferenceAttitudeKeepsItsObservationAge()
         {
-            // Read the same SDK cache every display frame while the aircraft continues banking.
+            // Arrange. Read the same SDK cache every display frame while the aircraft continues banking.
             Double3 referencePosition = new Double3(1e9, 0, 0);
             TestGhost reference = _source.PublishPosition("cached reference", referencePosition);
             Spatial spatial = reference.GetRequired<Spatial>();
@@ -104,6 +117,7 @@ namespace Emas.Tests
             double after;
             do
             {
+                // Act. Read the same cached attitude over several presentation frames.
                 yield return new WaitForSecondsRealtime(1f / 60f);
                 spatial.SetSourceRotation(Quaternion.identity);
                 double before = Time.realtimeSinceStartupAsDouble;
@@ -113,6 +127,8 @@ namespace Emas.Tests
                 Quaternion expected = Quaternion.AngleAxis(
                     (float)(-720d * Math.Min(age, extrapolation.MaximumExtrapolation)), Vector3.forward);
                 float tolerance = 0.1f + 720f * (float)(after - before + receivedAfter - receivedBefore);
+
+                // Assert. Repeated reads do not reset the effective age of the rotation.
                 Assert.That(
                     Quaternion.Angle(ProjectionTestValues.Source(_realm, frame).Rotation, expected),
                     Is.LessThan(tolerance),
@@ -123,7 +139,7 @@ namespace Emas.Tests
             }
             while (after - receivedAfter < 0.14d);
 
-            // Even a change below Unity's approximate quaternion equality threshold is a new observation.
+            // Act and assert. Even a change below Unity's approximate quaternion equality threshold is a new observation.
             Quaternion correction = Quaternion.AngleAxis(0.02f, Vector3.right);
             double correctedAt = Time.realtimeSinceStartupAsDouble;
             spatial.SetSourceRotation(correction);
@@ -135,7 +151,7 @@ namespace Emas.Tests
                 "A changed untimed attitude must refresh its own age without retaining the old capped lead.");
             Assert.That(spatial.RotationTime, Is.Null);
 
-            // Changing the attitude representation is fresh input even when its quaternion components match.
+            // Act and assert. Changing the attitude representation is fresh input even when its quaternion components match.
             spatial.SetSourceRotation(Quaternion.identity);
             yield return new WaitForSecondsRealtime(0.04f);
             _realm.Update();

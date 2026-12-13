@@ -47,6 +47,7 @@ namespace Emas.Tests
             using (Realm realm = new Realm())
             using (Realm otherRealm = new Realm())
             {
+                // Arrange. Create equal identities in separate Realms.
                 realm.ReferenceFrame = new ReferenceFrame();
                 otherRealm.ReferenceFrame = new ReferenceFrame();
                 Probe source = new Probe();
@@ -55,21 +56,28 @@ namespace Emas.Tests
                 Ghost concrete = source.Publish("42");
                 Ghost other = otherRealm.Prepare<Ghost>("simulation", concrete.Key.Kind, "42");
                 IGhost ghost = concrete;
+
+                // Assert. A matching key still resolves through the original Anchor and Realm.
                 Assert.That(ghost.Key, Is.EqualTo(other.Key));
                 Assert.That(concrete.Anchor, Is.SameAs(anchor));
                 Assert.That(ghost.Anchor.Realm.ReferenceFrame, Is.SameAs(realm.ReferenceFrame));
 
-                // Moving a Ghost in the scene does not change which Realm owns it.
+                // Act. Moving a Ghost in the scene does not change which Realm owns it.
                 concrete.enabled = false;
                 concrete.transform.SetParent(otherAnchor.Transform, false);
                 realm.Update();
+
+                // Assert. The scene move does not change logical ownership.
                 Assert.That(ghost.Anchor, Is.SameAs(anchor));
                 Assert.That(ghost.Anchor.Realm, Is.SameAs(realm));
                 Assert.That(other.Anchor, Is.SameAs(otherAnchor));
+
+                // Act and assert. Frame lookup follows the reference on the owning Realm.
                 ReferenceFrame replacement = new ReferenceFrame();
                 realm.ReferenceFrame = replacement;
                 Assert.That(ghost.Anchor.Realm.ReferenceFrame, Is.SameAs(replacement));
 
+                // Act and assert. Disposing the owner releases only its own root.
                 realm.Dispose();
                 Assert.That(ghost.Anchor, Is.Null);
                 Assert.That(other.Anchor, Is.SameAs(otherAnchor));
@@ -86,6 +94,7 @@ namespace Emas.Tests
         {
             using (Realm realm = new Realm())
             {
+                // Arrange. Give one Ghost two providers of the same interface.
                 Probe source = new Probe();
                 realm.GetOrCreateAnchor("simulation", source);
                 Ghost ghost = source.Publish("42");
@@ -93,17 +102,25 @@ namespace Emas.Tests
                 SecondPart second = ghost.gameObject.AddComponent<SecondPart>();
                 realm.Update();
 
+                // Arrange. Expect the diagnostic emitted by optional lookup.
                 LogAssert.Expect(
                     LogType.Error,
                     new Regex(Regex.Escape(ghost.Key.ToString()) + ".*" + Regex.Escape(typeof(IPart).FullName)));
-                Assert.That(ghost.TryGet<IPart>(out IPart part), Is.False);
+
+                // Act
+                bool found = ghost.TryGet<IPart>(out IPart part);
+
+                // Assert. Optional lookup returns no provider for an ambiguous interface.
+                Assert.That(found, Is.False);
                 Assert.That(part, Is.Null);
+
+                // Act and assert. Required lookup identifies both conflicting providers.
                 InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => ghost.GetRequired<IPart>());
                 Assert.That(error.Message, Does.Contain("found 2 matching root components")
                     .And.Contain(typeof(FirstPart).FullName).And.Contain(typeof(SecondPart).FullName)
                     .And.Contain("instance " + first.GetInstanceID()).And.Contain("instance " + second.GetInstanceID()));
 
-                // After removing the extra component, lookup should find the one that remains.
+                // Act and assert. After removing the extra component, lookup should find the one that remains.
                 UnityEngine.Object.DestroyImmediate(second);
                 Assert.That(ghost.TryGet<IPart>(out part), Is.True);
                 Assert.That(part, Is.SameAs(first));
@@ -119,6 +136,7 @@ namespace Emas.Tests
         {
             using (Realm realm = new Realm())
             {
+                // Arrange. Place candidate providers on the Anchor and a child, leaving the Ghost root without one.
                 Probe source = new Probe();
                 Anchor anchor = realm.GetOrCreateAnchor("simulation", source);
                 anchor.Transform.gameObject.AddComponent<FirstPart>();
@@ -128,6 +146,8 @@ namespace Emas.Tests
                 child.AddComponent<FirstPart>();
                 realm.Update();
                 IGhost ghost = concrete;
+
+                // Act and assert. Required lookup is limited to the Ghost's root.
                 Assert.That(concrete.gameObject.AddComponent<Ghost>(), Is.Null);
                 Assert.That(ghost.GetRequired<Ghost>(), Is.SameAs(concrete));
                 InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => ghost.GetRequired<IPart>());
@@ -139,11 +159,12 @@ namespace Emas.Tests
                     .And.Contain("Realm Setup > Kind mappings")
                     .And.Contain("Anchor, parents, children or views"));
 
+                // Act and assert. A disabled provider on the root can satisfy the contract.
                 FirstPart first = concrete.gameObject.AddComponent<FirstPart>();
                 first.enabled = false;
                 Assert.That(ghost.GetRequired<IPart>(), Is.SameAs(first));
 
-                // Unique concrete contracts remain root-only and observe late
+                // Act and assert. Unique concrete contracts remain root-only and observe late
                 // additions without depending on Awake or OnEnable callbacks.
                 child.AddComponent<UniquePart>();
                 Assert.That(ghost.TryGet<UniquePart>(out UniquePart unique), Is.False);
@@ -153,7 +174,7 @@ namespace Emas.Tests
                 Assert.That(ghost.GetRequired<UniquePart>(), Is.SameAs(unique));
                 Assert.That(ghost.GetRequired<UniquePart>(), Is.SameAs(unique));
 
-                // Destroyed providers must not hide a missing contract or retain
+                // Act and assert. Destroyed providers must not hide a missing contract or retain
                 // their place when the application creates a replacement.
                 UnityEngine.Object.DestroyImmediate(unique);
                 Assert.That(ghost.TryGet<UniquePart>(out unique), Is.False);
@@ -172,14 +193,17 @@ namespace Emas.Tests
         {
             using (Realm realm = new Realm())
             {
+                // Arrange. Capture the trait list before adding any providers.
                 Probe source = new Probe();
                 realm.GetOrCreateAnchor("simulation", source);
                 Ghost concrete = source.Publish("traits");
                 IGhost ghost = concrete;
                 IReadOnlyList<Trait> empty = ghost.Traits;
+
+                // Act and assert. Read an empty snapshot before adding root traits.
                 Assert.That(empty, Is.Empty);
 
-                // Include disabled root traits. A child trait can only use a Ghost on its own GameObject.
+                // Act and assert. Include disabled root traits. A child trait can only use a Ghost on its own GameObject.
                 PipelinePositionTrait position = concrete.gameObject.AddComponent<PipelinePositionTrait>();
                 position.enabled = false;
                 Assert.That(concrete.gameObject.activeSelf, Is.False);
@@ -205,7 +229,7 @@ namespace Emas.Tests
                 Assert.That(concrete.Trait<PipelinePositionTrait>().enabled, Is.False);
                 Assert.Throws<NotSupportedException>(() => ((IList<Trait>)original).Clear());
 
-                // Adding or removing components must not change a list the caller already received.
+                // Act and assert. Adding or removing components must not change a list the caller already received.
                 PipelineActionTrait action = concrete.gameObject.AddComponent<PipelineActionTrait>();
                 Assert.That(action.Ghost, Is.SameAs(concrete));
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { position, action }));
@@ -218,7 +242,7 @@ namespace Emas.Tests
                 Assert.That(removed, Is.Null);
                 Assert.Throws<InvalidOperationException>(() => ghost.Trait<PipelinePositionTrait>());
 
-                // Lookup should work again after removing the duplicate component.
+                // Act and assert. Lookup should work again after removing the duplicate component.
                 PipelineActionTrait duplicate = concrete.gameObject.AddComponent<PipelineActionTrait>();
                 LogAssert.Expect(
                     LogType.Error,

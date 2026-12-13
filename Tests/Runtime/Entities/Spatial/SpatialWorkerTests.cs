@@ -95,6 +95,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator OnUpdate_WritesJoinTheCurrentWorkerPacket()
         {
+            // Arrange. Stage a new position from inside the Ghost update hook.
             PipelineGhost ghost = _detector.Publish("moving");
             Spatial spatial = ghost.GetComponent<Spatial>();
             Timestamp nextTime = Timestamp.FromSeconds(1800000010);
@@ -116,13 +117,19 @@ namespace Emas.Tests
                 }
             };
 
+            // Act. Advance the Realm once without waiting for worker completion.
             _realm.Update();
+
+            // Assert. The hook runs on the main thread while public observations still show the previous packet.
             Assert.That(callbackThread, Is.EqualTo(mainThread));
             Assert.That(valueInsideSetter, Is.EqualTo(valueBeforeSetter));
             Assert.That(ghost.UpdateCount, Is.EqualTo(1));
 
+            // Act. Let Unity collect the already submitted result.
             yield return WaitForSpatialCompletion(() => spatial.PositionTime.HasValue
                 && spatial.PositionTime.Value.Equals(nextTime));
+
+            // Assert. The same packet includes the hook's position write.
             Assert.That(spatial.Position, Is.EqualTo(stagedPosition));
             Assert.That(ghost.transform.position.x, Is.EqualTo((float)stagedPosition.X).Within(0.01f));
             Assert.That(spatial.PositionTime, Is.EqualTo(nextTime));
@@ -135,6 +142,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator AutomaticClock_UsesReferenceTimeForEveryOutput()
         {
+            // Arrange. Give the followed reference an older timestamp than its peer.
             PipelineGhost reference = _detector.Publish("clock reference");
             PipelineGhost peer = _detector.Publish("newer peer");
             Timestamp referenceTime = Timestamp.FromSeconds(1000);
@@ -150,9 +158,11 @@ namespace Emas.Tests
             SpatialRuntime runtime = SpatialSetup.For(_realm);
             Assert.That(runtime.Timing.ClockReference, Is.Null);
 
+            // Act. Advance the Realm and collect the first clock result.
             _realm.Update();
             yield return WaitForSpatialCompletion(() => runtime.Tick.SourceTime.HasValue);
 
+            // Assert. The clock chooses reference time while both roots retain their raw timestamps.
             Assert.That(runtime.Tick.SourceTime, Is.EqualTo(referenceTime));
             Assert.That(reference.GetComponent<Spatial>().PositionTime, Is.EqualTo(referenceTime));
             Assert.That(peerSpatial.PositionTime, Is.EqualTo(peerTime));
@@ -164,6 +174,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator BurstInputs_KeepLatestPositionAndEarlierMotionWithFollowedReference()
         {
+            // Arrange. Warm up a followed reference and a target with a retained velocity.
             PipelineGhost clock = _detector.Publish("clock");
             PipelineGhost target = _detector.Publish("target");
             Spatial clockSpatial = clock.GetComponent<Spatial>();
@@ -181,6 +192,8 @@ namespace Emas.Tests
 
             Double3 latestPosition = default(Double3);
             Timestamp latestTime = sampleTime;
+
+            // Act. Publish a burst of position-only packets before collecting the worker result.
             for (int index = 1; index <= 64; index++)
             {
                 latestTime = Timestamp.FromSeconds(1800000010 + index / 60d);
@@ -198,6 +211,7 @@ namespace Emas.Tests
                 && clockSpatial.PositionTime.Value.Equals(latestTime)
                 && Mathf.Abs(target.transform.position.x - 84f) < 0.01f);
 
+            // Assert. The latest position wins while the earlier velocity survives.
             Assert.That(targetSpatial.Position, Is.EqualTo(latestPosition));
             Assert.That(targetSpatial.Velocity, Is.EqualTo(new Double3(3, 0, 0)));
             Assert.That(target.transform.position.x, Is.EqualTo(84).Within(0.01f));
@@ -207,6 +221,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator ResetAndReplacement_RejectOldWorkAndAcceptLowerTimestamp()
         {
+            // Arrange. Warm up an original Ghost before racing a reset and replacement against pending work.
             PipelineGhost original = _detector.Publish("reused");
             Spatial oldSpatial = original.GetComponent<Spatial>();
             Timestamp oldTime = Timestamp.FromSeconds(100);
@@ -217,6 +232,8 @@ namespace Emas.Tests
                 && Mathf.Abs(original.transform.position.x - 100f) < 0.01f);
 
             SpatialRuntime runtime = SpatialSetup.For(_realm);
+
+            // Act. Queue newer packets and reset the original observation.
             for (int index = 0; index < 48; index++)
             {
                 runtime.ResetTime();
@@ -230,11 +247,16 @@ namespace Emas.Tests
             Timestamp acceptedTime = Timestamp.FromSeconds(1);
             Double3 acceptedPosition = new Double3(5, 0, 0);
             oldSpatial.SetCartesianPosition(acceptedPosition, acceptedTime);
+
+            // Act. Publish a lower timestamp into the reset state.
             _realm.Update();
             yield return WaitUntil(() => oldSpatial.PositionTime.HasValue
                 && oldSpatial.PositionTime.Value.Equals(acceptedTime));
+
+            // Assert. The reset keeps the newly accepted lower timestamp.
             Assert.That(oldSpatial.Position, Is.EqualTo(acceptedPosition));
 
+            // Act. Queue another burst, then replace the root under the same identity.
             for (int index = 0; index < 48; index++)
             {
                 oldSpatial.SetCartesianPosition(
@@ -254,6 +276,8 @@ namespace Emas.Tests
             yield return WaitUntil(() => newSpatial.PositionTime.HasValue
                 && newSpatial.PositionTime.Value.Equals(restartedTime)
                 && Mathf.Abs(replacement.transform.position.x - (float)restartedPosition.X) < 0.01f);
+
+            // Assert. Results for the old root cannot overwrite the replacement.
             Assert.That(newSpatial.Position, Is.EqualTo(restartedPosition));
             Assert.That(newSpatial.Position, Is.Not.EqualTo(new Double3(100, 0, 0)));
             Assert.That(replacement.IsAvailable, Is.True);
@@ -263,6 +287,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator CustomStrategy_UsesMainThreadFallbackAndPreservesObservation()
         {
+            // Arrange. Warm up the worker path and record its accepted observation.
             PipelineGhost ghost = _detector.Publish("custom");
             Spatial spatial = ghost.GetComponent<Spatial>();
             Timestamp sampleTime = Timestamp.FromSeconds(1800000010);
@@ -276,11 +301,17 @@ namespace Emas.Tests
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
             ThreadRecordingStrategy custom = new ThreadRecordingStrategy();
             extrapolation.Strategy = custom;
+
+            // Act. Switch to an application prediction strategy and advance the Realm.
             _realm.Update();
+
+            // Assert. The application strategy runs on the main thread.
             Assert.That(custom.Calls, Is.GreaterThan(0));
             Assert.That(custom.ThreadId, Is.EqualTo(Thread.CurrentThread.ManagedThreadId));
 
             extrapolation.Strategy = new ConstantAccelerationExtrapolation();
+
+            // Act and assert. Switching back to a built-in model preserves the observation.
             _realm.Update();
             Assert.That(spatial.Position, Is.EqualTo(observation));
             Assert.That(spatial.PositionTime, Is.EqualTo(sampleTime));
@@ -290,6 +321,7 @@ namespace Emas.Tests
         [Test]
         public void CustomPrediction_CanDisposeRealmDuringTimedReferenceProcessing()
         {
+            // Arrange. Have the prediction callback dispose the Realm during reference processing.
             PipelineGhost reference = _detector.Publish("dispose reference");
             PipelineGhost target = _detector.Publish("dispose target");
             Timestamp sampleTime = Timestamp.FromSeconds(1800000010);
@@ -306,8 +338,10 @@ namespace Emas.Tests
             };
             target.gameObject.AddComponent<Extrapolation>().Strategy = strategy;
 
+            // Act. Advance the Realm through the disposing callback.
             Assert.DoesNotThrow(() => _realm.Update());
 
+            // Assert. The callback runs once and disposal releases all tracking state.
             Assert.That(strategy.Calls, Is.EqualTo(1));
             Assert.That(_realm.Ghosts.Count, Is.Zero);
             Assert.That(_realm.Anchors.Count, Is.Zero);
@@ -317,6 +351,7 @@ namespace Emas.Tests
         [Test]
         public void HookAndWorkerFailures_KeepHealthySiblingOutput()
         {
+            // Arrange. Combine a failing Ghost hook, a failing processor, and a healthy sibling.
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             PipelineGhost hookFailure = _detector.Publish("hook failure");
             PipelineGhost workerFailure = _detector.Publish("worker failure");
@@ -336,11 +371,13 @@ namespace Emas.Tests
                 new Double3(3, 0, 0), Timestamp.FromSeconds(1800000010));
             healthy.GetComponent<Spatial>().SetCartesianPosition(new Double3(9, 0, 0));
 
+            // Act. Run one update and capture both independent failures.
             ExpectedErrors.Verify(
                 _realm.Update,
                 "operation 'Ghost.OnUpdate'.*entity 'hook failure'.*hook callback failed",
                 "Prepare spatial source.*worker processing failed");
 
+            // Assert. The source stays active and the healthy sibling still receives its pose.
             Assert.That(_detector.IsActive, Is.True);
             Assert.That(hookFailure.IsAvailable, Is.False);
             Assert.That(hookFailure.UpdateCount, Is.EqualTo(1));
@@ -356,6 +393,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator ParentControlChange_RejectsDependentBatchBeforeApplyingAnyPose()
         {
+            // Arrange. Warm up a three-level attachment chain.
             PipelineGhost grandparent = _detector.Publish("grandparent");
             PipelineGhost parent = _detector.Publish("parent");
             PipelineGhost child = _detector.Publish("child");
@@ -374,12 +412,17 @@ namespace Emas.Tests
                 Predicting = () => parentSpatial.Attach(grandKey, new Vector3(5, 0, 0))
             };
             grandSpatial.SetCartesianPosition(new Double3(20, 0, 0), Timestamp.FromSeconds(2));
+
+            // Act. Change the parent control while a dependent batch still uses the old attachment.
             _realm.Update();
+
+            // Assert. The invalid batch leaves every old pose intact.
             Assert.That(grandparent.transform.position.x, Is.EqualTo(10).Within(0.01f));
             Assert.That(parent.transform.position.x, Is.EqualTo(11).Within(0.01f));
             Assert.That(child.transform.position.x, Is.EqualTo(13).Within(0.01f));
             Assert.That(grandSpatial.Position, Is.EqualTo(new Double3(10, 0, 0)));
 
+            // Act and assert. The next compatible batch updates the entire chain.
             yield return WaitUntil(() => Mathf.Abs(child.transform.position.x - 27f) < 0.01f);
             Assert.That(grandparent.transform.position.x, Is.EqualTo(20).Within(0.01f));
             Assert.That(parent.transform.position.x, Is.EqualTo(25).Within(0.01f));
@@ -390,6 +433,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator ConversionFailure_RemainsObservableThroughBurstUpdates()
         {
+            // Arrange. Start with an available Ghost to observe the conversion failure.
             var origin = new GeoPosition(0, 45, 0);
             _realm.ReferenceFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
             PipelineGhost ghost = _detector.Publish("conversion failure");
@@ -398,6 +442,7 @@ namespace Emas.Tests
             _realm.Update();
             yield return WaitUntil(() => ghost.IsAvailable);
 
+            // Act. Queue an invalid conversion and send enough packets to overflow the pending buffer.
             LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("Accept spatial input"));
             spatial.SetGeographicVelocity(new Double3(double.MaxValue, 0, double.MaxValue), origin,
                 Timestamp.FromSeconds(2));
@@ -406,6 +451,8 @@ namespace Emas.Tests
                 _realm.Update();
             }
             yield return WaitUntil(() => ghost.LastError != null);
+
+            // Assert. The original error remains observable and the root becomes unavailable.
             Assert.That(ghost.LastError, Is.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(ghost.IsAvailable, Is.False);
         }

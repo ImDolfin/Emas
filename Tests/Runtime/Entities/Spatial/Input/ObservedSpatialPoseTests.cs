@@ -12,20 +12,26 @@ namespace Emas.Tests
         [Test]
         public void SpatialComponents_RemainLiveAcrossLateAdditionAndProjectionReplacement()
         {
+            // Arrange. Create a tracked Ghost before adding Spatial.
             TestGhost ghost = _source.Publish("late spatial");
             _realm.Update();
 
-            // A previous missing lookup must not hide a component added while disabled.
+            // Act. A previous missing lookup must not hide a component added while disabled.
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             spatial.enabled = false;
             spatial.SetCartesianPosition(new Double3(2, 3, 5));
             _realm.Update();
+
+            // Assert. The disabled component releases placement.
             AssertPosition(ghost.transform.position, Vector3.zero);
             spatial.enabled = true;
+
+            // Act and assert. Enabling the component applies its retained position.
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(2, 3, 5));
 
-            // Replace the target after this pass has captured its input. The old result must not reach the replacement.
+            // Act and assert. Replace the target after this pass has captured its input. The old result must not reach the
+            // replacement.
             spatial.SetCartesianPosition(new Double3(20, 30, 50));
             TestGhost reference = _source.PublishPosition("replacement reference", default(Double3));
             HalfSpeedExtrapolation strategy = new HalfSpeedExtrapolation();
@@ -59,7 +65,7 @@ namespace Emas.Tests
         [TestCase(2)]
         public void ObservedPose_ProjectsRawInputThroughThePresentedReferenceWithoutMutation(int representation)
         {
-            // Test the same moving reference with Cartesian, geographic and ECEF input.
+            // Arrange. Test the same moving reference with Cartesian, geographic and ECEF input.
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             GeoPosition targetLocation = new GeoPosition(48.001, 11.002, 1250);
             ReferenceFrame frame = new ReferenceFrame
@@ -135,7 +141,11 @@ namespace Emas.Tests
             // Keep the frame origin and common clock independent while both provide the intended current time.
             SpatialSetup.For(_realm).Timing.ClockReference =
                 SpatialSetup.Source(_realm, observationClock.GetComponent<Ghost>().Key);
+
+            // Act. Resolve the common clock and the initial pose.
             _realm.Update();
+
+            // Assert. Observation reads use the presented reference for projection.
             Assert.That(referenceSpatial.TryGetObservedUnityPose(out Pose referenceObservation), Is.True);
             Assert.That(
                 Vector3.Distance(referenceObservation.position, reference.transform.position),
@@ -143,7 +153,7 @@ namespace Emas.Tests
                 "The followed Ghost's observation must use the predicted reference rather than pinning the raw marker to the "
                 + "origin.");
 
-            // Publish a sudden pose change without resetting the filters.
+            // Act. Publish a sudden pose change without resetting the filters.
             time = new Timestamp(1001, 0);
             Double3 input = representation == 0
                 ? ProjectionTestValues.Source(_realm, frame).Position + new Double3(150, 200, -50)
@@ -183,7 +193,7 @@ namespace Emas.Tests
             Assert.That(
                 ProjectionTestValues.Local(_realm, frame)
                     .TryToUnityPosition(input, out Vector3 expectedPosition), Is.True);
-            // Repeated debug reads must return raw input without changing the displayed pose or sample time.
+            // Act and assert. Repeated debug reads return raw input without changing the displayed pose or sample time.
             for (int read = 0; read < 3; read++)
             {
                 Assert.That(spatial.TryGetObservedUnityPose(out Pose observed), Is.True);
@@ -197,7 +207,7 @@ namespace Emas.Tests
                 Assert.That(spatial.PositionTime, Is.EqualTo(time));
             }
 
-            // Changing the range limit may hide the debug pose, but must keep the raw observation.
+            // Act and assert. Changing the range limit may hide the debug pose, but must keep the raw observation.
             frame.MaxDistance = 1;
             _realm.Update();
             Assert.That(spatial.TryGetObservedUnityPose(out _), Is.False);
@@ -212,6 +222,7 @@ namespace Emas.Tests
         [Test]
         public void DisabledSpatial_ReleasesIdentityPlacementUntilReenabled()
         {
+            // Arrange. Start with an available Spatial pose, then disable Spatial.
             TestGhost ghost = _source.PublishPosition("remote", new Double3(10, 20, 30));
             _realm.Update();
             Spatial spatial = ghost.GetComponent<Spatial>();
@@ -221,11 +232,17 @@ namespace Emas.Tests
             ghost.transform.SetPositionAndRotation(position, rotation);
             _source.PublishPosition("remote", new Double3(40, 50, 60));
             _source.PublishRotation("remote", Quaternion.identity);
+
+            // Act. Process more input while the application owns the transform.
             _realm.Update();
+
+            // Assert. The application-written position and rotation remain intact.
             AssertPosition(ghost.transform.position, position);
             AssertRotation(ghost.transform.rotation, rotation);
 
             spatial.enabled = true;
+
+            // Act and assert. Re-enabling Spatial applies the available pose.
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(40, 50, 60));
             AssertRotation(ghost.transform.rotation, Quaternion.identity);
@@ -237,17 +254,23 @@ namespace Emas.Tests
         [Test]
         public void PartialPublications_KeepIndependentSpatialAndArticulationState()
         {
-            // Set position first, then send rotation and application data in separate updates.
+            // Arrange. Set position first, then send rotation and application data in separate updates.
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1000, 0, 0) };
             Double3 position = new Double3(1005, 2, 3);
             TestGhost ghost = _source.PublishPosition("remote", position);
             Quaternion initialRotation = Quaternion.Euler(0, 15, 0);
             ghost.transform.rotation = initialRotation;
+
+            // Act. Apply the position-only update.
             _realm.Update();
+
+            // Assert. A position-only observation preserves its existing transform rotation.
             Assert.That(ghost.GetComponent<Spatial>().HasRotation, Is.False);
             AssertRotation(ghost.transform.rotation, initialRotation);
             Quaternion rotation = Quaternion.Euler(0, 45, 0);
             _source.PublishRotation("remote", rotation);
+
+            // Act and assert. Later attitude and articulation updates preserve the accepted position.
             _realm.Update();
             _source.PublishArticulation("remote", 27);
             _realm.Update();
@@ -261,6 +284,8 @@ namespace Emas.Tests
             Assert.That(ghost.Articulation, Is.EqualTo(27));
 
             _source.PublishPosition("remote", new Double3(1006, 2, 3));
+
+            // Act and assert. A newer position leaves previously received attitude and articulation intact.
             _realm.Update();
             AssertPosition(ghost.transform.position, new Vector3(6, 2, 3));
             AssertRotation(ghost.transform.rotation, rotation);

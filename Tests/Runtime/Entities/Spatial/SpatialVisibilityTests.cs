@@ -15,24 +15,33 @@ namespace Emas.Tests
         [TestCase(true)]
         public void MissingFirstPosition_DefersRequestedViewUntilPositionArrives(bool useReference)
         {
+            // Arrange. Publish a Ghost that has no position yet.
             RegisterView();
             if (useReference)
             {
                 _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1000, 0, 0) };
             }
             TestGhost ghost = _source.PublishRotation("remote", Quaternion.Euler(0, 45, 0));
+            Vector3 expectedPosition = new Vector3(useReference ? 10 : 1010, 0, 0);
+
+            // Act. Advance the Realm before the source publishes a position.
             _realm.Update();
+
+            // Assert. A rotation-only observation cannot place the root.
             Spatial spatial = ghost.GetComponent<Spatial>();
             Assert.That(spatial.HasPosition, Is.False);
             Assert.That(spatial.IsInRange, Is.False);
+
+            // Act and assert. Request the view while the Ghost is tracked but still lacks a position.
             Assert.That(_realm.Manifest(ghost), Is.Null);
             Assert.That(ghost.IsAvailable, Is.True);
 
+            // Act and assert. The first position makes the view visible at the projected location.
             _source.PublishPosition("remote", new Double3(1010, 0, 0));
             _realm.Update();
             Assert.That(spatial.IsInRange, Is.True);
             Assert.That(ActiveView(ghost), Is.Not.Null);
-            AssertPosition(ghost.transform.position, new Vector3(useReference ? 10 : 1010, 0, 0));
+            AssertPosition(ghost.transform.position, expectedPosition);
         }
 
         /// <summary>
@@ -45,7 +54,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void RangeChanges_PreserveMembershipAndRespectPresentationRequests(bool cancelWhileFar)
         {
-            // Check tracking and view requests separately at, inside and outside the range limit.
+            // Arrange. Check tracking and view requests separately at, inside and outside the range limit.
             RegisterView();
             ReferenceFrame frame = new ReferenceFrame { Position = new Double3(0, 0, 0), MaxDistance = 50 };
             _realm.ReferenceFrame = frame;
@@ -54,11 +63,16 @@ namespace Emas.Tests
             using (IDisposable subscription = _realm.Query().Observe(ghost => arrivals++, key => departures++))
             {
                 TestGhost ghost = _source.PublishPosition("remote", new Double3(30, 40, 0));
+
+                // Act. Project the boundary pose and request a view.
                 _realm.Update();
                 View firstView = _realm.Manifest(ghost);
+
+                // Assert. The exact boundary is visible.
                 Assert.That(firstView, Is.Not.Null, "The range boundary is inclusive.");
                 Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
 
+                // Act and assert. Moving outside the limit hides the view while retaining membership.
                 _source.PublishPosition("remote", new Double3(30, 40.001, 0));
                 _realm.Update();
                 Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.False);
@@ -73,7 +87,7 @@ namespace Emas.Tests
                     _realm.Demanifest(ghost);
                 }
 
-                // Move only the reference to bring the same tracked source back into range.
+                // Act and assert. Move only the reference to bring the same tracked source back into range.
                 frame.Position = new Double3(30, 40, 0);
                 _realm.Update();
                 Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
@@ -103,6 +117,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void FarEntity_RetainsFiniteNearbyTransformUntilInRange(bool useReference)
         {
+            // Arrange. Start with a finite retained pose even though the next observation is outside float range.
             RegisterView();
             ReferenceFrame frame = new ReferenceFrame { Position = new Double3(0, 0, 0), MaxDistance = 500 };
             if (useReference)
@@ -113,13 +128,17 @@ namespace Emas.Tests
             TestGhost ghost = _source.PublishPosition("remote", new Double3(1e100, 0, 0));
             Vector3 retainedPosition = new Vector3(1, 2, 3);
             ghost.transform.position = retainedPosition;
+
+            // Act. Project the far observation.
             _realm.Update();
 
+            // Assert. The root retains a finite transform and the view stays hidden.
             AssertPosition(ghost.transform.position, retainedPosition);
             Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.False);
             Assert.That(_realm.Manifest(ghost), Is.Null);
             Assert.That(_realm.Query().Count, Is.EqualTo(1));
 
+            // Act and assert. Returning to range resumes normal placement and view creation.
             frame.Position = new Double3(1e100, 0, 0);
             _realm.ReferenceFrame = frame;
             _realm.Update();
@@ -133,6 +152,7 @@ namespace Emas.Tests
         [Test]
         public void Projection_PrecedesRootAndViewActivationAcrossSources()
         {
+            // Arrange. Record the position observed by the root and view activation callbacks.
             RegisterView(true);
             TestSource referenceSource = new TestSource();
             _anchor.AddDetector(referenceSource);
@@ -150,8 +170,11 @@ namespace Emas.Tests
                 _realm.Manifest(remote);
             };
             referenceSource.NextUpdate = () => referenceSource.PublishPosition("reference", new Double3(1000, 0, 0));
+
+            // Act. Process both sources in a single Realm update.
             _realm.Update();
 
+            // Assert. Both callbacks see the already-projected world position.
             Assert.That(rootProbe.EnableCount, Is.EqualTo(1));
             AssertPosition(rootProbe.PositionOnEnable, new Vector3(0, 0, 20));
             View view = ActiveView(remote);
@@ -168,7 +191,7 @@ namespace Emas.Tests
         [Test]
         public void RangeSuppression_RestoresOriginalRendererAndColliderStates()
         {
-            // Start with some renderers and colliders enabled and others disabled. Only restore those hidden by Emas.
+            // Arrange. Start with some renderers and colliders enabled and others disabled. Only restore those hidden by Emas.
             RegisterView();
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(0, 0, 0), MaxDistance = 10 };
             TestGhost ghost = _source.PublishPosition("remote", new Double3(5, 0, 0));
@@ -183,15 +206,18 @@ namespace Emas.Tests
             _realm.Update();
             Assert.That(_realm.Manifest(ghost), Is.Not.Null);
 
+            // Act. Move the projected pose outside the visibility limit.
             _source.PublishPosition("remote", new Double3(50, 0, 0));
             _realm.Update();
+
+            // Assert. Visibility is suppressed without deactivating the tracked root.
             Assert.That(visibleRenderer.enabled, Is.False);
             Assert.That(activeCollider.enabled, Is.False);
             Assert.That(disabledRenderer.enabled, Is.False);
             Assert.That(disabledCollider.enabled, Is.False);
             Assert.That(ghost.gameObject.activeInHierarchy, Is.True);
 
-            // Also hide components added while outside range, even on inactive children.
+            // Act and assert. Also hide components added while outside range, even on inactive children.
             GameObject lateChild = new GameObject("geometry added while suppressed");
             lateChild.transform.SetParent(ghost.transform, false);
             lateChild.SetActive(false);

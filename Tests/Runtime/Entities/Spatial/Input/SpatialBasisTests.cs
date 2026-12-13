@@ -105,6 +105,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void BasisTransition_UsesOnlyCompatiblePoseMotionAndHistory(bool filtered)
         {
+            // Arrange. Establish shared Cartesian pose and motion before changing how the source is interpreted.
             Source source = new Source();
             Anchor anchor = _realm.GetOrCreateAnchor("source", source);
             ReferenceFrame frame = new ReferenceFrame { Position = new Double3(100, 0, 0) };
@@ -126,7 +127,11 @@ namespace Emas.Tests
             spatial.SetCartesianVelocity(new Double3(4, 0, 0), first);
             spatial.SetCartesianAcceleration(new Double3(2, 0, 0), first);
             spatial.SetBodyAngularVelocity(new Double3(0, 1, 0), CoordinateSystem.Unity, first);
+
+            // Act. Project the initial packet at the configured prediction time.
             _realm.Update();
+
+            // Assert. The presentation uses the supplied motion on the shared clock.
             Assert.That(root.transform.position.x, Is.EqualTo(101.8).Within(0.001));
             Assert.That(runtime.Tick.SourceTime.Value, Is.EqualTo(first), "Clock capture must contain no presentation lead.");
             Assert.That(runtime.ProjectedTime.Value.ElapsedSince(first), Is.EqualTo(0.2).Within(1e-7));
@@ -134,6 +139,8 @@ namespace Emas.Tests
             int resets = capture != null ? capture.Resets : 0;
             frame.Position = new Double3(200, 0, 0);
             frame.Coordinates = CoordinateSystem.NorthEastDown;
+
+            // Act and assert. An unchanged basis retains the initial motion and time.
             _realm.Update();
             if (capture != null)
             {
@@ -146,7 +153,11 @@ namespace Emas.Tests
 
             anchor.ReferenceFrame = null;
             probe.Calls = 0;
+
+            // Act. Switch to an incompatible basis without supplying replacement data.
             _realm.Update();
+
+            // Assert. Old pose and motion remain readable but cannot drive prediction.
             Assert.That(spatial.IsInRange, Is.False);
             Assert.That(probe.Calls, Is.Zero, "Old-basis channels must not enter the prediction model.");
             Assert.That(spatial.Position, Is.EqualTo(new Double3(1, 0, 0)));
@@ -162,6 +173,8 @@ namespace Emas.Tests
             }
 
             spatial.SetCartesianPosition(new Double3(100, 0, 0), new Timestamp(1001, 0));
+
+            // Act and assert. Compatible position recovers placement before a compatible rotation arrives.
             _realm.Update();
             Assert.That(spatial.IsInRange, Is.True);
             Assert.That(root.transform.position.x, Is.EqualTo(100).Within(0.001));
@@ -201,6 +214,7 @@ namespace Emas.Tests
         [Test]
         public void PositionSpaceTransition_RecoversChannelsIndependently()
         {
+            // Arrange. Supply geographic position and rotation with separate motion timestamps.
             GeoPosition origin = new GeoPosition(52, 13, 1000);
             _realm.ReferenceFrame = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
             Source source = new Source();
@@ -216,7 +230,11 @@ namespace Emas.Tests
 
             _realm.ReferenceFrame = null;
             spatial.SetCartesianPosition(new Double3(3, 4, 5));
+
+            // Act. Project a new Cartesian position after removing the geographic reference.
             _realm.Update();
+
+            // Assert. Position recovers without discarding the retained raw motion and attitude.
             Assert.That(spatial.IsInRange, Is.True);
             Assert.That(Vector3.Distance(root.transform.position, new Vector3(3, 4, 5)), Is.LessThan(0.001));
             Assert.That(Quaternion.Angle(root.transform.rotation, retained), Is.LessThan(0.04));
@@ -225,6 +243,8 @@ namespace Emas.Tests
 
             Quaternion rotation = Quaternion.Euler(7, 40, 3);
             spatial.SetSourceRotation(rotation);
+
+            // Act and assert. A compatible replacement attitude now controls rotation.
             _realm.Update();
             Assert.That(Quaternion.Angle(root.transform.rotation, rotation), Is.LessThan(0.04));
         }
@@ -235,6 +255,7 @@ namespace Emas.Tests
         [Test]
         public void ExtremeEpoch_PreservesRelativePredictionWhenAbsoluteTargetOverflows()
         {
+            // Arrange. Use an epoch whose absolute prediction target cannot be represented.
             Source source = new Source();
             _realm.GetOrCreateAnchor("source", source);
             Ghost root = source.Arrive();
@@ -250,13 +271,19 @@ namespace Emas.Tests
             Timestamp time = new Timestamp(long.MaxValue, 900000000);
             spatial.SetCartesianPosition(new Double3(10, 0, 0), time);
             spatial.SetCartesianVelocity(new Double3(4, 0, 0), time);
+
+            // Act. Advance the Realm with an explicit prediction interval.
             _realm.Update();
+
+            // Assert. The available source time and relative prediction survive absolute overflow.
             Assert.That(runtime.Tick.SourceTime, Is.EqualTo(time));
             Assert.That(runtime.ProjectedTime, Is.Null);
             Assert.That(probe.Request.PositionSeconds, Is.EqualTo(0.2).Within(1e-7));
             Assert.That(root.transform.position.x, Is.EqualTo(10.8).Within(0.001));
 
             _time.ElapsedTime += 0.25;
+
+            // Act and assert. Even an unrepresentable source target retains the relative pose evaluation.
             _realm.Update();
             Assert.That(runtime.Tick.SourceTime, Is.Null);
             Assert.That(runtime.ProjectedTime, Is.Null);
@@ -270,6 +297,7 @@ namespace Emas.Tests
         [Test]
         public void BufferedTuning_PreservesTheHeldTrajectoryBeforeHistoryBegins()
         {
+            // Arrange. Buffer playback before the oldest recorded pose.
             Source source = new Source();
             _realm.GetOrCreateAnchor("source", source);
             Ghost root = source.Arrive();
@@ -293,12 +321,18 @@ namespace Emas.Tests
             runtime.Timing.Playback = new SynchronousPlayback();
             _time.ElapsedTime += 0.01;
             probe.Calls = 0;
+
+            // Act. Change the prediction model while playback still precedes retained history.
             _realm.Update();
+
+            // Assert. The held position stays fixed during live tuning.
             Assert.That(probe.Calls, Is.EqualTo(1));
             Assert.That(probe.Request.PositionContext.Velocity, Is.EqualTo(new Double3(100, 0, 0)));
             Assert.That(root.transform.position.x, Is.EqualTo(10).Within(0.001),
                 "A held historical target has no elapsed movement to carry into the new tuning transition.");
             _time.ElapsedTime += 0.3;
+
+            // Act and assert. The tuned trajectory advances as playback reaches the earlier estimate.
             _realm.Update();
             Assert.That(root.transform.position.x, Is.EqualTo(20).Within(0.001));
             Assert.That(spatial.Position, Is.EqualTo(new Double3(10, 0, 0)));

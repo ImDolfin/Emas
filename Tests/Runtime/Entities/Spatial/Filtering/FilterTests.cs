@@ -78,12 +78,15 @@ namespace Emas.Tests
         [Test]
         public void Filters_ChainBeforePredictionWithSeparateHistoryAndLifecycle()
         {
+            // Arrange
             Spatial first = Create("offset then scale", out Probe firstModel);
             Offset firstOffset = first.gameObject.AddComponent<Offset>();
             first.gameObject.AddComponent<Scale>();
             Spatial second = Create("scale then offset", out Probe secondModel);
             second.gameObject.AddComponent<Scale>();
             second.gameObject.AddComponent<Offset>();
+
+            // Act. Publish two packets through both filter orders.
             for (int index = 0; index < 2; index++)
             {
                 Timestamp time = new Timestamp(1000 + index, 0);
@@ -91,10 +94,13 @@ namespace Emas.Tests
                 second.SetCartesianPosition(new Double3(10 + index, 0, 0), time);
                 firstModel.Calls = secondModel.Calls = 0;
                 TestRealm.Update();
+
+                // Assert
                 Assert.That(firstModel.Calls, Is.EqualTo(1));
                 Assert.That(secondModel.Calls, Is.EqualTo(1));
             }
 
+            // Assert. Compare each root's filtered history and raw input.
             Assert.That(firstModel.HistoryPosition.X, Is.EqualTo(222));
             Assert.That(secondModel.HistoryPosition.X, Is.EqualTo(122));
             Assert.That(firstModel.Result.Velocity.X, Is.EqualTo(2).Within(0.0001d));
@@ -102,17 +108,28 @@ namespace Emas.Tests
             Assert.That(first.Position.X, Is.EqualTo(11));
             Assert.That(first.PositionTime, Is.EqualTo(new Timestamp(1001, 0)));
 
+            // Act. Attach the first root to bypass its filter and prediction.
             first.Attach(second.GetComponent<Ghost>().Key, Vector3.zero);
             firstOffset.Calls = firstModel.Calls = 0;
             TestRealm.Update();
+
+            // Assert
             Assert.That(firstOffset.Calls, Is.Zero);
             Assert.That(firstModel.Calls, Is.Zero);
+
+            // Act. Detach the first root to resume processing.
             first.Detach();
             TestRealm.Update();
+
+            // Assert
             Assert.That(firstOffset.Calls, Is.EqualTo(1));
+
+            // Act. Restrict processing to the reference range.
             SpatialSetup.For(TestRealm).ProcessingDistance = 1;
             firstOffset.Calls = firstModel.Calls = 0;
             TestRealm.Update();
+
+            // Assert
             Assert.That(firstOffset.Calls, Is.Zero);
             Assert.That(firstModel.Calls, Is.Zero);
             Assert.That(first.transform.position.x, Is.EqualTo(11).Within(0.0001f));
@@ -123,6 +140,7 @@ namespace Emas.Tests
         [Test]
         public void Filters_ReplayPacketsPublishedDuringProcessingWithoutDroppingChannels()
         {
+            // Arrange
             Spatial spatial = Create("coherent packets", out _);
             Capture capture = spatial.gameObject.AddComponent<Capture>();
             for (int index = 0; index < 3; index++)
@@ -131,7 +149,7 @@ namespace Emas.Tests
                 TestRealm.Update();
             }
 
-            // This packet arrives after input collection and must survive the next ordinary packet.
+            // Act. This packet arrives after input collection and must survive the next ordinary packet.
             capture.Processing = () => PublishCompletePacket(spatial, 4);
             PublishCompletePacket(spatial, 3);
             TestRealm.Update();
@@ -141,9 +159,14 @@ namespace Emas.Tests
             PublishCompletePacket(spatial, 6);
             PublishCompletePacket(spatial, 7);
             TestRealm.Update();
+
+            // Assert
             AssertCompletePackets(capture, 8);
 
+            // Act. Project again without a new packet.
             TestRealm.Update();
+
+            // Assert
             Assert.That(capture.Times.Count, Is.EqualTo(9));
             Assert.That(capture.Times[8], Is.EqualTo(capture.Times[7]));
             Assert.That(Source.LastError, Is.Null);
@@ -155,44 +178,65 @@ namespace Emas.Tests
         [Test]
         public void ProcessingComponents_ObserveLateAdditionDisablingAndReplacement()
         {
+            // Arrange
             Spatial spatial = Source.Publish("live processing").gameObject.AddComponent<Spatial>();
             spatial.SetCartesianPosition(new Double3(1, 0, 0));
             TestRealm.Update();
 
-            // Filters must also work when prediction is absent, including after a
+            // Act. Filters must also work when prediction is absent, including after a
             // missing lookup or replacement of the component used to check presence.
             Offset filter = spatial.gameObject.AddComponent<Offset>();
             TestRealm.Update();
+
+            // Assert
             Assert.That(filter.Calls, Is.EqualTo(1));
+
+            // Act. Disable the filter.
             filter.enabled = false;
             TestRealm.Update();
+
+            // Assert
             Assert.That(filter.Calls, Is.EqualTo(1));
+
+            // Act. Replace the disabled filter.
             UnityEngine.Object.DestroyImmediate(filter);
             filter = spatial.gameObject.AddComponent<Offset>();
             TestRealm.Update();
+
+            // Assert
             Assert.That(filter.Calls, Is.EqualTo(1));
 
-            // A cached prediction component must retain live enabled state and
+            // Act. A cached prediction component must retain live enabled state and
             // release its place to a replacement without discarding the filter.
             Extrapolation extrapolation = spatial.gameObject.AddComponent<Extrapolation>();
             Probe first = new Probe();
             extrapolation.Strategy = first;
             TestRealm.Update();
+
+            // Assert
             Assert.That(first.Calls, Is.EqualTo(1));
             Assert.That(first.Request.PositionContext.Position.Value.X, Is.EqualTo(101));
+
+            // Act and assert. Check that the component follows its enabled state.
             extrapolation.enabled = false;
             TestRealm.Update();
             Assert.That(first.Calls, Is.EqualTo(1));
+
             extrapolation.enabled = true;
             TestRealm.Update();
             Assert.That(first.Calls, Is.EqualTo(2));
+
+            // Act and assert. Remove prediction and verify the old strategy stays idle.
             UnityEngine.Object.DestroyImmediate(extrapolation);
             TestRealm.Update();
             Assert.That(first.Calls, Is.EqualTo(2));
 
+            // Act. Add a replacement while retaining the filter.
             Probe replacement = new Probe();
             spatial.gameObject.AddComponent<Extrapolation>().Strategy = replacement;
             TestRealm.Update();
+
+            // Assert
             Assert.That(replacement.Calls, Is.EqualTo(1));
             Assert.That(replacement.Request.PositionContext.Position.Value.X, Is.EqualTo(101));
             Assert.That(spatial.Position.X, Is.EqualTo(1));
@@ -207,6 +251,7 @@ namespace Emas.Tests
         [TestCase(true)]
         public void Filters_AngularFrameChangesExcludeFutureRates(bool sourceRotation)
         {
+            // Arrange
             GeoPosition origin = new GeoPosition(52, 13, 1000);
             TestRealm.ReferenceFrame = new ReferenceFrame
             {
@@ -231,6 +276,8 @@ namespace Emas.Tests
 
             spatial.SetBodyAngularVelocity(new Double3(0, 1, 0), CoordinateSystem.Unity, bodyTime);
             TestRealm.Update();
+
+            // Act. Publish the newer attitude and a future-only world rate.
             filter.BodySample = bodyTime;
             Timestamp attitudeTime = new Timestamp(1000, 100000000);
             Timestamp worldTime = new Timestamp(1000, 200000000);
@@ -245,6 +292,8 @@ namespace Emas.Tests
 
             spatial.SetEarthCenteredAngularVelocity(default(Double3), worldTime);
             TestRealm.Update();
+
+            // Assert
             Assert.That(filter.SawRelabeledBodyRate, Is.False);
             Assert.That(model.Request.RotationContext.ObservationTime, Is.EqualTo(attitudeTime));
             Assert.That(model.Request.RotationContext.LatestAngularVelocityTime, Is.EqualTo(worldTime));
@@ -252,6 +301,8 @@ namespace Emas.Tests
                 "The future-only zero world rate must not override motion at the older attitude.");
             Assert.That(spatial.AngularVelocity, Is.EqualTo(default(Double3)));
             Assert.That(spatial.RotationTime, Is.EqualTo(attitudeTime));
+
+            // Act. Send a world rate before the next attitude.
             spatial.SetEarthCenteredAngularVelocity(new Double3(0.3, -0.2, 0.1), new Timestamp(1000, 250000000));
             Timestamp nextAttitude = new Timestamp(1000, 300000000);
             if (sourceRotation)
@@ -264,6 +315,8 @@ namespace Emas.Tests
             }
 
             TestRealm.Update();
+
+            // Assert
             Assert.That(model.Request.RotationContext.AngularVelocityIsWorld, Is.True);
             Assert.That(Double3.Distance(model.Result.AngularVelocity, angular.Rate), Is.LessThan(0.00001d),
                 "Filter motion and prediction must use the same quaternion world axes, including mirrored source axes.");

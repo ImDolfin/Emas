@@ -20,6 +20,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator TimestampedExtrapolation_HighRateReferenceMatchesIndependentTargetBearing()
         {
+            // Arrange
             // Turn around each axis to expose wrong signs. Then turn around all axes together to check their interaction.
             Double3[] bodyRates =
             {
@@ -35,6 +36,8 @@ namespace Emas.Tests
                 new SplineExtrapolation(),
                 new ConstantTurnAccelerationExtrapolation()
             };
+
+            // Act and assert. Compare each strategy against the target bearing for every turn.
             foreach (IExtrapolationStrategy strategy in strategies)
             {
                 foreach (Double3 rate in bodyRates)
@@ -53,6 +56,7 @@ namespace Emas.Tests
         /// <returns>An iterator that observes fresh packets followed by packets delayed by 35 milliseconds.</returns>
         private IEnumerator AssertHighRateReference(IExtrapolationStrategy strategy, Double3 bodyRate)
         {
+            // Arrange
             // Isolate supplied rates, reversed rates, disabled prediction and estimated rates with identical observations.
             Realm[] realms =
             {
@@ -128,6 +132,8 @@ namespace Emas.Tests
 
                 double started = Time.realtimeSinceStartupAsDouble - 0.1d;
                 double elapsed;
+
+                // Act. Deliver fresh packets first, then delayed packets.
                 do
                 {
                     elapsed = Time.realtimeSinceStartupAsDouble - started;
@@ -200,7 +206,7 @@ namespace Emas.Tests
                                 }
                             }
 
-                            // Target diagnostics share the presented reference. They cannot expose its angle error.
+                            // Assert. Target diagnostics share the presented reference. They cannot expose its angle error.
                             Assert.That(
                                 targetGhost.GetRequired<Spatial>().TryGetObservedUnityPose(out Pose observedPose), Is.True);
                             maximumTargetPoseDifference = Math.Max(maximumTargetPoseDifference,
@@ -220,7 +226,7 @@ namespace Emas.Tests
                 }
                 while (elapsed < 1d);
 
-                // Report the controls as well as correct tracking so a sign error is easy to identify.
+                // Assert. Report the controls as well as correct tracking so a sign error is easy to identify.
                 TestContext.WriteLine(strategy.GetType().Name + "; FRD rad/s=" + bodyRate
                     + "; correct bearing error fresh/delayed=" + maximumErrors[0, 0] + "/" + maximumErrors[0, 1]
                     + "; reversed sign=" + maximumErrors[1, 0] + "/" + maximumErrors[1, 1]

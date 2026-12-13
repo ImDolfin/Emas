@@ -13,9 +13,11 @@ namespace Emas.Tests
         [Test]
         public void SharedPredictionTime_RejectsNegativeAndNonfiniteIntervals()
         {
+            // Arrange
             SpatialTiming timing = SpatialSetup.For(_realm).Timing;
             timing.PredictionTime = 0.1f;
 
+            // Act and assert
             Assert.Throws<ArgumentOutOfRangeException>(() => timing.PredictionTime = -0.1f);
             Assert.Throws<ArgumentOutOfRangeException>(() => timing.PredictionTime = float.NaN);
             Assert.Throws<ArgumentOutOfRangeException>(() => timing.PredictionTime = float.PositiveInfinity);
@@ -29,7 +31,7 @@ namespace Emas.Tests
         [Test]
         public void TimestampedExtrapolation_AlignsPacketAgesAndRejectsOlderChannels()
         {
-            // Use another root's newer timestamp to set the shared clock past this root's prediction limit.
+            // Arrange. Use another root's newer timestamp to set the shared clock past this root's prediction limit.
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e9, 0, 0) };
             Timestamp older = new Timestamp(1700000000L, 250000000U);
             Timestamp latest = new Timestamp(1700000000L, 900000000U);
@@ -44,12 +46,17 @@ namespace Emas.Tests
             TestGhost current = _source.Publish("current");
             Spatial currentSpatial = current.gameObject.AddComponent<Spatial>();
             currentSpatial.SetCartesianPosition(new Double3(1e9 + 100, 0, 0), latest);
+
+            // Act
             _realm.Update();
+
+            // Assert
             AssertPosition(delayed.transform.position, new Vector3(13.52f, 0, 0), 0.001f);
             AssertPosition(current.transform.position, new Vector3(100, 0, 0));
             Assert.That(spatial.Position, Is.EqualTo(new Double3(1e9 + 10, 0, 0)));
             Assert.That(delayed.Traits, Does.Contain(extrapolation));
 
+            // Act. Submit old and duplicate observations.
             Timestamp stale = new Timestamp(1700000000L, 100000000U);
             spatial.SetCartesianPosition(new Double3(1e9 - 100, 0, 0), stale);
             spatial.SetSourceRotation(Quaternion.Euler(0, 90, 0), stale);
@@ -57,30 +64,45 @@ namespace Emas.Tests
             extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(-40, 0, 0), stale);
             spatial.SetCartesianPosition(new Double3(1e9 - 100, 0, 0), older);
             _realm.Update();
+
+            // Assert
             AssertPosition(delayed.transform.position, new Vector3(13.52f, 0, 0), 0.001f);
             AssertRotation(delayed.transform.rotation, Quaternion.identity);
             Assert.That(spatial.PositionTime, Is.EqualTo(older));
             Assert.That(spatial.RotationTime, Is.EqualTo(older));
             Assert.That(extrapolation.GetComponent<Spatial>().Velocity, Is.EqualTo(new Double3(8, 0, 0)));
 
+            // Act. Refresh the same position with a newer timestamp.
             spatial.SetCartesianPosition(spatial.Position, latest);
             _realm.Update();
+
+            // Assert
             Assert.That(spatial.PositionTime, Is.EqualTo(latest));
             Assert.That(
                 delayed.transform.position.x, Is.EqualTo(10).Within(0.1), "A fresh stationary observation refreshes age.");
+
+            // Act. Disable extrapolation and reset to raw pose.
             extrapolation.enabled = false;
             spatial.ResetPresentation(); // Establish immediate raw-pose handling for the remaining timestamp checks.
             _realm.Update();
+
+            // Assert
             AssertPosition(delayed.transform.position, new Vector3(10, 0, 0));
+
+            // Act. Change smoothing settings between new packets.
             Smoothing smoothing = delayed.gameObject.AddComponent<Smoothing>();
             smoothing.PositionHalfLife = 0;
             spatial.SetCartesianPosition(new Double3(1e9 + 20, 0, 0), new Timestamp(1700000001L, 0));
             _realm.Update();
+
+            // Assert
             AssertPosition(delayed.transform.position, new Vector3(20, 0, 0));
             smoothing.enabled = false;
             spatial.SetCartesianPosition(new Double3(1e9 + 30, 0, 0), new Timestamp(1700000001L, 100000000U));
             _realm.Update();
             AssertPosition(delayed.transform.position, new Vector3(30, 0, 0));
+
+            // Act and assert. Reject invalid extrapolation limits.
             Assert.Throws<ArgumentOutOfRangeException>(() => extrapolation.MaximumExtrapolation = float.NaN);
             Assert.Throws<ArgumentOutOfRangeException>(() => extrapolation.MaximumExtrapolation = -1);
         }
@@ -93,6 +115,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator ProjectedTime_UsesFollowedClockAcrossDelayedPeersAndRecoversAfterReset()
         {
+            // Arrange
             double started = Time.realtimeSinceStartupAsDouble - 0.2d;
             DateTime utcStarted = DateTime.UtcNow.AddSeconds(-0.2d);
             Spatial reference = _source.Publish("clock reference").gameObject.AddComponent<Spatial>();
@@ -108,6 +131,8 @@ namespace Emas.Tests
             };
             SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
+
+            // Act and assert. Check timing defaults and reject invalid settings.
             Assert.That(SpatialSetup.For(_realm).Timing.ClockMode, Is.EqualTo(TimestampClock.Automatic));
             Assert.That(SpatialSetup.For(_realm).Timing.PredictionTime, Is.Zero);
             Assert.Throws<ArgumentOutOfRangeException>(() => SpatialSetup.For(_realm).Timing.PredictionTime = -0.1f);
@@ -128,6 +153,7 @@ namespace Emas.Tests
             Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.Null);
             Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge, Is.Null);
 
+            // Act. Stream delayed reference and peer samples.
             for (int index = 0; index < 35; index++)
             {
                 double elapsed = Time.realtimeSinceStartupAsDouble - started;
@@ -143,6 +169,8 @@ namespace Emas.Tests
                 double before = Time.realtimeSinceStartupAsDouble;
                 _realm.Update();
                 double after = Time.realtimeSinceStartupAsDouble;
+
+                // Assert. Compare each projection with its receipt window.
                 if (index > 15)
                 {
                     Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge.Value, Is.EqualTo(0.04d).Within(0.0025d),
@@ -162,7 +190,7 @@ namespace Emas.Tests
                     "Reading the cached diagnostic between projection passes must not advance packet age.");
             }
 
-            // Correct either sign once for every entity, even when no new packet arrives.
+            // Act. Correct either sign once for every entity, even when no new packet arrives.
             // Negative edits must not be held by the old timeline floor.
             Timestamp originalReferenceTime = reference.PositionTime.Value;
             foreach (double offset in new[] { 0.08d, -0.025d, 0d })
@@ -171,6 +199,8 @@ namespace Emas.Tests
                 Timestamp before = UnixTime(DateTime.UtcNow);
                 _realm.Update();
                 Timestamp after = UnixTime(DateTime.UtcNow);
+
+                // Assert
                 double adjusted = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(before);
                 Assert.That(adjusted, Is.InRange(offset - 0.001d, offset + after.ElapsedSince(before) + 0.001d));
                 double projected = SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
@@ -182,38 +212,52 @@ namespace Emas.Tests
                     "A calibration reset must use the cached reference's receipt age and apply clock correction once.");
             }
 
-            // The reference's forward interval applies to all peers. Each entity still enforces its own cap.
+            // Act. The reference's forward interval applies to all peers. Each entity still enforces its own cap.
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.12f;
             reference.ResetPresentation();
             peer.ResetPresentation();
             _realm.Update();
+
+            // Assert
             Assert.That(peer.transform.position.x, Is.EqualTo(100).Within(0.02));
+
+            // Act. Reset the peer under the shorter extrapolation cap.
             peerPrediction.MaximumExtrapolation = 0.01f;
             peer.ResetPresentation();
             _realm.Update();
+
+            // Assert
             Double3 capped = ProjectionTestValues.Local(_realm).ToSimulationPosition(peer.transform.position);
             Assert.That(capped.X, Is.EqualTo(peer.Position.X + 0.1d).Within(0.001));
 
-            // Changing the followed root discards its predecessor's median, including repeated cached observations.
+            // Act. Changing the followed root discards its predecessor's median, including repeated cached observations.
             SpatialSetup.For(_realm).Timing.ClockMode = TimestampClock.Unix;
             _realm.ReferenceFrame.Source = SpatialSetup.Source(_realm, peer.GetComponent<Ghost>().Key);
             SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.4f;
             _realm.Update();
+
+            // Assert
             Assert.That(
                 SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(peer.PositionTime.Value),
                 Is.InRange(0.399d, 0.6d),
                 "The explicit clock source and shared interval must select the new target.");
             Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge.Value, Is.EqualTo(0.09d).Within(0.003d));
+
+            // Act and assert. Reset the shared clock and check its exposed state.
             SpatialSetup.For(_realm).ResetTime();
             Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.Null);
             Assert.That(SpatialSetup.For(_realm).EstimatedPacketAge, Is.Null);
+
+            // Act. Restart with simulation time and an explicit offset.
             SpatialSetup.For(_realm).Timing.PredictionTime = 0;
             SpatialSetup.For(_realm).Timing.ClockMode = TimestampClock.Simulation;
             SpatialSetup.For(_realm).Timing.ClockOffset = 0.25d;
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.4f;
             peer.SetCartesianPosition(new Double3(4, 0, 0), new Timestamp(5, 123456789));
             _realm.Update();
+
+            // Assert
             Assert.That(
                 SpatialSetup.For(_realm).EstimatedPacketAge,
                 Is.Null,
@@ -224,12 +268,18 @@ namespace Emas.Tests
                 SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(new Timestamp(5, 123456789)),
                 Is.EqualTo(0.4d).Within(0.01d),
                 "Simulation-relative alignment already absorbs clock origins and must ignore UTC calibration.");
+
+            // Act. Remove peer prediction and keep the shared clock running.
             UnityEngine.Object.DestroyImmediate(peerPrediction);
             _realm.Update();
+
+            // Assert
             Assert.That(
                 SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(new Timestamp(5, 123456789)),
                 Is.EqualTo(0.4d).Within(0.01d),
                 "Reference timing must work without a followed Extrapolation trait.");
+
+            // Act and assert. Dispose the realm and check the clock status.
             SpatialRuntime disposedRuntime = SpatialSetup.For(_realm);
             _realm.Dispose();
             Assert.That(disposedRuntime.ProjectedTime, Is.Null);
@@ -244,6 +294,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator SharedPredictionTime_ReplacesAutomaticTimingAndZeroRestoresIt()
         {
+            // Arrange
             Timestamp origin = UnixTime(DateTime.UtcNow.AddSeconds(-10));
             Spatial reference = _source.Publish("manual reference").gameObject.AddComponent<Spatial>();
             Spatial peer = _source.Publish("manual peer").gameObject.AddComponent<Spatial>();
@@ -269,6 +320,7 @@ namespace Emas.Tests
                     .SetBodyAngularVelocity(new Double3(0, Math.PI / 6, 0), CoordinateSystem.Unity, time);
             }
 
+            // Act. Apply manual and automatic timing to the same delayed stream.
             foreach (float interval in new[] { 0.06f, 0.02f, 0f, 0.3f, 0f })
             {
                 // Shared timing replaces automatic compensation without depending on a geometric frame.
@@ -285,6 +337,8 @@ namespace Emas.Tests
                 _realm.Update();
                 double receivedAfter = Time.realtimeSinceStartupAsDouble;
                 Timestamp utcAfter = UnixTime(DateTime.UtcNow);
+
+                // Assert
                 Timestamp projected = SpatialSetup.For(_realm).ProjectedTime.Value;
                 if (interval > 0)
                 {
@@ -310,19 +364,25 @@ namespace Emas.Tests
                 yield return new WaitForSecondsRealtime(0.01f);
             }
 
+            // Act. Apply an interval that exceeds the peer's cap.
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.3f;
             peerPrediction.MaximumExtrapolation = 0.007f;
             reference.ResetPresentation();
             peer.ResetPresentation();
             _realm.Update();
+
+            // Assert
             Double3 capped = ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(peer.transform.position);
             Assert.That(capped.X, Is.EqualTo(peer.Position.X + 0.7d).Within(0.02d));
 
+            // Act. Disable reference prediction and restore automatic timing.
             referencePrediction.enabled = false;
             SpatialSetup.For(_realm).Timing.PredictionTime = 0;
             Timestamp beforeDisable = UnixTime(DateTime.UtcNow);
             _realm.Update();
             Timestamp afterDisable = UnixTime(DateTime.UtcNow);
+
+            // Assert
             Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(beforeDisable),
                 Is.InRange(-0.002d, afterDisable.ElapsedSince(beforeDisable) + 0.002d),
                 "Clearing the shared interval restores automatic clock timing independently of trait enablement.");
@@ -335,6 +395,7 @@ namespace Emas.Tests
         [Test]
         public void TimestampedExtrapolation_EstimatesMotionAndRecoversFromClockRestart()
         {
+            // Arrange
             ReferenceFrame frame = new ReferenceFrame
             {
                 Source = SpatialSetup.Source(_realm, new Key("simulation", SpatialKind, "reference"))
@@ -352,17 +413,24 @@ namespace Emas.Tests
             // Let the newer target observation establish common time, independently of the followed reference.
             SpatialSetup.For(_realm).Timing.ClockReference = SpatialSetup.Source(_realm, target.Key);
             _realm.Update();
+
+            // Act. Publish the second position for motion estimation.
             spatial.SetCartesianPosition(new Double3(1e9 + 10, 0, 0), new Timestamp(1001, 0));
             _realm.Update();
+
+            // Assert
             Assert.That(extrapolation.GetComponent<Spatial>().HasVelocity, Is.False, "SDK velocity is optional.");
             Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(1e9 + 12.5).Within(0.001));
             AssertPosition(reference.transform.position, Vector3.zero);
             AssertPosition(target.transform.position, new Vector3(7.5f, 0, 0), 0.001f);
 
+            // Act. Restart the clock and publish new positions.
             SpatialSetup.For(_realm).ResetTime();
             spatial.SetCartesianPosition(new Double3(1e9 + 4, 0, 0), new Timestamp(0, 0));
             targetSpatial.SetCartesianPosition(new Double3(1e9 + 20, 0, 0), new Timestamp(0, 0));
             _realm.Update();
+
+            // Assert
             Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(0, 0)));
             Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(1e9 + 4).Within(0.001));
             AssertPosition(reference.transform.position, Vector3.zero);

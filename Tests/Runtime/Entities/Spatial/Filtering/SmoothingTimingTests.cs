@@ -29,6 +29,7 @@ namespace Emas.Tests
         [Test]
         public void AutomaticTiming_RecoversPositionFromTheSmoothedSampleTime()
         {
+            // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
             TestGhost ghost = _source.Publish("automatic timing");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
@@ -42,13 +43,15 @@ namespace Emas.Tests
             clock.ElapsedTime = 1;
             spatial.SetCartesianPosition(new Double3(1, 0, 0), new Timestamp(1, 0));
             _realm.Update();
+
+            // Act
             clock.ElapsedTime = 5;
             Timestamp latest = new Timestamp(5, 0);
             spatial.SetCartesianPosition(new Double3(5, 0, 0), latest);
 
             _realm.Update();
 
-            // The filter's age is recovered even though the gap limit is only 0.1 seconds.
+            // Assert. The filter's age is recovered even though the gap limit is only 0.1 seconds.
             Assert.That(probe.Estimate.PositionTime, Is.EqualTo(new Timestamp(3, 0)));
             Assert.That(probe.Estimate.Position.Value.X, Is.EqualTo(3).Within(0.0001d));
             Assert.That(spatial.PositionTime, Is.EqualTo(latest));
@@ -64,6 +67,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator Smoothing_SharedPredictionTracksTurnsAndFiltersPacketCorrections()
         {
+            // Arrange
             foreach (IExtrapolationStrategy strategy in new IExtrapolationStrategy[]
                 {
                     new ConstantVelocityExtrapolation(),
@@ -82,6 +86,8 @@ namespace Emas.Tests
                     Spatial reference = source.Publish("turn reference").gameObject.AddComponent<Spatial>();
                     Extrapolation referencePrediction = reference.gameObject.AddComponent<Extrapolation>();
                     referencePrediction.Strategy = strategy;
+
+                    // Assert. Check the default timing before publishing packets.
                     Assert.That(SpatialSetup.For(realm).Timing.PredictionTime, Is.Zero);
                     referencePrediction.MaximumExtrapolation = 0.3f;
                     Smoothing referenceSmoothing = reference.gameObject.AddComponent<Smoothing>();
@@ -106,6 +112,8 @@ namespace Emas.Tests
                     double worstAngle = 0;
                     double[] correction = new double[2];
                     double elapsed;
+
+                    // Act. Send the same turn and packet correction to both peers.
                     do
                     {
                         elapsed = Time.realtimeSinceStartupAsDouble - started;
@@ -144,6 +152,7 @@ namespace Emas.Tests
                     }
                     while (elapsed < 0.8d);
 
+                    // Assert
                     TestContext.WriteLine(strategy.GetType().Name
                         + "; Unix 60/100 ms packet ages, no manual lead, 250 ms rotation half-life: max turn error="
                         + worstAngle + " deg; correction without/with Smoothing=" + correction[0] + "/" + correction[1] + " m");
@@ -165,6 +174,7 @@ namespace Emas.Tests
         [Test]
         public void Smoothing_EstimatedAngularMotionRetainsCorrectionFiltering()
         {
+            // Arrange
             SimulatedTimeSource clock = new SimulatedTimeSource();
             Timestamp epoch = clock.UtcTime;
             using (Realm realm = CreateSynchronousRealm(clock))
@@ -183,7 +193,8 @@ namespace Emas.Tests
                 SpatialSetup.For(realm).Timing.ClockReference = realm.ReferenceFrame.Source;
                 double worstSteadyError = 0;
                 double correction = 0;
-                // Fixed 90 Hz packets keep the correction assertion independent of Player frame scheduling.
+
+                // Act. Fixed 90 Hz packets keep the correction assertion independent of Player frame scheduling.
                 for (int step = 0; step < 144; step++)
                 {
                     double elapsed = step / 90d;
@@ -211,6 +222,7 @@ namespace Emas.Tests
                     }
                 }
 
+                // Assert
                 TestContext.WriteLine("Estimated Unix turn; zero manual lead: steady error=" + worstSteadyError
                     + " deg; accepted 5-degree correction after 60 ms=" + correction + " deg");
                 Assert.That(worstSteadyError, Is.LessThan(0.35d));

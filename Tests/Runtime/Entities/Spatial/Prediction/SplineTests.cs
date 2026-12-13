@@ -49,6 +49,7 @@ namespace Emas.Tests
         [Test]
         public void CubicMotion_UsesTimestampedHistoryAndHonorsSdkDerivatives()
         {
+            // Arrange
             SplineExtrapolation strategy = new SplineExtrapolation();
             Spatial poses = Create("poses", strategy, out Extrapolation poseMotion);
             Spatial rates = Create("velocities", strategy, out Extrapolation rateMotion);
@@ -72,31 +73,45 @@ namespace Emas.Tests
 
             futureMotion.GetComponent<Spatial>().SetCartesianVelocity(new Double3(10000, 0, 0), Stamp(0.8d));
             AdvanceClock();
+
+            // Act
             _realm.Update();
+
+            // Assert
             AssertSource(poses, Path(origin, velocity, acceleration, jerk, 0.45d), 0.001d);
             AssertSource(future, Path(origin, velocity, acceleration, jerk, 0.45d), 0.001d);
             Double3 current = Path(origin, velocity, acceleration, jerk, 0.25d);
             Double3 futureDelta = Path(origin, velocity, acceleration, jerk, 0.45d) - current;
             AssertSource(rates, origin + futureDelta, 0.001d);
 
-            // Explicit acceleration constrains the current curvature without discarding
+            // Act. Explicit acceleration constrains the current curvature without discarding
             // the measured rate change. Re-evaluation must leave raw observations intact.
             poseMotion.GetComponent<Spatial>().SetCartesianAcceleration(default(Double3), Stamp(0.25d));
             _realm.Update();
+
+            // Assert
             Double3 endpointVelocity = velocity + acceleration * 0.25d + jerk * (0.5d * 0.25d * 0.25d);
             Double3 constrained = current + endpointVelocity * 0.2d + jerk * (0.2d * 0.2d * 0.2d / 6d);
             AssertSource(poses, constrained, 0.001d);
+
+            // Act. Repeat projection with the explicit acceleration.
             _realm.Update();
+
+            // Assert
             AssertSource(poses, constrained, 0.001d);
             Assert.That(poses.Position, Is.EqualTo(current));
             Assert.That(poses.PositionTime, Is.EqualTo(Stamp(0.25d)));
 
+            // Act. Advance the pose past the latest velocity.
             rates.SetCartesianPosition(origin, Stamp(0.3d));
             _realm.Update();
+
+            // Assert
             Double3 aligned = Path(origin, velocity, acceleration, jerk, 0.5d)
                 - Path(origin, velocity, acceleration, jerk, 0.3d);
             AssertSource(rates, origin + aligned, 0.001d);
 
+            // Act and assert. Check invalid horizons and prediction without pose.
             Assert.Throws<ArgumentOutOfRangeException>(
                 () => strategy.Predict(new PredictionRequest(
                     default(ExtrapolationContext),
@@ -140,36 +155,55 @@ namespace Emas.Tests
         [Test]
         public void SparseHistory_FallsBackAndRestartsAfterDiscontinuities()
         {
+            // Arrange
             Spatial spatial = Create("sparse", new SplineExtrapolation(), out Extrapolation motion);
             Double3 origin = ProjectionTestValues.Source(_realm).Position;
             spatial.SetCartesianPosition(origin, Stamp(0));
             motion.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(100, 0, 0), Stamp(0));
             AdvanceClock();
+
+            // Act
             _realm.Update();
+
+            // Assert
             AssertSource(spatial, origin, 0.001d);
+
+            // Act. Clear supplied acceleration and add successive poses.
             motion.GetComponent<Spatial>().ClearAcceleration();
 
             spatial.SetCartesianPosition(origin + new Double3(1, 0, 0), Stamp(0.1d));
             _realm.Update();
+
+            // Assert
             AssertSource(spatial, origin + new Double3(3, 0, 0), 0.001d);
             spatial.SetCartesianPosition(origin + new Double3(4, 0, 0), Stamp(0.2d));
             _realm.Update();
+
+            // Assert
             AssertSource(spatial, origin + new Double3(16, 0, 0), 0.001d);
 
+            // Act. Teleport and reset presentation.
             spatial.SetCartesianPosition(origin + new Double3(1000, 0, 0), Stamp(0.3d));
             spatial.ResetPresentation();
             _realm.Update();
+
+            // Assert
             AssertSource(spatial, origin + new Double3(1000, 0, 0), 0.001d);
+
+            // Act and assert. Check the first fresh pair after the reset.
             spatial.SetCartesianPosition(origin + new Double3(1001, 0, 0), Stamp(0.4d));
             _realm.Update();
             AssertSource(spatial, origin + new Double3(1003, 0, 0), 0.001d);
 
+            // Act. Supply untimed position, velocity, and acceleration.
             spatial.SetCartesianPosition(origin);
             SpatialSetup.For(_realm).Timing.PredictionTime = 0.2f;
             motion.GetComponent<Spatial>().SetCartesianVelocity(new Double3(2, 0, 0));
             motion.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(3, 0, 0));
             spatial.ResetPresentation();
             _realm.Update();
+
+            // Assert
             AssertSource(spatial, origin + new Double3(0.46d, 0, 0), 0.001d);
         }
 
@@ -183,6 +217,7 @@ namespace Emas.Tests
         [TestCase(RotationSpace.EarthCentered)]
         public void RotationHistory_ExtendsCurvesAcrossRotationSpaces(RotationSpace space)
         {
+            // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             ReferenceFrame frame = new ReferenceFrame
             {
@@ -217,15 +252,23 @@ namespace Emas.Tests
             }
 
             AdvanceClock();
+
+            // Act
             _realm.Update();
+
+            // Assert
             Assert.That(Quaternion.Angle(spatial.transform.rotation,
                 Quaternion.AngleAxis((float)(Bank(0.45d) * Mathf.Rad2Deg), Vector3.forward)), Is.LessThan(0.08f));
 
+            // Act. Override the estimated rate with zero.
             motion.GetComponent<Spatial>().SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, Stamp(0.25d));
             _realm.Update();
+
+            // Assert
             Assert.That(Quaternion.Angle(spatial.transform.rotation,
                 Quaternion.AngleAxis((float)(Bank(0.25d) * Mathf.Rad2Deg), Vector3.forward)), Is.LessThan(0.05f));
 
+            // Act. Replace the zero rate with a history of angular rates.
             motion.GetComponent<Spatial>().ClearAngularVelocity();
             foreach (double time in new[] { 0d, 0.05d, 0.1d, 0.15d, 0.2d, 0.25d })
             {
@@ -234,10 +277,12 @@ namespace Emas.Tests
             }
 
             _realm.Update();
+
+            // Assert
             Assert.That(Quaternion.Angle(spatial.transform.rotation,
                 Quaternion.AngleAxis((float)(Bank(0.45d) * Mathf.Rad2Deg), Vector3.forward)), Is.LessThan(0.05f));
 
-            // Advance attitude independently of the SDK rate channel. Prediction must
+            // Act. Advance attitude independently of the SDK rate channel. Prediction must
             // start with the rate reconstructed at the newer attitude's timestamp.
             Quaternion later = Quaternion.AngleAxis((float)(Bank(0.3d) * Mathf.Rad2Deg), Vector3.forward);
             if (space == RotationSpace.Source)
@@ -259,6 +304,8 @@ namespace Emas.Tests
             }
 
             _realm.Update();
+
+            // Assert
             Assert.That(Quaternion.Angle(spatial.transform.rotation,
                 Quaternion.AngleAxis((float)(Bank(0.5d) * Mathf.Rad2Deg), Vector3.forward)), Is.LessThan(0.05f));
         }
@@ -275,6 +322,7 @@ namespace Emas.Tests
         [TestCase(true, true)]
         public void AngularRateHistory_IntegratesChangingAxes(bool world, bool localWorld)
         {
+            // Arrange
             GeoPosition origin = new GeoPosition(52, 13, 1000);
             ReferenceFrame frame = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
             _realm.ReferenceFrame = frame;
@@ -309,6 +357,8 @@ namespace Emas.Tests
             }
 
             AdvanceClock();
+
+            // Act
             _realm.Update();
             // Independent quaternion RK4 reference at 10 us steps; step halving agrees
             // to 13 decimal places. These values also protect the acceleration model.
@@ -326,6 +376,8 @@ namespace Emas.Tests
             Quaternion expected = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(
                 raw,
                 CoordinateSystem.NorthEastDown);
+
+            // Assert
             Assert.That(Quaternion.Angle(spatial.transform.rotation, expected), Is.LessThan(0.05f));
         }
 
