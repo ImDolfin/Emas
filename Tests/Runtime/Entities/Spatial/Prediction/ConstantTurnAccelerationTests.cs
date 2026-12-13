@@ -13,20 +13,9 @@ namespace Emas.Tests
         /// <param name="geographic">
         /// Whether the feed uses ECEF positions and world angular rates rather than Cartesian NED and pose-derived rates.
         /// </param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase(false, "PredictsFromPoseHistory")]
-        [TestCase(true, "PredictsFromPoseHistory")]
-        [TestCase(false, "PredictsFromVelocityHistory")]
-        [TestCase(true, "PredictsFromVelocityHistory")]
-        [TestCase(false, "PredictsFromSingleVelocity")]
-        [TestCase(true, "PredictsFromSingleVelocity")]
-        [TestCase(false, "ConstantTurnControlLags")]
-        [TestCase(true, "ConstantTurnControlLags")]
-        [TestCase(false, "PredictsAttitude")]
-        [TestCase(true, "PredictsAttitude")]
-        [TestCase(false, "PredictsFromSuppliedMotion")]
-        [TestCase(true, "PredictsFromSuppliedMotion")]
-        public void ConstantTurnAcceleration_EstimatesAcceleratingTurns(bool geographic, string observation)
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ConstantTurnAcceleration_EstimatesAcceleratingTurns(bool geographic)
         {
             // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
@@ -93,40 +82,19 @@ namespace Emas.Tests
             TestContext.WriteLine(
                 "Accelerating turn: CTA poses=" + poseError + " m; CTA velocities=" + velocityError
                     + " m; CT=" + turnError + " m");
-            switch (observation)
-            {
-                case "PredictsFromPoseHistory":
-                    Assert.That(poseError, Is.LessThan(0.008d));
-                    break;
-                case "PredictsFromVelocityHistory":
-                    Assert.That(velocityError, Is.LessThan(0.008d));
-                    break;
-                case "PredictsFromSingleVelocity":
-                    Assert.That(singleVelocityError, Is.LessThan(0.008d));
-                    break;
-                case "ConstantTurnControlLags":
-                    Assert.That(turnError, Is.GreaterThan(0.3d));
-                    break;
-                case "PredictsAttitude":
-                    Assert.That(attitudeError, Is.LessThan(0.08f));
-                    break;
-                case "PredictsFromSuppliedMotion":
-                    Assert.That(Error(supplied, Path(initial, rate, velocity, acceleration, 0.7d)), Is.LessThan(0.008d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(poseError, Is.LessThan(0.008d));
+            Assert.That(velocityError, Is.LessThan(0.008d));
+            Assert.That(singleVelocityError, Is.LessThan(0.008d));
+            Assert.That(turnError, Is.GreaterThan(0.3d));
+            Assert.That(attitudeError, Is.LessThan(0.08f));
+            Assert.That(Error(supplied, Path(initial, rate, velocity, acceleration, 0.7d)), Is.LessThan(0.008d));
         }
 
         /// <summary>
         /// Supplied motion overrides the fit. Fresh samples rebuild the fit after a reset.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("ZeroAccelerationOverridesFit")]
-        [TestCase("ZeroVelocityOverridesFit")]
-        [TestCase("ResetClearsHistory")]
-        [TestCase("FreshMotionRestoresPrediction")]
-        public void ConstantTurnAcceleration_PreservesSdkOverridesAndResetRecovery(string observation)
+        [Test]
+        public void ConstantTurnAcceleration_PreservesSdkOverridesAndResetRecovery()
         {
             // Arrange
             ConstantTurnAccelerationExtrapolation strategy = new ConstantTurnAccelerationExtrapolation();
@@ -180,58 +148,44 @@ namespace Emas.Tests
             Realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "ZeroAccelerationOverridesFit":
-                    Assert.That(zeroAccelerationError, Is.LessThan(0.008d));
-                    break;
-                case "ZeroVelocityOverridesFit":
-                    Assert.That(zeroVelocityError, Is.LessThan(0.002d));
-                    break;
-                case "ResetClearsHistory":
-                    Assert.That(resetError, Is.LessThan(0.001d));
-                    break;
-                case "FreshMotionRestoresPrediction":
-                    Assert.That(Error(spatial, new Double3(1036, 0, 0)), Is.LessThan(0.001d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(zeroAccelerationError, Is.LessThan(0.008d));
+            Assert.That(zeroVelocityError, Is.LessThan(0.002d));
+            Assert.That(resetError, Is.LessThan(0.001d));
+            Assert.That(Error(spatial, new Double3(1036, 0, 0)), Is.LessThan(0.001d));
         }
 
-        /// <summary>Gravity must be finite.</summary>
+        /// <summary>Rejects non-finite gravity and invalid prediction horizons.</summary>
         [Test]
-        public void ConstantTurnAcceleration_RejectsNonfiniteGravity()
+        public void ConstantTurnAcceleration_RejectsInvalidSettingsAndHorizons()
         {
             // Arrange
-            var strategy = new ConstantTurnAccelerationExtrapolation();
+            ConstantTurnAccelerationExtrapolation strategy = new ConstantTurnAccelerationExtrapolation();
 
             // Act and assert
             Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Gravity = float.NaN);
-        }
-
-        /// <summary>Position and rotation prediction horizons must be finite and nonnegative.</summary>
-        /// <param name="positionSeconds">The requested position horizon.</param>
-        /// <param name="rotationSeconds">The requested rotation horizon.</param>
-        [TestCase(-1d, 0d)]
-        [TestCase(0d, double.PositiveInfinity)]
-        public void ConstantTurnAcceleration_RejectsInvalidHorizon(double positionSeconds, double rotationSeconds)
-        {
-            // Arrange
-            var strategy = new ConstantTurnAccelerationExtrapolation();
-
-            // Act and assert
-            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Predict(new PredictionRequest(
-                default, default, default, Quaternion.identity, positionSeconds, rotationSeconds)));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => strategy.Predict(new PredictionRequest(
+                    default(ExtrapolationContext),
+                    default(ExtrapolationContext),
+                    default(Double3),
+                    Quaternion.identity,
+                    -1,
+                    0)));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => strategy.Predict(new PredictionRequest(
+                    default(ExtrapolationContext),
+                    default(ExtrapolationContext),
+                    default(Double3),
+                    Quaternion.identity,
+                    0,
+                    double.PositiveInfinity)));
         }
 
         /// <summary>
         /// Without attitude, prediction estimates world acceleration and requires velocity to move.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("PredictsFromWorldVelocity")]
-        [TestCase("NoMotionWithoutVelocity")]
-        public void ConstantTurnAcceleration_MissingAttitudeUsesWorldMotion(string observation)
+        [Test]
+        public void ConstantTurnAcceleration_MissingAttitudeUsesWorldMotion()
         {
             // Arrange
             Spatial spatial = Create("CTA no attitude", new ConstantTurnAccelerationExtrapolation());
@@ -250,20 +204,10 @@ namespace Emas.Tests
             Realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "PredictsFromWorldVelocity":
-                    Assert.That(Double3.Distance(withVelocity, origin + new Double3(5.2d, 0, 0)), Is.LessThan(0.001d));
-                    break;
-                case "NoMotionWithoutVelocity":
-                    Assert.That(
-                        Double3.Distance(
-                            ProjectionTestValues.Local(Realm).ToSimulationPosition(spatial.transform.position), origin),
-                        Is.LessThan(0.001d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(Double3.Distance(withVelocity, origin + new Double3(5.2d, 0, 0)), Is.LessThan(0.001d));
+            Assert.That(
+                Double3.Distance(ProjectionTestValues.Local(Realm).ToSimulationPosition(spatial.transform.position), origin),
+                Is.LessThan(0.001d));
         }
     }
 }

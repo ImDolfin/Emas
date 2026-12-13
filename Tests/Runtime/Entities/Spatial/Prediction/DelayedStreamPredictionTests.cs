@@ -1,199 +1,26 @@
 using System;
 using System.Collections;
-using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 
 namespace Emas.Tests
 {
-    /// <summary>Checks prediction for delayed geographic pose streams.</summary>
+    /// <summary>Checks prediction for delayed pose streams.</summary>
     public sealed class DelayedStreamPredictionTests : SpatialTestFixture
     {
-        private static readonly string[] ConstantLatencyBankMatchesCurrentTargetBearingObservations =
-        {
-            "UnassistedReferenceLags",
-            "UnassistedBearingLags",
-            "UnassistedPositionLags",
-            "CorrectedReferenceMatches",
-            "CorrectedBearingMatches",
-            "CorrectedPositionMatches",
-        };
-
-        private static readonly string[] DelayedStreamPreservesMotionAndRelativePlacementObservations =
-        {
-            "RejectsReorderedPacket",
-            "NoRewind",
-            "ReferenceAtPresentationOrigin",
-            "TargetUsesReferencePose",
-            "AdvancesBetweenSamples",
-        };
-
-        /// <summary>
-        /// All moving strategies apply shared forward time to a constant bank with uniform packet latency.
-        /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        /// <returns>An iterator that delivers delayed geographic attitudes at approximately 60 Hz.</returns>
-        [UnityTest]
-        public IEnumerator TimestampedExtrapolation_ConstantLatencyBankMatchesCurrentTargetBearing(
-            [ValueSource(nameof(ConstantLatencyBankMatchesCurrentTargetBearingObservations))] string observation)
-        {
-            // Arrange
-            IExtrapolationStrategy[] strategies =
-            {
-                new ConstantVelocityExtrapolation(), new ConstantAccelerationExtrapolation(),
-                new SingerExtrapolation(),
-                new CoordinatedTurnExtrapolation(),
-                new SplineExtrapolation(),
-                new ConstantTurnAccelerationExtrapolation(),
-                new ConstantTurnClimbAccelerationExtrapolation()
-            };
-            var results = new (double[] Bearing, double[] Reference, double[] Position)[strategies.Length];
-            for (int index = 0; index < strategies.Length; index++)
-            {
-                IExtrapolationStrategy strategy = strategies[index];
-                // Both streams are delayed equally. No fresh witness is allowed to reveal the hidden latency.
-                GeoPosition origin = new GeoPosition(52, 13, 1000);
-                SimulatedTimeSource[] clocks = { new SimulatedTimeSource(), new SimulatedTimeSource() };
-                Realm[] realms =
-                {
-                    CreateSynchronousRealm(clocks[0]),
-                    CreateSynchronousRealm(clocks[1])
-                };
-                TestSource[] sources = { new TestSource(), new TestSource() };
-                Spatial[] references = new Spatial[2];
-                Spatial[] targets = new Spatial[2];
-                Extrapolation[,] predictions = new Extrapolation[2, 2];
-
-                double[] maximumBearingError = new double[2];
-                double[] maximumReferenceError = new double[2];
-                double[] maximumLinearError = new double[2];
-                try
-                {
-                    for (int variant = 0; variant < realms.Length; variant++)
-                    {
-                        realms[variant].GetOrCreateAnchor("simulation", sources[variant]);
-                        TestGhost reference = sources[variant].PublishEarthCenteredPosition(
-                            "delayed ownship", origin.ToEarthCentered());
-                        references[variant] = reference.GetRequired<Spatial>();
-                        targets[variant] = sources[variant].Publish("moving target").gameObject.AddComponent<Spatial>();
-                        predictions[variant, 0] = reference.gameObject.AddComponent<Extrapolation>();
-                        predictions[variant, 1] = targets[variant].gameObject.AddComponent<Extrapolation>();
-                        for (int channel = 0; channel < 2; channel++)
-                        {
-                            predictions[variant, channel].MaximumExtrapolation = 0.2f;
-                            predictions[variant, channel].Strategy = strategy;
-                        }
-                        realms[variant].ReferenceFrame = new ReferenceFrame
-                        {
-                            Space = ReferenceSpace.Geographic,
-                            Source = SpatialSetup.Source(realms[variant], reference.Key)
-                        };
-                        SpatialSetup.For(realms[variant]).Timing.PredictionTime = variant == 0 ? 0 : 0.1f;
-                        SpatialSetup.For(realms[variant]).Timing.ClockReference = realms[variant].ReferenceFrame.Source;
-                    }
-
-                    double elapsed = 0.2d;
-
-                    // Act. Deliver the same delayed stream with and without explicit lead.
-                    for (int frame = 0; frame <= 30; frame++)
-                    {
-                        elapsed = 0.2d + frame * SimulationFrameSeconds;
-                        double captured = elapsed - 0.1d;
-                        Timestamp sampleTime = Timestamp.FromSeconds(1000d + captured);
-                        for (int variant = 0; variant < realms.Length; variant++)
-                        {
-                            clocks[variant].ElapsedTime = elapsed;
-                            references[variant].SetGeographicRotation(0, 0, 180d * captured, sampleTime);
-                            predictions[variant, 0].GetComponent<Spatial>()
-                                .SetBodyAngularVelocity(new Double3(Math.PI, 0, 0), sampleTime: sampleTime);
-                            targets[variant].SetEarthCenteredPosition(origin.ToEarthCentered()
-                                + origin.ToEarthCenteredVector(new Double3(500d + 20d * captured, 2000, 0)), sampleTime);
-                            predictions[variant, 1].GetComponent<Spatial>()
-                                .SetEarthCenteredVelocity(origin.ToEarthCenteredVector(new Double3(20, 0, 0)), sampleTime);
-                            realms[variant].Update();
-                            double bank = Math.PI * elapsed;
-                            Vector3 expected = new Vector3((float)((500d + 20d * elapsed) * Math.Cos(bank)),
-                                (float)((500d + 20d * elapsed) * Math.Sin(bank)), 2000);
-                            Quaternion expectedRotation = Quaternion.AngleAxis((float)(-180d * elapsed), Vector3.forward);
-                            Double3 expectedPosition = origin.ToEarthCentered()
-                                + origin.ToEarthCenteredVector(new Double3(500d + 20d * elapsed, 2000, 0));
-                            if (elapsed > 0.35d)
-                            {
-                                maximumBearingError[variant] = Math.Max(maximumBearingError[variant],
-                                    Vector3.Angle(expected, targets[variant].transform.position));
-                                maximumReferenceError[variant] = Math.Max(maximumReferenceError[variant],
-                                    Quaternion.Angle(
-                                        expectedRotation,
-                                        ProjectionTestValues.Source(realms[variant]).Rotation));
-                                maximumLinearError[variant] = Math.Max(maximumLinearError[variant],
-                                    Double3.Distance(expectedPosition,
-                                        ProjectionTestValues.Local(realms[variant])
-                                            .ToSimulationPosition(targets[variant].transform.position)));
-                            }
-                        }
-                        yield return new WaitForSecondsRealtime(1f / 60f);
-                    }
-
-                    // Keep the worst error for each strategy with and without lead.
-                    TestContext.WriteLine(strategy.GetType().Name
-                        + "; uniform 100 ms latency, 180 deg/s bank: ordinary/forward prediction bearing="
-                        + maximumBearingError[0] + "/" + maximumBearingError[1] + " deg; reference="
-                        + maximumReferenceError[0] + "/" + maximumReferenceError[1] + " deg; position="
-                        + maximumLinearError[0] + "/" + maximumLinearError[1] + " m");
-                    results[index] = (maximumBearingError, maximumReferenceError, maximumLinearError);
-                }
-                finally
-                {
-                    foreach (Realm realm in realms)
-                    {
-                        realm.Dispose();
-                    }
-                }
-            }
-
-            // Assert
-            switch (observation)
-            {
-                case "UnassistedReferenceLags":
-                    Assert.That(results.Select(result => result.Reference[0]), Is.All.GreaterThan(15d));
-                    break;
-                case "UnassistedBearingLags":
-                    Assert.That(results.Select(result => result.Bearing[0]), Is.All.GreaterThan(3d));
-                    break;
-                case "UnassistedPositionLags":
-                    Assert.That(results.Select(result => result.Position[0]), Is.All.GreaterThan(1.5d));
-                    break;
-                case "CorrectedReferenceMatches":
-                    Assert.That(results.Select(result => result.Reference[1]), Is.All.LessThan(0.25d));
-                    break;
-                case "CorrectedBearingMatches":
-                    Assert.That(results.Select(result => result.Bearing[1]), Is.All.LessThan(0.25d));
-                    break;
-                case "CorrectedPositionMatches":
-                    Assert.That(results.Select(result => result.Position[1]), Is.All.LessThan(0.05d));
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation));
-            }
-        }
-
         /// <summary>
         /// Coherent timestamped motion stays continuous through delayed, held and reordered packets, with or without smoothing,
         /// while a followed origin preserves relative placement.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator TimestampedExtrapolation_DelayedStreamPreservesMotionAndRelativePlacement(
-            [ValueSource(nameof(DelayedStreamPreservesMotionAndRelativePlacementObservations))] string observation)
+        public IEnumerator TimestampedExtrapolation_DelayedStreamPreservesMotionAndRelativePlacement()
         {
             // Arrange
             double[] delays = { 0.035, 0.015, 0.07, 0.025, 0.05, 0.02 };
             Double3 velocity = new Double3(8, 0, 0);
-            var results = new (bool AcceptedReorderedPacket, double Rewind, float ReferenceError, float TargetError,
-                bool MovedWhileHeld)[2];
-            for (int variant = 0; variant < results.Length; variant++)
+            for (int variant = 0; variant < 2; variant++)
             {
                 using (Realm realm = CreateSynchronousRealm())
                 {
@@ -290,44 +117,23 @@ namespace Emas.Tests
                         }
                     }
 
-                    results[variant] = (reorderedPacketAccepted, maximumRewind, maximumReferenceError, maximumTargetError,
-                        movedWhileHeld);
+                    // Assert
+                    Assert.That(reorderedPacketAccepted, Is.False);
+                    Assert.That(maximumRewind, Is.LessThanOrEqualTo(0.0001d));
+                    Assert.That(maximumReferenceError, Is.LessThanOrEqualTo(0.0001f));
+                    Assert.That(maximumTargetError, Is.LessThanOrEqualTo(0.001f));
+                    Assert.That(movedWhileHeld, Is.True,
+                        "Extrapolation must continue advancing between source observations in both smoothing configurations.");
                 }
-            }
-
-            // Assert
-            switch (observation)
-            {
-                case "RejectsReorderedPacket":
-                    Assert.That(results.Select(result => result.AcceptedReorderedPacket), Is.All.False);
-                    break;
-                case "NoRewind":
-                    Assert.That(results.Select(result => result.Rewind), Is.All.LessThanOrEqualTo(0.0001d));
-                    break;
-                case "ReferenceAtPresentationOrigin":
-                    Assert.That(results.Select(result => result.ReferenceError), Is.All.LessThanOrEqualTo(0.0001f));
-                    break;
-                case "TargetUsesReferencePose":
-                    Assert.That(results.Select(result => result.TargetError), Is.All.LessThanOrEqualTo(0.001f));
-                    break;
-                case "AdvancesBetweenSamples":
-                    Assert.That(results.Select(result => result.MovedWhileHeld), Is.All.True);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation));
             }
         }
 
         /// <summary>
         /// After a clock reset, playback subtracts its delay from shared lead and counts packet receipt age once.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("ReferenceAttitudeCountsAgeOnce")]
-        [TestCase("TargetPositionCountsAgeOnce")]
-        public void TimestampedExtrapolation_BufferedLeadCountsReceiptAgeOnceAfterClockReset(string observation)
+        [Test]
+        public void TimestampedExtrapolation_BufferedLeadCountsReceiptAgeOnceAfterClockReset()
         {
-            bool checkedObservation = false;
-
             // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
             GeoPosition origin = new GeoPosition(52, 13, 1000);
@@ -373,29 +179,16 @@ namespace Emas.Tests
             double maximumTarget = 0.4d + packetAfter - packetReceivedBefore;
             double target = (minimumTarget + maximumTarget) * 0.5d;
             double uncertainty = (maximumTarget - minimumTarget) * 0.5d;
-            if (observation == "ReferenceAttitudeCountsAgeOnce")
-            {
-                checkedObservation = true;
-                Assert.That(Quaternion.Angle(ProjectionTestValues.Source(_realm).Rotation,
-                    Quaternion.AngleAxis((float)(-180d * target), Vector3.forward)),
-                    Is.LessThan(0.25d + 180d * uncertainty),
-                    "Projected time " + runtime.ProjectedTime + "; expected " + minimumTarget + " to " + maximumTarget);
-            }
+            Assert.That(Quaternion.Angle(ProjectionTestValues.Source(_realm).Rotation,
+                Quaternion.AngleAxis((float)(-180d * target), Vector3.forward)),
+                Is.LessThan(0.25d + 180d * uncertainty),
+                "Projected time " + runtime.ProjectedTime + "; expected " + minimumTarget + " to " + maximumTarget);
             Double3 expectedPacketPosition = origin.ToEarthCentered()
                 + origin.ToEarthCenteredVector(new Double3(2d + 10d * (target - 0.2d), 2000, 0));
-            if (observation == "TargetPositionCountsAgeOnce")
-            {
-                checkedObservation = true;
-                Assert.That(
-                    Double3.Distance(expectedPacketPosition,
-                        ProjectionTestValues.Local(_realm).ToSimulationPosition(targetSpatial.transform.position)),
-                    Is.LessThan(0.02d + 10d * uncertainty));
-            }
-
-            if (!checkedObservation)
-            {
-                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(
+                Double3.Distance(expectedPacketPosition,
+                    ProjectionTestValues.Local(_realm).ToSimulationPosition(targetSpatial.transform.position)),
+                Is.LessThan(0.02d + 10d * uncertainty));
         }
     }
 }

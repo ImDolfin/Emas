@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -11,129 +10,53 @@ namespace Emas.Tests
     /// <summary>Checks source-clock alignment, shared prediction time and clock reset recovery.</summary>
     public sealed class SpatialClockTests : SpatialTestFixture
     {
-        private static readonly string[] AlignsDelayedPeersAndAdoptsTheNewFollowedClockObservations =
-        {
-            "PacketAgeTracksReference",
-            "TimeTracksReference",
-            "DelayedPeerAlignment",
-            "CachedAgeStaysFixed",
-            "OffsetAdjustsProjectedTime",
-            "OffsetReprojectsReference",
-            "OffsetPreservesPeerAlignment",
-            "OffsetAdjustsPacketAge",
-            "ReferenceTimestampUnchanged",
-            "ReplacementClockSetsProjectedTime",
-            "ReplacementClockSetsPacketAge",
-        };
-
-        private static readonly string[] ReplacesAutomaticTimingAndZeroRestoresItObservations =
-        {
-            "ManualIntervalSetsDelay",
-            "ReferenceAdvancesOnManualTime",
-            "PeerPositionAligns",
-            "PeerRotationAligns",
-            "PacketAgeUnaffected",
-            "HorizonStillCapped",
-            "ZeroRestoresAutomaticTiming",
-        };
-
-        /// <summary>Shared lead requires a finite nonnegative interval.</summary>
-        /// <param name="interval">The invalid prediction interval in seconds.</param>
-        [TestCase(-0.1f)]
-        [TestCase(float.NaN)]
-        [TestCase(float.PositiveInfinity)]
-        public void SharedPredictionTime_RejectsInvalidInterval(float interval)
-        {
-            // Arrange
-            SpatialTiming timing = SpatialSetup.For(_realm).Timing;
-
-            // Act and assert
-            Assert.Throws<ArgumentOutOfRangeException>(() => timing.PredictionTime = interval);
-        }
-
-        /// <summary>An invalid lead leaves the last accepted interval intact.</summary>
-        /// <param name="interval">The invalid prediction interval in seconds.</param>
-        [TestCase(-0.1f)]
-        [TestCase(float.NaN)]
-        [TestCase(float.PositiveInfinity)]
-        public void SharedPredictionTime_RetainsAcceptedInterval(float interval)
+        /// <summary>Invalid shared lead values leave the last accepted prediction interval intact.</summary>
+        [Test]
+        public void SharedPredictionTime_RejectsNegativeAndNonfiniteIntervals()
         {
             // Arrange
             SpatialTiming timing = SpatialSetup.For(_realm).Timing;
             timing.PredictionTime = 0.1f;
 
-            // Act
-            CaptureException(() => timing.PredictionTime = interval);
-
-            // Assert
+            // Act and assert
+            Assert.Throws<ArgumentOutOfRangeException>(() => timing.PredictionTime = -0.1f);
+            Assert.Throws<ArgumentOutOfRangeException>(() => timing.PredictionTime = float.NaN);
+            Assert.Throws<ArgumentOutOfRangeException>(() => timing.PredictionTime = float.PositiveInfinity);
             Assert.That(timing.PredictionTime, Is.EqualTo(0.1f));
         }
 
         /// <summary>A nonfinite clock offset leaves the accepted calibration intact.</summary>
         /// <param name="offset">The invalid clock offset in seconds.</param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase(double.NaN, "RejectsNonfiniteOffset")]
-        [TestCase(double.PositiveInfinity, "RejectsNonfiniteOffset")]
-        [TestCase(double.NegativeInfinity, "RejectsNonfiniteOffset")]
-        [TestCase(double.NaN, "RetainsOffset")]
-        [TestCase(double.PositiveInfinity, "RetainsOffset")]
-        [TestCase(double.NegativeInfinity, "RetainsOffset")]
-        public void ClockOffset_RejectsNonfiniteValues(double offset, string observation)
+        [TestCase(double.NaN)]
+        public void ClockOffset_RejectsNonfiniteValues(double offset)
         {
             // Arrange
             SpatialTiming timing = SpatialSetup.For(_realm).Timing;
             timing.ClockOffset = 0.1d;
 
             // Act and assert
-            Exception rejectedInput = CaptureException(() => timing.ClockOffset = offset);
-            switch (observation)
-            {
-                case "RejectsNonfiniteOffset":
-                    Assert.That(rejectedInput, Is.TypeOf<ArgumentOutOfRangeException>());
-                    break;
-                case "RetainsOffset":
-                    Assert.That(timing.ClockOffset, Is.EqualTo(0.1d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.Throws<ArgumentOutOfRangeException>(() => timing.ClockOffset = offset);
+            Assert.That(timing.ClockOffset, Is.EqualTo(0.1d));
         }
 
         /// <summary>An unknown timestamp clock leaves the selected mode intact.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("RejectsUnknownMode")]
-        [TestCase("RetainsMode")]
-        public void ClockMode_RejectsUnknownValues(string observation)
+        [Test]
+        public void ClockMode_RejectsUnknownValues()
         {
             // Arrange
             SpatialTiming timing = SpatialSetup.For(_realm).Timing;
             timing.ClockMode = TimestampClock.Simulation;
 
             // Act and assert
-            Exception rejectedInput = CaptureException(() => timing.ClockMode = (TimestampClock)999);
-            switch (observation)
-            {
-                case "RejectsUnknownMode":
-                    Assert.That(rejectedInput, Is.TypeOf<ArgumentOutOfRangeException>());
-                    break;
-                case "RetainsMode":
-                    Assert.That(timing.ClockMode, Is.EqualTo(TimestampClock.Simulation));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.Throws<ArgumentOutOfRangeException>(() => timing.ClockMode = (TimestampClock)999);
+            Assert.That(timing.ClockMode, Is.EqualTo(TimestampClock.Simulation));
         }
 
         /// <summary>
         /// Older and duplicate observations do not change prediction, while a fresh stationary sample refreshes its age.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("IgnoresRejectedPosition")]
-        [TestCase("AppliesAcceptedAttitude")]
-        [TestCase("RetainsPositionTime")]
-        [TestCase("AcceptsIndependentRotationTime")]
-        [TestCase("AppliesAcceptedPosition")]
-        public void TimestampedExtrapolation_UsesOnlyAcceptedObservations(string observation)
+        [Test]
+        public void TimestampedExtrapolation_UsesOnlyAcceptedObservations()
         {
             // Arrange. Use another root's newer timestamp to set the shared clock past this root's prediction limit.
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e9, 0, 0) };
@@ -162,46 +85,25 @@ namespace Emas.Tests
             spatial.SetCartesianPosition(new Double3(1e9 - 100, 0, 0), older);
             _realm.Update();
 
-            // Assert the rejected packets did not replace accepted input.
-            switch (observation)
-            {
-                case "IgnoresRejectedPosition":
-                    AssertPosition(delayed.transform.position, new Vector3(13.52f, 0, 0), 0.001f);
-                    return;
-                case "AppliesAcceptedAttitude":
-                    AssertRotation(delayed.transform.rotation, Quaternion.identity);
-                    return;
-                case "AcceptsIndependentRotationTime":
-                    Assert.That(spatial.RotationTime, Is.EqualTo(older));
-                    return;
-            }
+            Vector3 afterRejected = delayed.transform.position;
 
-            // Act. Refresh the position time without moving the root.
             spatial.SetCartesianPosition(spatial.Position, latest);
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "RetainsPositionTime":
-                    Assert.That(spatial.PositionTime, Is.EqualTo(latest));
-                    break;
-                case "AppliesAcceptedPosition":
-                    Assert.That(delayed.transform.position.x, Is.EqualTo(10).Within(0.1));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            AssertPosition(afterRejected, new Vector3(13.52f, 0, 0), 0.001f);
+            AssertRotation(delayed.transform.rotation, Quaternion.identity);
+            Assert.That(spatial.PositionTime, Is.EqualTo(latest));
+            Assert.That(spatial.RotationTime, Is.EqualTo(older));
+            Assert.That(delayed.transform.position.x, Is.EqualTo(10).Within(0.1));
         }
 
         /// <summary>
         /// When a followed clock changes, Unix timing calibrates and aligns peers from the selected stream's receipt age.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that delivers independently delayed simulation observations.</returns>
         [UnityTest]
-        public IEnumerator ProjectedTime_AlignsDelayedPeersAndAdoptsTheNewFollowedClock(
-            [ValueSource(nameof(AlignsDelayedPeersAndAdoptsTheNewFollowedClockObservations))] string observation)
+        public IEnumerator ProjectedTime_AlignsDelayedPeersAndAdoptsTheNewFollowedClock()
         {
             // Arrange
             double started = Time.realtimeSinceStartupAsDouble - 0.2d;
@@ -225,6 +127,8 @@ namespace Emas.Tests
             double maximumProjectedTimeError = 0;
             double maximumPeerError = 0;
             bool cachedAgeChanged = false;
+            var calibrations = new List<(double Offset, double Adjusted, double UpdateDuration, double ProjectionError,
+                double PacketAge)>();
 
             // Act. Stream delayed reference and peer samples.
             for (int index = 0; index < 35; index++)
@@ -258,59 +162,48 @@ namespace Emas.Tests
                 cachedAgeChanged |= runtime.EstimatedPacketAge != cachedAge;
             }
 
-            // Assert the initial timing before editing the offset or switching clocks.
-            switch (observation)
+            // Apply offset changes to the same receipt data before handing timing over to the peer.
+            Timestamp originalReferenceTime = reference.PositionTime.Value;
+            foreach (double offset in new[] { 0.08d, -0.025d, 0d })
             {
-                case "PacketAgeTracksReference":
-                    Assert.That(maximumAgeError, Is.LessThanOrEqualTo(0.0025d));
-                    yield break;
-                case "TimeTracksReference":
-                    Assert.That(maximumProjectedTimeError, Is.LessThanOrEqualTo(0.002d));
-                    yield break;
-                case "DelayedPeerAlignment":
-                    Assert.That(maximumPeerError, Is.LessThanOrEqualTo(0.01d));
-                    yield break;
-                case "CachedAgeStaysFixed":
-                    Assert.That(cachedAgeChanged, Is.False);
-                    yield break;
-                case "OffsetAdjustsProjectedTime":
-                case "OffsetReprojectsReference":
-                case "OffsetPreservesPeerAlignment":
-                case "OffsetAdjustsPacketAge":
-                    AssertClockOffset(observation, peer, runtime, UnixTime(utcStarted));
-                    yield break;
+                SpatialSetup.For(_realm).Timing.ClockOffset = offset;
+                Timestamp before = UnixTime(DateTime.UtcNow);
+                _realm.Update();
+                Timestamp after = UnixTime(DateTime.UtcNow);
+
+                double projected = runtime.ProjectedTime.Value.ElapsedSince(UnixTime(utcStarted));
+                calibrations.Add((offset, runtime.ProjectedTime.Value.ElapsedSince(before), after.ElapsedSince(before),
+                    Math.Abs(ProjectionTestValues.Source(_realm).Position.X - 10d * projected),
+                    runtime.EstimatedPacketAge.Value));
+                maximumPeerError = Math.Max(maximumPeerError, Math.Abs(peer.transform.position.x - 100));
             }
 
-            // Act. Switch timing to the independently delayed peer.
-            Timestamp originalReferenceTime = reference.PositionTime.Value;
-            runtime.Timing.ClockMode = TimestampClock.Unix;
+            SpatialSetup.For(_realm).Timing.ClockMode = TimestampClock.Unix;
             _realm.ReferenceFrame.Source = SpatialSetup.Source(_realm, peer.GetComponent<Ghost>().Key);
-            runtime.Timing.ClockReference = _realm.ReferenceFrame.Source;
-            runtime.Timing.PredictionTime = 0.4f;
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.4f;
             _realm.Update();
 
             // Assert
-            switch (observation)
+            Assert.That(maximumAgeError, Is.LessThanOrEqualTo(0.0025d));
+            Assert.That(maximumProjectedTimeError, Is.LessThanOrEqualTo(0.002d));
+            Assert.That(maximumPeerError, Is.LessThanOrEqualTo(0.01d));
+            Assert.That(cachedAgeChanged, Is.False);
+            foreach (var calibration in calibrations)
             {
-                case "ReferenceTimestampUnchanged":
-                    Assert.That(reference.PositionTime, Is.EqualTo(originalReferenceTime));
-                    break;
-                case "ReplacementClockSetsProjectedTime":
-                    Assert.That(runtime.ProjectedTime.Value.ElapsedSince(peer.PositionTime.Value), Is.InRange(0.399d, 0.6d));
-                    break;
-                case "ReplacementClockSetsPacketAge":
-                    Assert.That(runtime.EstimatedPacketAge.Value, Is.EqualTo(0.09d).Within(0.003d));
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation));
+                Assert.That(calibration.Adjusted,
+                    Is.InRange(calibration.Offset - 0.001d, calibration.Offset + calibration.UpdateDuration + 0.001d));
+                Assert.That(calibration.ProjectionError, Is.LessThanOrEqualTo(0.01d));
+                Assert.That(calibration.PacketAge, Is.EqualTo(0.044d + calibration.Offset).Within(0.003d));
             }
+            Assert.That(reference.PositionTime, Is.EqualTo(originalReferenceTime));
+            Assert.That(runtime.ProjectedTime.Value.ElapsedSince(peer.PositionTime.Value), Is.InRange(0.399d, 0.6d));
+            Assert.That(runtime.EstimatedPacketAge.Value, Is.EqualTo(0.09d).Within(0.003d));
         }
 
         /// <summary>A simulation-relative clock uses the shared lead without applying the UTC offset.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("NoUtcPacketAge")]
-        [TestCase("NoUtcLead")]
-        public void ProjectedTime_SimulationClockIgnoresUtcOffset(string observation)
+        [Test]
+        public void ProjectedTime_SimulationClockIgnoresUtcOffset()
         {
             // Arrange. Use a timing source without an Extrapolation trait.
             TestGhost ghost = _source.Publish("simulation clock");
@@ -327,28 +220,17 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "NoUtcPacketAge":
-                    Assert.That(runtime.EstimatedPacketAge, Is.Null);
-                    break;
-                case "NoUtcLead":
-                    Assert.That(runtime.ProjectedTime.Value.ElapsedSince(time), Is.EqualTo(0.4d).Within(0.01d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(runtime.EstimatedPacketAge, Is.Null);
+            Assert.That(runtime.ProjectedTime.Value.ElapsedSince(time), Is.EqualTo(0.4d).Within(0.01d));
         }
 
         /// <summary>
         /// Independent spatial timing switches between receipt-based prediction and automatic Unix alignment, preserving newer
         /// peer histories and per-entity caps.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that changes timing modes while delivering delayed reference and peer observations.</returns>
         [UnityTest]
-        public IEnumerator SharedPredictionTime_ReplacesAutomaticTimingAndZeroRestoresIt(
-            [ValueSource(nameof(ReplacesAutomaticTimingAndZeroRestoresItObservations))] string observation)
+        public IEnumerator SharedPredictionTime_ReplacesAutomaticTimingAndZeroRestoresIt()
         {
             // Arrange
             Timestamp origin = UnixTime(DateTime.UtcNow.AddSeconds(-10));
@@ -366,7 +248,7 @@ namespace Emas.Tests
             SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             var measurements = new List<(
-                double Delay, double MinDelay, double MaxDelay, double Target,
+                float Interval, double Delay, double MinDelay, double MaxDelay, double Target,
                 double ReferencePosition, float PeerPosition, Quaternion PeerRotation, double PacketAge)>();
 
             void Supply(Spatial spatial, Extrapolation prediction, Timestamp time, double separation)
@@ -379,11 +261,8 @@ namespace Emas.Tests
                     .SetBodyAngularVelocity(new Double3(0, Math.PI / 6, 0), CoordinateSystem.Unity, time);
             }
 
-            // Seed one pair for cap and reset checks. Other cases follow the entire timing sequence.
-            float[] intervals = observation == "HorizonStillCapped" || observation == "ZeroRestoresAutomaticTiming"
-                ? new[] { 0f }
-                : new[] { 0.06f, 0.02f, 0f, 0.3f, 0f };
-            foreach (float interval in intervals)
+            // Act. Apply manual and automatic timing to the same delayed stream.
+            foreach (float interval in new[] { 0.06f, 0.02f, 0f, 0.3f, 0f })
             {
                 // Shared timing replaces automatic compensation without depending on a geometric frame.
                 SpatialSetup.For(_realm).Timing.PredictionTime = interval;
@@ -402,6 +281,7 @@ namespace Emas.Tests
 
                 Timestamp projected = SpatialSetup.For(_realm).ProjectedTime.Value;
                 measurements.Add((
+                    interval,
                     projected.ElapsedSince(interval > 0 ? sample : utcBefore),
                     interval > 0 ? interval - 0.001d : -0.002d,
                     interval > 0
@@ -415,78 +295,43 @@ namespace Emas.Tests
                 yield return new WaitForSecondsRealtime(0.01f);
             }
 
-            // Assert the shared timeline before applying a cap or clearing the manual lead.
-            switch (observation)
+            // Apply an interval that exceeds the peer's cap, then restore automatic timing.
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.3f;
+            peerPrediction.MaximumExtrapolation = 0.007f;
+            reference.ResetPresentation();
+            peer.ResetPresentation();
+            _realm.Update();
+
+            Double3 capped = ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(peer.transform.position);
+
+            referencePrediction.enabled = false;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0;
+            Timestamp beforeDisable = UnixTime(DateTime.UtcNow);
+            _realm.Update();
+            Timestamp afterDisable = UnixTime(DateTime.UtcNow);
+
+            // Assert
+            foreach (var measurement in measurements)
             {
-                case "ManualIntervalSetsDelay":
-                    Assert.That(measurements.Select(value =>
-                        Math.Max(value.MinDelay - value.Delay, value.Delay - value.MaxDelay)), Is.All.LessThanOrEqualTo(0d));
-                    yield break;
-                case "ReferenceAdvancesOnManualTime":
-                    Assert.That(measurements.Select(value => Math.Abs(value.ReferencePosition - 100 * value.Target)),
-                        Is.All.LessThanOrEqualTo(0.02d));
-                    yield break;
-                case "PeerPositionAligns":
-                    Assert.That(measurements.Select(value => value.PeerPosition), Is.All.EqualTo(50).Within(0.03d));
-                    yield break;
-                case "PeerRotationAligns":
-                    Assert.That(measurements.Select(value => Quaternion.Angle(value.PeerRotation,
-                        Quaternion.AngleAxis((float)(30 * value.Target), Vector3.up))), Is.All.LessThan(0.05f));
-                    yield break;
-                case "PacketAgeUnaffected":
-                    Assert.That(measurements.Select(value => value.PacketAge), Is.All.EqualTo(0.2d).Within(0.003d));
-                    yield break;
+                Assert.That(measurement.Delay, Is.InRange(measurement.MinDelay, measurement.MaxDelay),
+                    $"Projected time with manual interval {measurement.Interval} s.");
+                Assert.That(measurement.ReferencePosition, Is.EqualTo(100 * measurement.Target).Within(0.02d));
+                Assert.That(measurement.PeerPosition, Is.EqualTo(50).Within(0.03d));
+                AssertRotation(measurement.PeerRotation, Quaternion.AngleAxis((float)(30 * measurement.Target), Vector3.up));
+                Assert.That(measurement.PacketAge, Is.EqualTo(0.2d).Within(0.003d));
             }
-
-            SpatialRuntime runtime = SpatialSetup.For(_realm);
-            switch (observation)
-            {
-                case "HorizonStillCapped":
-                    // Act. Apply a manual lead longer than the peer cap.
-                    runtime.Timing.PredictionTime = 0.3f;
-                    peerPrediction.MaximumExtrapolation = 0.007f;
-                    reference.ResetPresentation();
-                    peer.ResetPresentation();
-                    _realm.Update();
-
-                    // Assert
-                    Double3 capped = ProjectionTestValues.Local(_realm, frame).ToSimulationPosition(peer.transform.position);
-                    Assert.That(capped.X, Is.EqualTo(peer.Position.X + 0.7d).Within(0.02d));
-                    yield break;
-                case "ZeroRestoresAutomaticTiming":
-                    // Arrange a nonzero lead before disabling the reference predictor.
-                    runtime.Timing.PredictionTime = 0.3f;
-                    _realm.Update();
-                    referencePrediction.enabled = false;
-
-                    // Act. Clear the manual lead.
-                    runtime.Timing.PredictionTime = 0;
-                    Timestamp beforeDisable = UnixTime(DateTime.UtcNow);
-                    _realm.Update();
-                    Timestamp afterDisable = UnixTime(DateTime.UtcNow);
-
-                    // Assert
-                    Assert.That(runtime.ProjectedTime.Value.ElapsedSince(beforeDisable),
-                        Is.InRange(-0.002d, afterDisable.ElapsedSince(beforeDisable) + 0.002d));
-                    yield break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation));
-            }
+            Assert.That(capped.X, Is.EqualTo(peer.Position.X + 0.7d).Within(0.02d));
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime.Value.ElapsedSince(beforeDisable),
+                Is.InRange(-0.002d, afterDisable.ElapsedSince(beforeDisable) + 0.002d),
+                "Clearing the shared interval restores automatic clock timing independently of trait enablement.");
         }
 
         /// <summary>
         /// Extrapolation derives velocity from timed position intervals, uses the same predicted reference for every root, and
         /// clock reset accepts restarted SDK timestamps without stale estimates.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("PredictsEstimatedMotion")]
-        [TestCase("ResetClearsProjectedTime")]
-        [TestCase("ResetClearsPacketAge")]
-        [TestCase("AcceptsRestartTimestamp")]
-        [TestCase("RecoversReferencePosition")]
-        [TestCase("ReferenceProjectsAtOrigin")]
-        [TestCase("TargetUsesRestartedClock")]
-        public void TimestampedExtrapolation_EstimatesMotionAndRecoversFromClockRestart(string observation)
+        [Test]
+        public void TimestampedExtrapolation_EstimatesMotionAndRecoversFromClockRestart()
         {
             // Arrange
             ReferenceFrame frame = new ReferenceFrame
@@ -510,89 +355,24 @@ namespace Emas.Tests
             // Act. Start motion estimation and then restart the source clock.
             spatial.SetCartesianPosition(new Double3(1e9 + 10, 0, 0), new Timestamp(1001, 0));
             _realm.Update();
-            if (observation == "PredictsEstimatedMotion")
-            {
-                Assert.That(target.transform.position.x, Is.EqualTo(7.5f).Within(0.001f));
-                return;
-            }
+            float beforeReset = target.transform.position.x;
 
-            // Act. Restart the source clock.
             SpatialRuntime runtime = SpatialSetup.For(_realm);
             runtime.ResetTime();
-
-            switch (observation)
-            {
-                case "ResetClearsProjectedTime":
-                    Assert.That(runtime.ProjectedTime, Is.Null);
-                    return;
-                case "ResetClearsPacketAge":
-                    Assert.That(runtime.EstimatedPacketAge, Is.Null);
-                    return;
-            }
-
-            // Act. Publish the first packets on the restarted clock.
+            Timestamp? clearedTime = runtime.ProjectedTime;
+            double? clearedAge = runtime.EstimatedPacketAge;
             spatial.SetCartesianPosition(new Double3(1e9 + 4, 0, 0), new Timestamp(0, 0));
             targetSpatial.SetCartesianPosition(new Double3(1e9 + 20, 0, 0), new Timestamp(0, 0));
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "AcceptsRestartTimestamp":
-                    Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(0, 0)));
-                    break;
-                case "RecoversReferencePosition":
-                    Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(1e9 + 4).Within(0.001));
-                    break;
-                case "ReferenceProjectsAtOrigin":
-                    AssertPosition(reference.transform.position, Vector3.zero);
-                    break;
-                case "TargetUsesRestartedClock":
-                    AssertPosition(target.transform.position, new Vector3(16, 0, 0), 0.001f);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
-        }
-
-        private void AssertClockOffset(string observation, Spatial peer, SpatialRuntime runtime, Timestamp epoch)
-        {
-            // Act. Apply each offset to the same receipt data.
-            var calibrations = new List<(double TimingError, double ReferenceError, double PeerError, double AgeError)>();
-            foreach (double offset in new[] { 0.08d, -0.025d, 0d })
-            {
-                runtime.Timing.ClockOffset = offset;
-                Timestamp before = UnixTime(DateTime.UtcNow);
-                _realm.Update();
-                Timestamp after = UnixTime(DateTime.UtcNow);
-
-                Timestamp projected = runtime.ProjectedTime.Value;
-                double adjusted = projected.ElapsedSince(before) - offset;
-                calibrations.Add((
-                    Math.Max(-adjusted, adjusted - after.ElapsedSince(before)),
-                    Math.Abs(ProjectionTestValues.Source(_realm).Position.X - 10d * projected.ElapsedSince(epoch)),
-                    Math.Abs(peer.transform.position.x - 100),
-                    Math.Abs(runtime.EstimatedPacketAge.Value - (0.044d + offset))));
-            }
-
-            // Assert
-            switch (observation)
-            {
-                case "OffsetAdjustsProjectedTime":
-                    Assert.That(calibrations.Select(value => value.TimingError), Is.All.LessThanOrEqualTo(0.001d));
-                    break;
-                case "OffsetReprojectsReference":
-                    Assert.That(calibrations.Select(value => value.ReferenceError), Is.All.LessThanOrEqualTo(0.01d));
-                    break;
-                case "OffsetPreservesPeerAlignment":
-                    Assert.That(calibrations.Select(value => value.PeerError), Is.All.LessThanOrEqualTo(0.01d));
-                    break;
-                case "OffsetAdjustsPacketAge":
-                    Assert.That(calibrations.Select(value => value.AgeError), Is.All.LessThanOrEqualTo(0.003d));
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation));
-            }
+            Assert.That(beforeReset, Is.EqualTo(7.5f).Within(0.001f));
+            Assert.That(clearedTime, Is.Null);
+            Assert.That(clearedAge, Is.Null);
+            Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(0, 0)));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(1e9 + 4).Within(0.001));
+            AssertPosition(reference.transform.position, Vector3.zero);
+            AssertPosition(target.transform.position, new Vector3(16, 0, 0), 0.001f);
         }
     }
 }

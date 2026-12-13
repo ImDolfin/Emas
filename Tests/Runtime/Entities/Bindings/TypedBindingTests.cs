@@ -116,89 +116,51 @@ namespace Emas.Tests
             _realm.Dispose();
         }
 
-        /// <summary>Two channels consume one SDK packet from a single read.</summary>
+        /// <summary>A shared packet is read once and preserves the independent timestamps of its channels.</summary>
         [Test]
         public void Bind_SharesOnePacketAcrossChannels()
         {
             // Arrange
             Probe detector = StartPacketBindings();
             Feed feed = new Feed();
-            detector.Arrive("one", feed);
+            Presence presence = detector.Arrive("one", feed);
+            Spatial spatial = presence.Root.GetRequired<Spatial>();
+            BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
 
             // Act
             _realm.Update();
 
             // Assert
             Assert.That(feed.Reads, Is.EqualTo(1));
+            Assert.That(spatial.Position, Is.EqualTo(feed.Current.Position));
+            Assert.That(spatial.PositionTime, Is.EqualTo(feed.Current.PositionTime));
+            Assert.That(number.Time, Is.EqualTo(feed.Current.NumberTime));
+            Assert.That(number.Value, Is.EqualTo(feed.Current.Number));
         }
 
-        /// <summary>A position reading uses the position channel's own value and timestamp.</summary>
+        /// <summary>Missing observations leave the channel untouched, while an explicit zero is a value.</summary>
         [Test]
-        public void Bind_PositionChannelKeepsItsOwnTimestamp()
+        public void Bind_DistinguishesNoObservationFromZero()
         {
-            // Arrange
+            // Arrange. Establish a value before testing the next two outcomes.
             Probe detector = StartPacketBindings();
             Feed feed = new Feed();
-            Spatial spatial = detector.Arrive("one", feed).Root.GetRequired<Spatial>();
-
-            // Act
+            Presence presence = detector.Arrive("one", feed);
+            BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
             _realm.Update();
 
-            // Assert
-            Assert.That((spatial.Position, spatial.PositionTime),
-                Is.EqualTo((feed.Current.Position, (Timestamp?)feed.Current.PositionTime)));
-        }
-
-        /// <summary>A numeric reading uses the numeric channel's own value and timestamp.</summary>
-        [Test]
-        public void Bind_NumberChannelKeepsItsOwnTimestamp()
-        {
-            // Arrange
-            Probe detector = StartPacketBindings();
-            Feed feed = new Feed();
-            BindingNumberTrait number = detector.Arrive("one", feed).Root.GetRequired<BindingNumberTrait>();
-
-            // Act
-            _realm.Update();
-
-            // Assert
-            Assert.That((number.Value, number.Time), Is.EqualTo((feed.Current.Number, feed.Current.NumberTime)));
-        }
-
-        /// <summary>An empty read does not apply the numeric channel again.</summary>
-        [Test]
-        public void Bind_NoNewObservationDoesNotReplayLastValue()
-        {
-            // Arrange
-            Probe detector = StartPacketBindings();
-            Feed feed = new Feed();
-            BindingNumberTrait number = detector.Arrive("one", feed).Root.GetRequired<BindingNumberTrait>();
-            _realm.Update();
-            int previous = number.Applies;
-
-            // Act
+            // Act. Switch from an empty read to a supplied zero.
             feed.Status = ReadStatus.NoNewObservation;
             _realm.Update();
-
-            // Assert
-            Assert.That(number.Applies, Is.EqualTo(previous));
-        }
-
-        /// <summary>An explicitly supplied zero is applied after an earlier nonzero value.</summary>
-        [Test]
-        public void Bind_ExplicitZeroIsApplied()
-        {
-            // Arrange
-            Probe detector = StartPacketBindings();
-            Feed feed = new Feed();
-            BindingNumberTrait number = detector.Arrive("one", feed).Root.GetRequired<BindingNumberTrait>();
-            _realm.Update();
-
-            // Act
+            int applicationsWithoutObservation = number.Applies;
+            feed.Status = ReadStatus.Value;
             SetPacket(feed, 0);
             _realm.Update();
 
             // Assert
+            Assert.That(applicationsWithoutObservation, Is.EqualTo(1));
+            Assert.That(number.Applies, Is.EqualTo(2));
+            Assert.That(number.HasValue, Is.True);
             Assert.That(number.Value, Is.Zero);
         }
 
@@ -223,35 +185,37 @@ namespace Emas.Tests
             Assert.That(oldPacket.IsAlive, Is.False);
         }
 
-        /// <summary>A missing number invokes the clear policy for that channel.</summary>
+        /// <summary>A missing channel can be cleared without making the root that owns the channel unavailable.</summary>
         [Test]
-        public void Bind_MissingChannelInvokesClear()
+        public void Bind_ClearsOnlyTheMissingChannel()
         {
-            // Arrange
-            Presence presence = ArrangeOptionalChannel(out Feed feed);
-            BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
+            // Arrange. Bind a packet with an optional number channel.
+            _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
+            {
+                BindingNumberTrait number = root.GetRequired<BindingNumberTrait>();
+                Reader<(int Value, Timestamp Time)> channel = presence.Read<Feed, Packet>(ReadFeed)
+                    .SelectResult(value => value.HasNumber
+                        ? ReadResult<(int Value, Timestamp Time)>.FromValue((value.Number, value.NumberTime))
+                        : ReadResult<(int Value, Timestamp Time)>.Unavailable);
+                presence.Bind(number, channel, MissingData.Clear, number.Clear);
+            });
+            Probe detector = new Probe();
+            _realm.GetOrCreateAnchor("typed", detector);
+            Feed feed = new Feed();
+            Presence presence = detector.Arrive("one", feed);
+            BindingNumberTrait numberTrait = presence.Root.GetRequired<BindingNumberTrait>();
+            _realm.Update();
 
             // Act
             feed.Current = new Packet(2, false);
             _realm.Update();
 
-            // Assert
-            Assert.That(number.Clears, Is.EqualTo(1));
-        }
-
-        /// <summary>Clearing a missing channel leaves the root available.</summary>
-        [Test]
-        public void Bind_ClearingChannelKeepsRootAvailable()
-        {
-            // Arrange
-            Presence presence = ArrangeOptionalChannel(out Feed feed);
-
-            // Act
-            feed.Current = new Packet(2, false);
-            _realm.Update();
-
-            // Assert
+            // Assert. Clearing invalidates the previous value without replaying or replacing it.
             Assert.That(presence.IsAvailable, Is.True);
+            Assert.That(numberTrait.HasValue, Is.False);
+            Assert.That(numberTrait.Clears, Is.EqualTo(1));
+            Assert.That(numberTrait.Applies, Is.EqualTo(1));
+            Assert.That(numberTrait.Value, Is.EqualTo(1));
         }
 
         /// <summary>A reader is already invalid when the root receives its unavailable callback.</summary>
@@ -292,70 +256,72 @@ namespace Emas.Tests
             Assert.That(error, Is.TypeOf<InvalidOperationException>());
         }
 
-        /// <summary>Replacing packet data alone does not reopen an unavailable typed source.</summary>
+        /// <summary>Only a new publication rebinds an unavailable typed source on its retained root.</summary>
         [Test]
-        public void Bind_DataChangeAloneDoesNotRebindUnavailableSource()
+        public void Bind_RebindsUnavailableSourceOnPublication()
         {
-            // Arrange
-            ArrangeUnavailableFeed(out Feed feed, out _);
+            // Arrange. Read once and then mark the source unavailable.
+            _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
+                presence.Bind(root.GetRequired<BindingNumberTrait>(), presence.Read<Feed, Packet>(ReadFeed)
+                    .Select(value => (Value: value.Number, Time: value.NumberTime)), MissingData.Unavailable));
+            Probe detector = new Probe();
+            _realm.GetOrCreateAnchor("typed", detector);
+            Feed feed = new Feed();
+            Presence presence = detector.Arrive("one", feed);
+            Ghost root = presence.Root;
+            BindingNumberTrait number = root.GetRequired<BindingNumberTrait>();
+            _realm.Update();
+            feed.Status = ReadStatus.Unavailable;
+            _realm.Update();
             int readsAfterLoss = feed.Reads;
 
-            // Act
+            // Act. Restore packet data before re-reporting the source.
             feed.Status = ReadStatus.Value;
             feed.Current = new Packet(4);
             _realm.Update();
-
-            // Assert
-            Assert.That(feed.Reads, Is.EqualTo(readsAfterLoss));
-        }
-
-        /// <summary>Republishing an unavailable source restores packet delivery on its retained root.</summary>
-        [Test]
-        public void Bind_PublicationRebindsUnavailableSource()
-        {
-            // Arrange
-            Probe detector = ArrangeUnavailableFeed(out Feed feed, out Presence presence);
-            BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
-            feed.Status = ReadStatus.Value;
-            feed.Current = new Packet(4);
-
-            // Act
-            detector.Arrive("one", feed);
+            int readsBeforePublication = feed.Reads;
+            bool availableBeforePublication = presence.IsAvailable;
+            Presence republished = detector.Arrive("one", feed);
             _realm.Update();
 
-            // Assert
+            // Assert. Only publication resumes reads and availability on the same root.
+            Assert.That(readsBeforePublication, Is.EqualTo(readsAfterLoss));
+            Assert.That(availableBeforePublication, Is.False);
+            Assert.That(republished, Is.SameAs(presence));
+            Assert.That(republished.Root, Is.SameAs(root));
+            Assert.That(republished.IsAvailable, Is.True);
             Assert.That(number.Value, Is.EqualTo(4));
         }
 
-        /// <summary>The registered typed reader does not retain an application-owned source.</summary>
+        /// <summary>
+        /// Default retention distinguishes a collected SDK source from a valid zero without retaining the SDK object through
+        /// reader delegates.
+        /// </summary>
         [Test]
-        public void Read_UsesWeakSources()
+        public void Read_UsesWeakSourcesAndRetainsLastDataWhenCollected()
         {
-            // Arrange
-            ArrangeTemporaryFeed(out WeakReference source);
-
-            // Act
-            CollectSourceGarbage();
-            _realm.Update();
-
-            // Assert
-            Assert.That(source.IsAlive, Is.False);
-        }
-
-        /// <summary>The default missing-data policy keeps the prior reading after the source is collected.</summary>
-        [Test]
-        public void Read_CollectedSourcePreservesLastData()
-        {
-            // Arrange
-            Presence presence = ArrangeTemporaryFeed(out _);
+            // Arrange. Publish a temporary source without retaining a strong reference.
+            _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
+            {
+                presence.Bind(root.GetRequired<BindingNumberTrait>(), presence.Read<Feed, Packet>(ReadFeed)
+                    .Select(packet => (Value: packet.Number, Time: packet.NumberTime)));
+            });
+            Probe detector = new Probe();
+            _realm.GetOrCreateAnchor("typed", detector);
+            WeakReference source = PublishTemporaryFeed(detector);
+            Assert.That(_realm.TryGetPresence(new Key("typed", TestKind, "temporary"), out Presence presence), Is.True);
             BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
 
-            // Act
+            // Act. Collect the source and let the next update observe its loss.
             CollectSourceGarbage();
             _realm.Update();
 
-            // Assert
+            // Assert. The last good number remains available after collection.
+            Assert.That(source.IsAlive, Is.False);
+            Assert.That(presence.Source, Is.Null);
+            Assert.That(presence.IsAvailable, Is.True);
             Assert.That(number.Value, Is.EqualTo(1));
+            Assert.That(number.Applies, Is.EqualTo(1));
         }
 
         /// <summary>
@@ -386,7 +352,11 @@ namespace Emas.Tests
                 _realm.Update();
 
                 // Assert. The destroyed source makes the root unavailable without reporting an error.
+                Assert.That(presence.Source, Is.Null);
                 Assert.That(presence.IsAvailable, Is.False);
+                Assert.That(presence.IsRemoved, Is.False);
+                Assert.That(presence.LastError, Is.Null);
+                Assert.That(presence.Root.LastError, Is.Null);
             }
             finally
             {
@@ -410,171 +380,153 @@ namespace Emas.Tests
             ExpectedErrors.Verify(_realm.Update, "typed reader requires");
 
             // Assert
+            Assert.That(presence.IsAvailable, Is.False);
             Assert.That(presence.LastError, Is.TypeOf<InvalidOperationException>());
             GC.KeepAlive(incompatible);
         }
 
-        /// <summary>A mapping exception leaves the healthy sibling available.</summary>
+        /// <summary>A failed mapping stops its reader without interrupting healthy readers.</summary>
         [Test]
-        public void Read_MapperFailureDoesNotStopSibling()
+        public void Read_IsolatesMappingFailuresWithoutAutomaticRetries()
         {
             // Arrange
             Probe detector = StartNumberBindings();
-            Feed broken = new Feed { Reading = () => throw new InvalidOperationException("typed mapper failed") };
-            Feed healthy = new Feed();
-            detector.Arrive("broken", broken);
-            Presence sibling = detector.Arrive("healthy", healthy);
+            InvalidOperationException error = new InvalidOperationException("typed mapper failed");
+            Feed brokenFeed = new Feed { Reading = () => throw error };
+            Presence broken = detector.Arrive("broken", brokenFeed);
+            Feed healthyFeed = new Feed();
+            Presence healthy = detector.Arrive("healthy", healthyFeed);
 
-            // Act
+            // Act. Fix the mapper before the second update and check that recovery still requires a report.
             ExpectedErrors.Verify(_realm.Update, "typed mapper failed");
-
-            // Assert
-            Assert.That(sibling.IsAvailable, Is.True);
-            GC.KeepAlive(healthy);
-            GC.KeepAlive(broken);
-        }
-
-        /// <summary>A mapper fault suppresses automatic retries even if the mapper later becomes usable.</summary>
-        [Test]
-        public void Read_FaultedMapperIsNotAutomaticallyRetried()
-        {
-            // Arrange
-            Probe detector = StartNumberBindings();
-            Feed broken = new Feed { Reading = () => throw new InvalidOperationException("typed mapper failed") };
-            detector.Arrive("broken", broken);
-            ExpectedErrors.Verify(_realm.Update, "typed mapper failed");
-            int reads = broken.Reads;
-            broken.Reading = null;
-
-            // Act
+            brokenFeed.Reading = null;
             _realm.Update();
 
             // Assert
-            Assert.That(broken.Reads, Is.EqualTo(reads));
+            Assert.That(broken.LastError, Is.SameAs(error));
+            Assert.That(brokenFeed.Reads, Is.EqualTo(1));
+            Assert.That(healthy.IsAvailable, Is.True);
+            Assert.That(healthyFeed.Reads, Is.EqualTo(2));
         }
 
-        /// <summary>Rebinding during a read discards the value from the superseded binding.</summary>
+        /// <summary>A binding installed during a read takes effect on the next update.</summary>
         [Test]
         public void Bind_RebindingInsideReadDiscardsObsoleteValue()
         {
             // Arrange
             Probe detector = StartNumberBindings(MissingData.Unavailable);
             Feed feed = new Feed();
-            BindingNumberTrait number = detector.Arrive("rebound", feed).Root.GetRequired<BindingNumberTrait>();
-            RebindOnRead(feed, number);
+            BindingNumberTrait number = detector.Arrive("one", feed).Root.GetRequired<BindingNumberTrait>();
+            feed.Reading = () => number.Bind(() => (99, new Timestamp(99, 0)));
 
             // Act
             _realm.Update();
-
-            // Assert
-            Assert.That(number.Applies, Is.Zero);
-            GC.KeepAlive(feed);
-        }
-
-        /// <summary>A binding installed reentrantly starts delivering its own values on the next update.</summary>
-        [Test]
-        public void Bind_ReentrantBindingAppliesOnNextUpdate()
-        {
-            // Arrange
-            Probe detector = StartNumberBindings(MissingData.Unavailable);
-            Feed feed = new Feed();
-            BindingNumberTrait number = detector.Arrive("rebound", feed).Root.GetRequired<BindingNumberTrait>();
-            RebindOnRead(feed, number);
-            _realm.Update();
-
-            // Act
+            int firstUpdateApplications = number.Applies;
             _realm.Update();
 
             // Assert
+            Assert.That(firstUpdateApplications, Is.Zero);
+            Assert.That(number.Applies, Is.EqualTo(1));
             Assert.That(number.Value, Is.EqualTo(99));
             GC.KeepAlive(feed);
         }
 
-        /// <summary>Removing a source during its read discards the pending value.</summary>
+        /// <summary>Removing a source during a read discards its pending value.</summary>
         [Test]
         public void Bind_RemovalInsideReadDiscardsObsoleteValue()
         {
             // Arrange
             Probe detector = StartNumberBindings(MissingData.Unavailable);
             Feed feed = new Feed();
-            BindingNumberTrait number = detector.Arrive("removed", feed).Root.GetRequired<BindingNumberTrait>();
-            feed.Reading = () => detector.Lose("removed");
+            Presence presence = detector.Arrive("one", feed);
+            BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
+            feed.Reading = () => detector.Lose("one");
 
             // Act
             _realm.Update();
 
             // Assert
+            Assert.That(presence.IsRemoved, Is.True);
             Assert.That(number.Applies, Is.Zero);
             GC.KeepAlive(feed);
         }
 
-        /// <summary>A mapper exception from a replaced source does not fault the replacement.</summary>
+        /// <summary>An exception from a replaced source cannot fault the replacement's binding.</summary>
         [Test]
         public void Bind_SourceReplacementInsideReadDiscardsObsoleteException()
         {
             // Arrange
-            Presence presence = ArrangeReentrantSourceReplacement(out Feed previous, out Feed next);
-
-            // Act
-            _realm.Update();
-
-            // Assert
-            Assert.That(presence.LastError, Is.Null);
-            GC.KeepAlive(previous);
-            GC.KeepAlive(next);
-        }
-
-        /// <summary>A replacement source supplies its own packet after a reentrant handover.</summary>
-        [Test]
-        public void Bind_SourceReplacementInsideReadDeliversNextPacket()
-        {
-            // Arrange
-            Presence presence = ArrangeReentrantSourceReplacement(out Feed previous, out Feed next);
+            Probe detector = StartNumberBindings(MissingData.Unavailable);
+            Feed original = new Feed();
+            Presence presence = detector.Arrive("one", original);
             BindingNumberTrait number = presence.Root.GetRequired<BindingNumberTrait>();
             _realm.Update();
+            Feed replacement = new Feed { Current = new Packet(8) };
+            original.Reading = () =>
+            {
+                detector.Arrive("one", replacement);
+                throw new InvalidOperationException("superseded typed mapper failed");
+            };
 
             // Act
             _realm.Update();
+            Exception errorAfterReplacement = presence.LastError;
+            _realm.Update();
 
             // Assert
+            Assert.That(errorAfterReplacement, Is.Null);
+            Assert.That(presence.Source, Is.SameAs(replacement));
             Assert.That(number.Value, Is.EqualTo(8));
-            GC.KeepAlive(previous);
-            GC.KeepAlive(next);
+            GC.KeepAlive(original);
         }
 
-        /// <summary>A reader from the replaced detector cannot be rebound to the retained Presence.</summary>
+        /// <summary>
+        /// Source handover invalidates old readers and prevents an old missing result from affecting the replacement source.
+        /// </summary>
         [Test]
         public void Bind_RejectsSupersededReadersAfterDetectorReplacement()
         {
-            // Arrange
-            Presence first = ArrangeReentrantDetectorReplacement(out Feed previous, out Feed next, out var reader);
+            // Arrange. Bind a source that replaces its detector during a read.
+            Reader<(int Value, Timestamp Time)> firstReader = null;
+            _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
+            {
+                Reader<(int Value, Timestamp Time)> reader = presence.Read<Feed, Packet>(ReadFeed)
+                    .Select(packet => (Value: packet.Number, Time: packet.NumberTime));
+                if (firstReader == null)
+                {
+                    firstReader = reader;
+                }
+                presence.Bind(root.GetRequired<BindingNumberTrait>(), reader, MissingData.Unavailable);
+            });
+            Probe detector = new Probe();
+            Anchor anchor = _realm.GetOrCreateAnchor("typed", detector);
+            Feed firstFeed = new Feed();
+            Presence first = detector.Arrive("one", firstFeed);
             BindingNumberTrait number = first.Root.GetRequired<BindingNumberTrait>();
+            Feed nextFeed = new Feed { Current = new Packet(8) };
+            Probe replacement = new Probe();
+            Presence replaced = null;
+            firstFeed.Reading = () =>
+            {
+                firstFeed.Status = ReadStatus.Unavailable;
+                anchor.ReplaceDetector(detector, replacement);
+                replaced = replacement.Arrive("one", nextFeed);
+            };
+
+            // Act. Replace the detector, try the old reader, and process the replacement's packet.
+            _realm.Update();
+            int staleApplications = number.Applies;
+            InvalidOperationException staleReader = Assert.Throws<InvalidOperationException>(
+                () => first.Bind(number, firstReader));
             _realm.Update();
 
-            // Act
-            TestDelegate bind = () => first.Bind(number, reader());
-
-            // Assert
-            Assert.That(bind, Throws.InvalidOperationException);
-            GC.KeepAlive(previous);
-            GC.KeepAlive(next);
-        }
-
-        /// <summary>An old missing result does not make the source that replaced its detector unavailable.</summary>
-        [Test]
-        public void Bind_DetectorReplacementDiscardsStaleMissingResult()
-        {
-            // Arrange
-            Presence first = ArrangeReentrantDetectorReplacement(out Feed previous, out Feed next, out _);
-
-            // Act
-            _realm.Update();
-            _realm.Update();
-
-            // Assert
+            // Assert. The stale result does not affect the retained root.
+            Assert.That(replaced, Is.SameAs(first));
+            Assert.That(staleApplications, Is.Zero);
+            Assert.That(staleReader, Is.Not.Null);
             Assert.That(first.IsAvailable, Is.True);
-            GC.KeepAlive(previous);
-            GC.KeepAlive(next);
+            Assert.That(number.Value, Is.EqualTo(8));
+            Assert.That(first.LastError, Is.Null);
         }
 
         /// <summary>A typed reader belongs to the root that created it.</summary>
@@ -612,25 +564,6 @@ namespace Emas.Tests
             Assert.Throws<ArgumentNullException>(() => presence.Bind(trait, reader, MissingData.Clear));
         }
 
-        private Presence ArrangeOptionalChannel(out Feed feed)
-        {
-            _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
-            {
-                BindingNumberTrait number = root.GetRequired<BindingNumberTrait>();
-                Reader<(int Value, Timestamp Time)> channel = presence.Read<Feed, Packet>(ReadFeed)
-                    .SelectResult(value => value.HasNumber
-                        ? ReadResult<(int Value, Timestamp Time)>.FromValue((value.Number, value.NumberTime))
-                        : ReadResult<(int Value, Timestamp Time)>.Unavailable);
-                presence.Bind(number, channel, MissingData.Clear, number.Clear);
-            });
-            Probe detector = new Probe();
-            _realm.GetOrCreateAnchor("typed", detector);
-            feed = new Feed();
-            Presence result = detector.Arrive("one", feed);
-            _realm.Update();
-            return result;
-        }
-
         private Probe StartNumberBindings(MissingData missing = MissingData.Retain)
         {
             _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
@@ -642,83 +575,6 @@ namespace Emas.Tests
             Probe detector = new Probe();
             _realm.GetOrCreateAnchor("typed", detector);
             return detector;
-        }
-
-        private Probe ArrangeUnavailableFeed(out Feed feed, out Presence presence)
-        {
-            Probe detector = StartNumberBindings(MissingData.Unavailable);
-            feed = new Feed();
-            presence = detector.Arrive("one", feed);
-            _realm.Update();
-            feed.Status = ReadStatus.Unavailable;
-            _realm.Update();
-            return detector;
-        }
-
-        private Presence ArrangeTemporaryFeed(out WeakReference source)
-        {
-            Probe detector = StartNumberBindings();
-            source = PublishTemporaryFeed(detector);
-            if (!_realm.TryGetPresence(new Key("typed", TestKind, "temporary"), out Presence presence))
-            {
-                throw new InvalidOperationException("The arranged source did not publish its Presence.");
-            }
-
-            return presence;
-        }
-
-        private static void RebindOnRead(Feed feed, BindingNumberTrait number)
-        {
-            feed.Reading = () =>
-            {
-                feed.Reading = null;
-                number.Bind(() => (99, new Timestamp(99, 0)));
-            };
-        }
-
-        private Presence ArrangeReentrantSourceReplacement(out Feed previous, out Feed next)
-        {
-            Probe detector = StartNumberBindings(MissingData.Unavailable);
-            previous = new Feed();
-            next = new Feed { Current = new Packet(8) };
-            Feed replacement = next;
-            Presence presence = detector.Arrive("replaced", previous);
-            _realm.Update();
-            previous.Reading = () =>
-            {
-                detector.Arrive("replaced", replacement);
-                throw new InvalidOperationException("superseded typed mapper failed");
-            };
-            return presence;
-        }
-
-        private Presence ArrangeReentrantDetectorReplacement(out Feed previous, out Feed next,
-            out Func<Reader<(int Value, Timestamp Time)>> originalReader)
-        {
-            Reader<(int Value, Timestamp Time)> firstReader = null;
-            _realm.RegisterPresenceInitializer<BindingGhost>(TestKind, (presence, root) =>
-            {
-                Reader<(int Value, Timestamp Time)> reader = presence.Read<Feed, Packet>(ReadFeed)
-                    .Select(packet => (Value: packet.Number, Time: packet.NumberTime));
-                firstReader = firstReader ?? reader;
-                presence.Bind(root.GetRequired<BindingNumberTrait>(), reader, MissingData.Unavailable);
-            });
-            Probe detector = new Probe();
-            Anchor anchor = _realm.GetOrCreateAnchor("typed", detector);
-            Feed initial = new Feed();
-            Feed replacement = new Feed { Current = new Packet(8) };
-            Presence first = detector.Arrive("one", initial);
-            Probe nextDetector = new Probe();
-            initial.Reading = () =>
-            {
-                initial.Status = ReadStatus.Unavailable;
-                anchor.ReplaceDetector(detector, nextDetector);
-                nextDetector.Arrive("one", replacement);
-            };
-            previous = initial;
-            next = replacement;
-            originalReader = () => firstReader;
-            return first;
         }
 
         private Probe StartPacketBindings()

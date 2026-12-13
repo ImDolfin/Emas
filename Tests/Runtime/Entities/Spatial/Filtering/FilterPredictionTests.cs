@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -11,50 +10,13 @@ namespace Emas.Tests
     /// <summary>Covers prediction from corrected observations and filtered state times.</summary>
     public sealed class FilterPredictionTests : FilterTestSetup
     {
-        private static readonly string[] PreservesUntimedMovementAtAutomaticTargetObservations =
-        {
-            "ObservesSeveralPackets",
-            "PositionCorrectionKeepsMovement",
-            "RotationCorrectionKeepsMovement",
-            "PresentedPositionKeepsMoving",
-            "RawVelocityRemainsUnset",
-            "RawAngularVelocityRemainsUnset",
-        };
-
-        private static readonly string[] PredictsFromTheFilteredStateTimeObservations =
-        {
-            "FilteredPositionAge",
-            "FilteredRotationAge",
-            "PositionIsFiltered",
-            "PositionPredictionUsesFilteredSampleTime",
-            "RotationPredictionUsesRotationSampleTime",
-            "AngularVelocityRemainsUnset",
-        };
-
         /// <summary>
         /// Pose-only packet correction preserves steady movement and blends an isolated correction at the automatic target,
         /// while supplied zero motion remains authoritative.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("BeforeCorrectionPosition")]
-        [TestCase("BeforeCorrectionRotation")]
-        [TestCase("PredictionUsesEstimatedPosition")]
-        [TestCase("PredictionUsesEstimatedRotation")]
-        [TestCase("PredictionUsesEstimatedPositionTime")]
-        [TestCase("PredictionUsesEstimatedRotationTime")]
-        [TestCase("PredictedPositionRetainsVelocity")]
-        [TestCase("RawVelocityRemainsUnset")]
-        [TestCase("RawAngularVelocityRemainsUnset")]
-        [TestCase("StoppedMotionKeepsPositionCorrection")]
-        [TestCase("StoppedMotionKeepsRotationCorrection")]
-        [TestCase("ArrivalPositionContinuous")]
-        [TestCase("ArrivalRotationContinuous")]
-        [TestCase("NextPositionBlends")]
-        [TestCase("NextRotationBlends")]
-        public void PacketCorrection_PreservesEstimatedMotionAndBlendsMeasurementJumps(string observation)
+        [Test]
+        public void PacketCorrection_PreservesEstimatedMotionAndBlendsMeasurementJumps()
         {
-            bool checkedObservation = false;
-
             // Arrange
             Spatial inferred = Create("estimated packet motion", out Probe model);
             SpatialSetup.For(TestRealm).Timing.PredictionTime = 0;
@@ -84,95 +46,36 @@ namespace Emas.Tests
 
             // Assert. Correction must preserve sustained movement before and after the measurement jump.
             FilterState before = capture.Samples[Timestamp.FromSeconds(1001.55d)];
-            switch (observation)
-            {
-                case "BeforeCorrectionPosition":
-                    checkedObservation = true;
-                    Assert.That(before.Position.Value.X, Is.EqualTo(15.5d).Within(0.002d));
-                    break;
-                case "BeforeCorrectionRotation":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(before.Rotation.Value, Quaternion.AngleAxis(69.75f, axis)), Is.LessThan(0.03f));
-                    break;
-                case "PredictionUsesEstimatedPosition":
-                    checkedObservation = true;
-                    Assert.That(model.Request.Position.X, Is.EqualTo(inferred.Position.X).Within(0.002d));
-                    break;
-                case "PredictionUsesEstimatedRotation":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(model.Request.Rotation, inferred.Rotation), Is.LessThan(0.03f));
-                    break;
-                case "PredictionUsesEstimatedPositionTime":
-                    checkedObservation = true;
-                    Assert.That(model.Request.PositionContext.PositionTime, Is.EqualTo(inferred.PositionTime));
-                    break;
-                case "PredictionUsesEstimatedRotationTime":
-                    checkedObservation = true;
-                    Assert.That(model.Request.RotationContext.RotationTime, Is.EqualTo(inferred.RotationTime));
-                    break;
-                case "PredictedPositionRetainsVelocity":
-                    checkedObservation = true;
-                    Assert.That(
-                        model.Result.Position.X,
-                        Is.EqualTo(inferred.Position.X + 10d * model.Request.PositionSeconds).Within(0.005d));
-                    break;
-                case "RawVelocityRemainsUnset":
-                    checkedObservation = true;
-                    Assert.That(inferred.HasVelocity, Is.False);
-                    break;
-                case "RawAngularVelocityRemainsUnset":
-                    checkedObservation = true;
-                    Assert.That(inferred.HasAngularVelocity, Is.False);
-                    break;
-                case "StoppedMotionKeepsPositionCorrection":
-                    checkedObservation = true;
-                    Assert.That(inferred.Position.X - stoppedModel.Request.Position.X, Is.GreaterThan(0.3d));
-                    break;
-                case "StoppedMotionKeepsRotationCorrection":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(stoppedModel.Request.Rotation, stopped.Rotation), Is.GreaterThan(1f));
-                    break;
-            }
+            Assert.That(before.Position.Value.X, Is.EqualTo(15.5d).Within(0.002d));
+            Assert.That(Quaternion.Angle(before.Rotation.Value, Quaternion.AngleAxis(69.75f, axis)), Is.LessThan(0.03f));
+            Assert.That(model.Request.Position.X, Is.EqualTo(inferred.Position.X).Within(0.002d));
+            Assert.That(Quaternion.Angle(model.Request.Rotation, inferred.Rotation), Is.LessThan(0.03f));
+            Assert.That(model.Request.PositionContext.PositionTime, Is.EqualTo(inferred.PositionTime));
+            Assert.That(model.Request.RotationContext.RotationTime, Is.EqualTo(inferred.RotationTime));
+            Assert.That(
+                model.Result.Position.X,
+                Is.EqualTo(inferred.Position.X + 10d * model.Request.PositionSeconds).Within(0.005d));
+            Assert.That(inferred.HasVelocity || inferred.HasAngularVelocity, Is.False);
+            Assert.That(inferred.Position.X - stoppedModel.Request.Position.X, Is.GreaterThan(0.3d));
+            Assert.That(Quaternion.Angle(stoppedModel.Request.Rotation, stopped.Rotation), Is.GreaterThan(1f));
 
             // Check that the isolated correction does not create an overshoot on the next packet.
             FilterState arrival = capture.Samples[Timestamp.FromSeconds(1001.6d)];
             FilterState next = capture.Samples[Timestamp.FromSeconds(1001.65d)];
-            switch (observation)
-            {
-                case "ArrivalPositionContinuous":
-                    checkedObservation = true;
-                    Assert.That(arrival.Position.Value.X, Is.EqualTo(16d).Within(0.002d));
-                    break;
-                case "ArrivalRotationContinuous":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(arrival.Rotation.Value, Quaternion.AngleAxis(72f, axis)), Is.LessThan(0.03f));
-                    break;
-                case "NextPositionBlends":
-                    checkedObservation = true;
-                    Assert.That(26.5d - next.Position.Value.X, Is.InRange(2d, 8d));
-                    break;
-                case "NextRotationBlends":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(next.Rotation.Value, Quaternion.AngleAxis(74.25f, axis)), Is.InRange(4f, 16f));
-                    break;
-            }
+            Assert.That(arrival.Position.Value.X, Is.EqualTo(16d).Within(0.002d));
+            Assert.That(Quaternion.Angle(arrival.Rotation.Value, Quaternion.AngleAxis(72f, axis)), Is.LessThan(0.03f));
+            Assert.That(26.5d - next.Position.Value.X, Is.InRange(2d, 8d));
+            Assert.That(Quaternion.Angle(next.Rotation.Value, Quaternion.AngleAxis(74.25f, axis)), Is.InRange(4f, 16f));
 
-
-            if (!checkedObservation)
-            {
-                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
         }
 
         /// <summary>
-        /// Untimed observations preserve estimated movement through packet correction without manual prediction lead or invented
+        /// Untimed observations preserve estimated movement through packet correction without manual lead or invented
         /// SDK motion.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator delivering untimed observations at real packet intervals.</returns>
         [UnityTest]
-        public IEnumerator PacketCorrection_PreservesUntimedMovementAtAutomaticTarget(
-            [ValueSource(nameof(PreservesUntimedMovementAtAutomaticTargetObservations))] string observation)
+        public IEnumerator PacketCorrection_PreservesUntimedMovementAtAutomaticTarget()
         {
             // Arrange
             Spatial spatial = Create("untimed estimated motion", out Probe model);
@@ -208,40 +111,20 @@ namespace Emas.Tests
             while (elapsed < 0.65d);
 
             // Assert
-            switch (observation)
-            {
-                case "ObservesSeveralPackets":
-                    Assert.That(checkedPackets, Is.GreaterThan(2));
-                    break;
-                case "PositionCorrectionKeepsMovement":
-                    Assert.That(maximumCorrectionError, Is.LessThanOrEqualTo(0.03d));
-                    break;
-                case "RotationCorrectionKeepsMovement":
-                    Assert.That(maximumRotationError, Is.LessThan(0.15f));
-                    break;
-                case "PresentedPositionKeepsMoving":
-                    Assert.That(maximumPresentationError, Is.LessThanOrEqualTo(0.04d));
-                    break;
-                case "RawVelocityRemainsUnset":
-                    Assert.That(spatial.HasVelocity, Is.False);
-                    break;
-                case "RawAngularVelocityRemainsUnset":
-                    Assert.That(spatial.HasAngularVelocity, Is.False);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(checkedPackets, Is.GreaterThan(2));
+            Assert.That(maximumCorrectionError, Is.LessThanOrEqualTo(0.03d));
+            Assert.That(maximumRotationError, Is.LessThan(0.15f));
+            Assert.That(maximumPresentationError, Is.LessThanOrEqualTo(0.04d));
+            Assert.That(spatial.HasVelocity || spatial.HasAngularVelocity, Is.False);
         }
 
         /// <summary>
         /// Pose-only smoothing declares its effective age, so filtered-history prediction recovers sustained translation and
         /// bank without manual extra lead.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that supplies observations across real filter updates.</returns>
         [UnityTest]
-        public IEnumerator Smoothing_PredictsFromTheFilteredStateTime(
-            [ValueSource(nameof(PredictsFromTheFilteredStateTimeObservations))] string observation)
+        public IEnumerator Smoothing_PredictsFromTheFilteredStateTime()
         {
             // Arrange
             Spatial spatial = Create("smooth before predict", out Probe model);
@@ -266,43 +149,22 @@ namespace Emas.Tests
                 yield return null;
             }
 
-            // Assert. Each bound applies to the complete sequence of observed frames.
-            switch (observation)
+            // Assert
+            foreach (var prediction in predictions)
             {
-                case "FilteredPositionAge":
-                    Assert.That(predictions.Select(prediction =>
-                        creation.ElapsedSince(prediction.Request.PositionContext.PositionTime.Value)), Is.All.GreaterThan(0));
-                    break;
-                case "FilteredRotationAge":
-                    Assert.That(predictions.Select(prediction =>
-                        creation.ElapsedSince(prediction.Request.RotationContext.RotationTime.Value)), Is.All.EqualTo(0));
-                    break;
-                case "PositionIsFiltered":
-                    Assert.That(predictions.Select(prediction => prediction.Request.Position.X), Is.All.InRange(0d, 1d));
-                    break;
-                case "PositionPredictionUsesFilteredSampleTime":
-                    Assert.That(predictions.Select(prediction =>
-                    {
-                        double age = creation.ElapsedSince(prediction.Request.PositionContext.PositionTime.Value);
-                        double expected = 1 + 10 * (prediction.Request.PositionSeconds - age);
-                        return Math.Abs(prediction.Result.Position.X - expected);
-                    }), Is.All.LessThanOrEqualTo(0.001d));
-                    break;
-                case "RotationPredictionUsesRotationSampleTime":
-                    Assert.That(predictions.Select(prediction =>
-                    {
-                        double age = creation.ElapsedSince(prediction.Request.RotationContext.RotationTime.Value);
-                        double angle = 9 + 90 * (prediction.Request.RotationSeconds - age);
-                        Quaternion expected = Quaternion.AngleAxis((float)angle, Vector3.forward);
-                        return Quaternion.Angle(prediction.Result.Rotation, expected);
-                    }), Is.All.LessThan(0.05f));
-                    break;
-                case "AngularVelocityRemainsUnset":
-                    Assert.That(spatial.HasAngularVelocity, Is.False);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+                double positionDelay = creation.ElapsedSince(prediction.Request.PositionContext.PositionTime.Value);
+                double rotationDelay = creation.ElapsedSince(prediction.Request.RotationContext.RotationTime.Value);
+                Assert.That(positionDelay, Is.GreaterThan(0));
+                Assert.That(rotationDelay, Is.EqualTo(0));
+                Assert.That(prediction.Request.Position.X, Is.InRange(0d, 1d));
+                Assert.That(prediction.Result.Position.X,
+                    Is.EqualTo(1 + 10 * (prediction.Request.PositionSeconds - positionDelay)).Within(0.001d));
+                Quaternion expected = Quaternion.AngleAxis(
+                    (float)(9 + 90 * (prediction.Request.RotationSeconds - rotationDelay)),
+                    Vector3.forward);
+                Assert.That(Quaternion.Angle(prediction.Result.Rotation, expected), Is.LessThan(0.05f));
             }
+            Assert.That(spatial.HasAngularVelocity, Is.False, "Filter-derived motion must remain separate from SDK data.");
         }
     }
 }

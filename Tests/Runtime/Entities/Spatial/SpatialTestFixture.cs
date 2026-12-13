@@ -233,22 +233,6 @@ namespace Emas.Tests
             _assets.Clear();
         }
 
-        /// <summary>Runs a test action and returns its exception, if any.</summary>
-        /// <param name="action">The action to run.</param>
-        /// <returns>The exception, or null when the action completes.</returns>
-        internal static Exception CaptureException(TestDelegate action)
-        {
-            try
-            {
-                action();
-                return null;
-            }
-            catch (Exception exception)
-            {
-                return exception;
-            }
-        }
-
         /// <summary>Creates a Realm that applies its selected playback pose before Update returns.</summary>
         /// <param name="timeSource">Optional test clock. Null uses Unity's realtime clock.</param>
         /// <returns>The new test Realm.</returns>
@@ -298,12 +282,12 @@ namespace Emas.Tests
 
         /// <summary>Publishes a position in the coordinate representation selected by a test case.</summary>
         /// <param name="spatial">The target Spatial component.</param>
-        /// <param name="representation">The coordinate representation selected by the test.</param>
+        /// <param name="earthCentered">Whether the position uses ECEF instead of Cartesian coordinates.</param>
         /// <param name="position">The position to publish.</param>
         /// <param name="time">The source sample time.</param>
-        protected static void SetRepresentationPosition(Spatial spatial, int representation, Double3 position, Timestamp time)
+        protected static void PublishPositionInSpace(Spatial spatial, bool earthCentered, Double3 position, Timestamp time)
         {
-            if (representation == 0)
+            if (!earthCentered)
             {
                 spatial.SetCartesianPosition(position, time);
             }

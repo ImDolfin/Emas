@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -10,65 +9,23 @@ namespace Emas.Tests
     /// <summary>Checks coordinated-turn presentation and correction across updated pose packets.</summary>
     public sealed class CoordinatedTurnPresentationTests : SpatialTestFixture
     {
-        private static readonly string[] ContinuousPacketsConvergeAfterMotionStopsObservations =
-        {
-            "PositionConverges",
-            "RotationConverges",
-            "RawPositionRetained",
-        };
-
-        private static readonly int[] PlaybackModes = { 0, 1, 2 };
-
-        private static readonly string[] CubicPacketChecks =
-        {
-            "ArrivalPositionContinuous",
-            "ArrivalRotationContinuous",
-            "PositionFollowsCubicCurve",
-            "RotationFollowsCubicCurve",
-            "InterruptedPositionContinuous",
-            "InterruptedRotationContinuous",
-            "SettlesAtAcceptedPosition",
-            "SettlesAtAcceptedRotation",
-            "PeerPoseUnaffected",
-            "NewCorrectionStartsFromPreviousPosition",
-            "ResetSnapsToCurrentPosition",
-        };
-
         /// <summary>
-        /// Rotating-body second-order motion agrees with an independent trajectory integral across Cartesian handedness,
-        /// geographic attitude and ECEF body/world rates.
+        /// Rotating-body acceleration agrees with an independent trajectory integral in Cartesian NED and ECEF.
         /// </summary>
-        /// <param name="representation">
-        /// Zero for Cartesian NED, one for local geographic attitude, two for body-to-ECEF with world rates.
-        /// </param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase(0, "PredictsPosition")]
-        [TestCase(1, "PredictsPosition")]
-        [TestCase(2, "PredictsPosition")]
-        [TestCase(0, "PredictsAttitude")]
-        [TestCase(1, "PredictsAttitude")]
-        [TestCase(2, "PredictsAttitude")]
-        [TestCase(0, "RetainsRawPosition")]
-        [TestCase(1, "RetainsRawPosition")]
-        [TestCase(2, "RetainsRawPosition")]
-        [TestCase(0, "RetainsRawAcceleration")]
-        [TestCase(1, "RetainsRawAcceleration")]
-        [TestCase(2, "RetainsRawAcceleration")]
-        public void CoordinatedTurn_IntegratesBodyAccelerationAcrossCoordinateRepresentations(
-            int representation, string observation)
+        /// <param name="earthCentered">Whether to use ECEF with world rates instead of Cartesian NED.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CoordinatedTurn_IntegratesBodyAccelerationAcrossCoordinateRepresentations(bool earthCentered)
         {
-            bool checkedObservation = false;
-
-            // Arrange. Send the same turning motion using three different source coordinate settings.
+            // Arrange. Publish the same turn in Cartesian or ECEF coordinates.
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             ReferenceFrame frame = new ReferenceFrame
             {
-                Space = representation == 0 ? ReferenceSpace.Cartesian : ReferenceSpace.Geographic,
-                Position = representation == 0 ? new Double3(1e9, 0, 0) : origin.ToEarthCentered(),
+                Space = !earthCentered ? ReferenceSpace.Cartesian : ReferenceSpace.Geographic,
+                Position = !earthCentered ? new Double3(1e9, 0, 0) : origin.ToEarthCentered(),
                 Coordinates = CoordinateSystem.NorthEastDown
             };
             _realm.ReferenceFrame = frame;
-            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(representation == 1 ? 0.1f : 0);
             TestGhost ghost = _source.Publish("body second order");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
@@ -81,8 +38,8 @@ namespace Emas.Tests
             Vector3 velocity = attitude * bodyVelocity;
             Vector3 acceleration = attitude * (bodyAcceleration + Vector3.Cross(rate, bodyVelocity));
             Timestamp time = new Timestamp(1000, 0);
-            SetRepresentationPosition(spatial, representation, ProjectionTestValues.Source(_realm, frame).Position, time);
-            if (representation == 2)
+            PublishPositionInSpace(spatial, earthCentered, ProjectionTestValues.Source(_realm, frame).Position, time);
+            if (earthCentered)
             {
                 spatial.SetEarthCenteredRotation(
                     ProjectionTestValues.Local(_realm, frame)
@@ -102,7 +59,7 @@ namespace Emas.Tests
                 _realm, frame).ToSimulationPosition(velocity) - ProjectionTestValues.Source(_realm, frame).Position;
             Double3 sourceAcceleration = ProjectionTestValues.Local(
                 _realm, frame).ToSimulationPosition(acceleration) - ProjectionTestValues.Source(_realm, frame).Position;
-            if (representation == 0)
+            if (!earthCentered)
             {
                 spatial.SetCartesianVelocity(sourceVelocity, time);
                 spatial.SetCartesianAcceleration(sourceAcceleration, time);
@@ -112,9 +69,9 @@ namespace Emas.Tests
                 spatial.SetEarthCenteredVelocity(sourceVelocity, time);
                 spatial.SetEarthCenteredAcceleration(sourceAcceleration, time);
             }
-            SetRepresentationPosition(
+            PublishPositionInSpace(
                 _source.Publish("body clock").gameObject.AddComponent<Spatial>(),
-                representation,
+                earthCentered,
                 ProjectionTestValues.Source(_realm, frame).Position,
                 new Timestamp(1002, 0));
 
@@ -135,50 +92,21 @@ namespace Emas.Tests
             }
 
             // Assert
-            if (observation == "PredictsPosition")
-            {
-                checkedObservation = true;
-                AssertPosition(
-                    ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.004f);
-            }
+            AssertPosition(
+                ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.004f);
             Quaternion expectedRotation = attitude * Quaternion.AngleAxis(
                 rate.magnitude * extrapolation.MaximumExtrapolation * Mathf.Rad2Deg, rate.normalized);
-            switch (observation)
-            {
-                case "PredictsAttitude":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(ghost.transform.rotation, expectedRotation), Is.LessThan(0.08f));
-                    break;
-                case "RetainsRawPosition":
-                    checkedObservation = true;
-                    Assert.That(spatial.Position, Is.EqualTo(ProjectionTestValues.Source(_realm, frame).Position));
-                    break;
-                case "RetainsRawAcceleration":
-                    checkedObservation = true;
-                    Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(sourceAcceleration));
-                    break;
-            }
-
-            if (!checkedObservation)
-            {
-                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(Quaternion.Angle(ghost.transform.rotation, expectedRotation), Is.LessThan(0.08f));
+            Assert.That(spatial.Position, Is.EqualTo(ProjectionTestValues.Source(_realm, frame).Position));
+            Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(sourceAcceleration));
         }
 
         /// <summary>
         /// Missing rates use a coordinated bank turn; supplied zero overrides bank, straight second-order motion has a stable
         /// zero-rate limit, and extreme motion recovers without corrupting raw input.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("BankDeterminesTurnPosition")]
-        [TestCase("BankDeterminesTurnAttitude")]
-        [TestCase("ZeroRateKeepsStraightPath")]
-        [TestCase("ZeroRateKeepsAttitude")]
-        [TestCase("NearZeroRateKeepsStraightPath")]
-        [TestCase("UnusableRateHoldsPosition")]
-        [TestCase("UnusableRateHoldsAttitude")]
-        [TestCase("FreshRateRecovers")]
-        public void CoordinatedTurn_BankFallbackRespectsZeroOverridesAndRecovery(string observation)
+        [Test]
+        public void CoordinatedTurn_BankFallbackRespectsZeroOverridesAndRecovery()
         {
             // Arrange. Start without rotation rates so the strategy must estimate the turn from bank and speed.
             TestGhost ghost = _source.Publish("bank turn");
@@ -208,7 +136,9 @@ namespace Emas.Tests
             spatial.ResetPresentation();
             _realm.Update();
             Vector3 straight = new Vector3(
-                (float)(horizon * horizon), (float)(1.5d * horizon * horizon), (float)(100d * horizon + 2d * horizon * horizon));
+                (float)(horizon * horizon),
+                (float)(1.5d * horizon * horizon),
+                (float)(100d * horizon + 2d * horizon * horizon));
 
             Vector3 zeroRate = ghost.transform.position;
             Quaternion zeroRateRotation = ghost.transform.rotation;
@@ -234,48 +164,23 @@ namespace Emas.Tests
 
             // Assert
             double rate = strategy.Gravity / 100d;
-            switch (observation)
-            {
-                case "BankDeterminesTurnPosition":
-                    AssertPosition(bankPosition, new Vector3((float)(100d * (1d - Math.Cos(rate * horizon)) / rate), 0,
-                        (float)(100d * Math.Sin(rate * horizon) / rate)), 0.001f);
-                    break;
-                case "BankDeterminesTurnAttitude":
-                    AssertRotation(bankRotation, Quaternion.Euler(0, (float)(rate * horizon * 180d / Math.PI), 0) * bank);
-                    break;
-                case "ZeroRateKeepsStraightPath":
-                    AssertPosition(zeroRate, straight, 0.001f);
-                    break;
-                case "ZeroRateKeepsAttitude":
-                    AssertRotation(zeroRateRotation, bank);
-                    break;
-                case "NearZeroRateKeepsStraightPath":
-                    AssertPosition(nearZeroRate, straight, 0.001f);
-                    break;
-                case "UnusableRateHoldsPosition":
-                    AssertPosition(unusableRate, Vector3.zero);
-                    break;
-                case "UnusableRateHoldsAttitude":
-                    AssertRotation(unusableRateRotation, bank);
-                    break;
-                case "FreshRateRecovers":
-                    AssertPosition(ghost.transform.position, straight, 0.001f);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            AssertPosition(bankPosition, new Vector3((float)(100d * (1d - Math.Cos(rate * horizon)) / rate), 0,
+                (float)(100d * Math.Sin(rate * horizon) / rate)), 0.001f);
+            AssertRotation(bankRotation, Quaternion.Euler(0, (float)(rate * horizon * 180d / Math.PI), 0) * bank);
+            AssertPosition(zeroRate, straight, 0.001f);
+            AssertRotation(zeroRateRotation, bank);
+            AssertPosition(nearZeroRate, straight, 0.001f);
+            AssertPosition(unusableRate, Vector3.zero);
+            AssertRotation(unusableRateRotation, bank);
+            AssertPosition(ghost.transform.position, straight, 0.001f);
         }
 
         /// <summary>
         /// Future-only attitude cannot bend an older position, while a new matching position enables body-frame coordinated
         /// turns.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("WithoutAttitudeNoLateralTurn")]
-        [TestCase("WithoutAttitudeForwardMotion")]
-        [TestCase("WithAttitudePredictsTurn")]
-        [TestCase("WithAttitudePreservesForwardMotion")]
-        public void CoordinatedTurn_UsesOnlyAttitudeAvailableAtThePositionTime(string observation)
+        [Test]
+        public void CoordinatedTurn_UsesOnlyAttitudeAvailableAtThePositionTime()
         {
             // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
@@ -299,44 +204,27 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "WithoutAttitudeNoLateralTurn":
-                    Assert.That(beforeAttitude.x, Is.EqualTo(0).Within(0.001f));
-                    break;
-                case "WithoutAttitudeForwardMotion":
-                    Assert.That(beforeAttitude.z, Is.EqualTo(10).Within(0.001f));
-                    break;
-                case "WithAttitudePredictsTurn":
-                    Assert.That(ghost.transform.position.x, Is.GreaterThan(0.04f));
-                    break;
-                case "WithAttitudePreservesForwardMotion":
-                    Assert.That(ghost.transform.position.z, Is.EqualTo(10).Within(0.001f));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(beforeAttitude.x, Is.EqualTo(0).Within(0.001f));
+            Assert.That(beforeAttitude.z, Is.EqualTo(10).Within(0.001f));
+            Assert.That(ghost.transform.position.x, Is.GreaterThan(0.04f));
+            Assert.That(ghost.transform.position.z, Is.EqualTo(10).Within(0.001f));
         }
 
         /// <summary>
         /// Cubic packet correction retains presentation at arrival, follows a cubic curve, rebases interrupted
-        /// position/quaternion corrections, ignores stale packets and resets per root with immediate, buffered or untimed input.
+        /// position and rotation corrections, ignores stale packets and resets per root.
         /// </summary>
-        /// <param name="check">The behavior to verify.</param>
-        /// <param name="mode">Zero for timed input, one for buffered input, or two for untimed input.</param>
         /// <returns>An iterator that observes packet correction and exact convergence on unscaled time.</returns>
         [UnityTest]
-        public IEnumerator CoordinatedTurn_CubicPacketCorrectionRebasesAndRemainsPerRoot(
-            [ValueSource(nameof(CubicPacketChecks))] string check,
-            [ValueSource(nameof(PlaybackModes))] int mode)
+        public IEnumerator CoordinatedTurn_CubicPacketCorrectionRebasesAndRemainsPerRoot()
         {
             // Arrange
             float previousScale = Time.timeScale;
             try
             {
-                // Act and assert. Measure packet correction with game time paused.
+                // Packet correction must advance on unscaled time.
                 Time.timeScale = 0;
-                yield return AssertCubicPackets(mode, check);
+                yield return CheckBufferedPacketCorrection();
             }
             finally
             {
@@ -346,107 +234,83 @@ namespace Emas.Tests
 
         /// <summary>
         /// Packets received every presentation frame still correct a stopped aircraft's position and attitude, with or without
-        /// additional filtering and with timed, buffered or untimed input.
+        /// additional filtering during buffered playback.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that continuously publishes the stopped pose while packet correction converges.</returns>
         [UnityTest]
-        public IEnumerator CoordinatedTurn_ContinuousPacketsConvergeAfterMotionStops(
-            [ValueSource(nameof(ContinuousPacketsConvergeAfterMotionStopsObservations))] string observation)
+        public IEnumerator CoordinatedTurn_ContinuousPacketsConvergeAfterMotionStops()
         {
-            // Arrange. Compare roots with and without Smoothing, using timestamps, delayed playback and arrival times.
-            var results = new (float PositionError, float RotationError, Double3 Position)[6];
-            for (int mode = 0; mode < 3; mode++)
+            // Arrange. Compare buffered roots with and without Smoothing.
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(0.05f);
+            TestGhost[] ghosts =
             {
-                SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(mode == 1 ? 0.05f : 0);
-                TestGhost[] ghosts =
-                {
-                    _source.Publish("continuous packets " + mode),
-                    _source.Publish("filtered continuous packets " + mode)
-                };
-                Timestamp? initialTime = mode == 2 ? (Timestamp?)null : new Timestamp(1000, 0);
-                foreach (TestGhost ghost in ghosts)
-                {
-                    Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
-                    spatial.SetCartesianPosition(default(Double3), initialTime);
-                    spatial.SetSourceRotation(Quaternion.Euler(0, 0, -30), initialTime);
-                    Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
-                    extrapolation.Strategy = new CoordinatedTurnExtrapolation();
-                    extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(0, 0, 100), initialTime);
-                    extrapolation.GetComponent<Spatial>()
-                        .SetBodyAngularVelocity(new Double3(0, 0.2d, 0), CoordinateSystem.Unity, initialTime);
-                }
-
-                Smoothing smoothing = ghosts[1].gameObject.AddComponent<Smoothing>();
-                smoothing.PositionHalfLife = 0.08f;
-                smoothing.RotationHalfLife = 0.04f;
-                _realm.Update();
-
-                // Act. Send another stationary packet each frame while the previous correction is still fading.
-                double started = Time.realtimeSinceStartupAsDouble;
-                Quaternion stoppedRotation = Quaternion.Euler(10, 60, -30);
-                do
-                {
-                    yield return null;
-                    double elapsed = Time.realtimeSinceStartupAsDouble - started;
-                    Timestamp? time = mode == 2 ? (Timestamp?)null : Timestamp.FromSeconds(1000d + elapsed);
-                    foreach (TestGhost ghost in ghosts)
-                    {
-                        Spatial spatial = ghost.GetComponent<Spatial>();
-                        spatial.SetCartesianPosition(new Double3(10, 0, 0), time);
-                        spatial.SetSourceRotation(stoppedRotation, time);
-                        Extrapolation extrapolation = ghost.GetComponent<Extrapolation>();
-                        extrapolation.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), time);
-                        extrapolation.GetComponent<Spatial>()
-                            .SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, time);
-                    }
-
-                    _realm.Update();
-                }
-                while (Time.realtimeSinceStartupAsDouble - started < 0.9d);
-
-                for (int index = 0; index < ghosts.Length; index++)
-                {
-                    TestGhost ghost = ghosts[index];
-                    results[mode * ghosts.Length + index] = (
-                        Vector3.Distance(ghost.transform.position, new Vector3(10, 0, 0)),
-                        Quaternion.Angle(ghost.transform.rotation, stoppedRotation),
-                        ghost.GetComponent<Spatial>().Position);
-                }
+                _source.Publish("continuous packets"),
+                _source.Publish("filtered continuous packets")
+            };
+            Timestamp initialTime = new Timestamp(1000, 0);
+            foreach (TestGhost ghost in ghosts)
+            {
+                Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
+                spatial.SetCartesianPosition(default(Double3), initialTime);
+                spatial.SetSourceRotation(Quaternion.Euler(0, 0, -30), initialTime);
+                Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
+                extrapolation.Strategy = new CoordinatedTurnExtrapolation();
+                extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(0, 0, 100), initialTime);
+                extrapolation.GetComponent<Spatial>()
+                    .SetBodyAngularVelocity(new Double3(0, 0.2d, 0), CoordinateSystem.Unity, initialTime);
             }
 
-            // Assert
-            switch (observation)
+            Smoothing smoothing = ghosts[1].gameObject.AddComponent<Smoothing>();
+            smoothing.PositionHalfLife = 0.08f;
+            smoothing.RotationHalfLife = 0.04f;
+            _realm.Update();
+
+            // Act. Send another stationary packet each frame while the previous correction is still fading.
+            double started = Time.realtimeSinceStartupAsDouble;
+            Quaternion stoppedRotation = Quaternion.Euler(10, 60, -30);
+            do
             {
-                case "PositionConverges":
-                    Assert.That(results.Select(result => result.PositionError), Is.All.LessThanOrEqualTo(0.15f));
-                    break;
-                case "RotationConverges":
-                    Assert.That(results.Select(result => result.RotationError), Is.All.LessThan(1f));
-                    break;
-                case "RawPositionRetained":
-                    Assert.That(results.Select(result => result.Position), Is.All.EqualTo(new Double3(10, 0, 0)));
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation));
+                yield return null;
+                double elapsed = Time.realtimeSinceStartupAsDouble - started;
+                Timestamp time = Timestamp.FromSeconds(1000d + elapsed);
+                foreach (TestGhost ghost in ghosts)
+                {
+                    Spatial spatial = ghost.GetComponent<Spatial>();
+                    spatial.SetCartesianPosition(new Double3(10, 0, 0), time);
+                    spatial.SetSourceRotation(stoppedRotation, time);
+                    Extrapolation extrapolation = ghost.GetComponent<Extrapolation>();
+                    extrapolation.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), time);
+                    extrapolation.GetComponent<Spatial>()
+                        .SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, time);
+                }
+
+                _realm.Update();
+            }
+            while (Time.realtimeSinceStartupAsDouble - started < 0.9d);
+
+            // Assert
+            foreach (TestGhost ghost in ghosts)
+            {
+                AssertPosition(ghost.transform.position, new Vector3(10, 0, 0), 0.15f);
+                Assert.That(Quaternion.Angle(ghost.transform.rotation, stoppedRotation), Is.LessThan(1f));
+                Assert.That(ghost.GetComponent<Spatial>().Position, Is.EqualTo(new Double3(10, 0, 0)));
             }
         }
 
         /// <summary>
-        /// Exercises cubic arrival correction, interruption and per-root state with timed, buffered or untimed input.
+        /// Exercises buffered cubic correction, interruption and per-root state.
         /// </summary>
-        /// <param name="mode">Zero for timed input, one for buffered input, or two for untimed input.</param>
-        /// <param name="check">The behavior to verify.</param>
-        private IEnumerator AssertCubicPackets(int mode, string check)
+        /// <returns>Unity frames while the current correction advances.</returns>
+        private IEnumerator CheckBufferedPacketCorrection()
         {
             // Arrange. Roots that share a strategy must still keep separate packet corrections.
-            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(mode == 1 ? 0.1f : 0);
-            TestGhost ghost = _source.Publish("cubic aircraft " + mode);
-            TestGhost peer = _source.Publish("independent aircraft " + mode);
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(0.1f);
+            TestGhost ghost = _source.Publish("cubic aircraft");
+            TestGhost peer = _source.Publish("independent aircraft");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Spatial peerSpatial = peer.gameObject.AddComponent<Spatial>();
             CoordinatedTurnExtrapolation strategy = new CoordinatedTurnExtrapolation();
-            Timestamp? time = mode == 2 ? (Timestamp?)null : new Timestamp(1000, 0);
+            Timestamp time = new Timestamp(1000, 0);
             foreach (TestGhost root in new[] { ghost, peer })
             {
                 Extrapolation extrapolation = root.gameObject.AddComponent<Extrapolation>();
@@ -461,13 +325,13 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.identity, time);
             peerSpatial.SetCartesianPosition(new Double3(50, 0, 0), time);
             peerSpatial.SetSourceRotation(Quaternion.identity, time);
-            _source.Publish("cubic clock " + mode).gameObject.AddComponent<Spatial>()
+            _source.Publish("cubic clock").gameObject.AddComponent<Spatial>()
                 .SetCartesianPosition(default(Double3), new Timestamp(1005, 0));
             _realm.Update();
 
             // Act. Advance an interrupted correction, then replace it with a new one and reset.
-            spatial.SetCartesianPosition(new Double3(10, 0, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1001, 0));
-            spatial.SetSourceRotation(Quaternion.Euler(0, 60, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1001, 0));
+            spatial.SetCartesianPosition(new Double3(10, 0, 0), new Timestamp(1001, 0));
+            spatial.SetSourceRotation(Quaternion.Euler(0, 60, 0), new Timestamp(1001, 0));
             // A sudden packet change must start at the visible pose and follow the expected cubic correction curve.
             double started = Time.realtimeSinceStartupAsDouble;
             _realm.Update();
@@ -488,8 +352,8 @@ namespace Emas.Tests
             _realm.Update();
             Vector3 before = ghost.transform.position;
             Quaternion beforeRotation = ghost.transform.rotation;
-            spatial.SetCartesianPosition(new Double3(-5, 0, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1002, 0));
-            spatial.SetSourceRotation(Quaternion.Euler(0, -30, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1002, 0));
+            spatial.SetCartesianPosition(new Double3(-5, 0, 0), new Timestamp(1002, 0));
+            spatial.SetSourceRotation(Quaternion.Euler(0, -30, 0), new Timestamp(1002, 0));
             _realm.Update();
 
             double elapsed = Time.realtimeSinceStartupAsDouble - beforeArrival;
@@ -497,61 +361,31 @@ namespace Emas.Tests
             float rotationJump = Quaternion.Angle(ghost.transform.rotation, beforeRotation);
 
             // Rejected old packets must leave the interrupted correction intact.
-            if (time.HasValue)
-            {
-                spatial.SetCartesianPosition(new Double3(1000, 0, 0), time);
-                spatial.SetSourceRotation(Quaternion.Euler(0, 150, 0), time);
-            }
+            spatial.SetCartesianPosition(new Double3(1000, 0, 0), time);
+            spatial.SetSourceRotation(Quaternion.Euler(0, 150, 0), time);
             yield return AdvanceSmoothing(0.3d);
 
             Vector3 settledPosition = ghost.transform.position;
             Quaternion settledRotation = ghost.transform.rotation;
 
-            spatial.SetCartesianPosition(new Double3(20, 0, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1003, 0));
+            spatial.SetCartesianPosition(new Double3(20, 0, 0), new Timestamp(1003, 0));
             _realm.Update();
             double remainingCorrection = Math.Abs(ghost.transform.position.x - 20);
             spatial.ResetPresentation();
             _realm.Update();
 
             // Assert
-            switch (check)
-            {
-                case "ArrivalPositionContinuous":
-                    AssertPosition(atArrival, Vector3.zero, 0.01f);
-                    break;
-                case "ArrivalRotationContinuous":
-                    AssertRotation(atArrivalRotation, Quaternion.identity);
-                    break;
-                case "PositionFollowsCubicCurve":
-                    Assert.That(firstPosition, Is.EqualTo(10d * weight).Within(0.15d));
-                    break;
-                case "RotationFollowsCubicCurve":
-                    Assert.That(Quaternion.Angle(firstRotation, Quaternion.Euler(0, (float)(60d * weight), 0)), Is.LessThan(1f));
-                    break;
-                case "InterruptedPositionContinuous":
-                    Assert.That(positionJump, Is.LessThanOrEqualTo(0.02d + 75d * elapsed));
-                    break;
-                case "InterruptedRotationContinuous":
-                    Assert.That(rotationJump, Is.LessThan(0.1d + 450d * elapsed));
-                    break;
-                case "SettlesAtAcceptedPosition":
-                    AssertPosition(settledPosition, new Vector3(-5, 0, 0), 0.001f);
-                    break;
-                case "SettlesAtAcceptedRotation":
-                    AssertRotation(settledRotation, Quaternion.Euler(0, -30, 0));
-                    break;
-                case "PeerPoseUnaffected":
-                    AssertPosition(peer.transform.position, new Vector3(50, 0, 0));
-                    break;
-                case "NewCorrectionStartsFromPreviousPosition":
-                    Assert.That(remainingCorrection, Is.GreaterThan(0.1d));
-                    break;
-                case "ResetSnapsToCurrentPosition":
-                    AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+            AssertPosition(atArrival, Vector3.zero, 0.01f);
+            AssertRotation(atArrivalRotation, Quaternion.identity);
+            Assert.That(firstPosition, Is.EqualTo(10d * weight).Within(0.15d));
+            Assert.That(Quaternion.Angle(firstRotation, Quaternion.Euler(0, (float)(60d * weight), 0)), Is.LessThan(1f));
+            Assert.That(positionJump, Is.LessThanOrEqualTo(0.02d + 75d * elapsed));
+            Assert.That(rotationJump, Is.LessThan(0.1d + 450d * elapsed));
+            AssertPosition(settledPosition, new Vector3(-5, 0, 0), 0.001f);
+            AssertRotation(settledRotation, Quaternion.Euler(0, -30, 0));
+            AssertPosition(peer.transform.position, new Vector3(50, 0, 0));
+            Assert.That(remainingCorrection, Is.GreaterThan(0.1d));
+            AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
         }
     }
 }

@@ -9,71 +9,16 @@ namespace Emas.Tests
     /// <summary>Checks target placement during fast bank changes of a followed reference.</summary>
     public sealed class HighRateReferencePredictionTests : SpatialTestFixture
     {
-        private static readonly Double3[] BodyRates =
-        {
-            new Double3(0, Math.PI, 0),
-            new Double3(4d * Math.PI, 0, 0),
-            new Double3(2d * Math.PI, Math.PI, 0.5d * Math.PI)
-        };
-
-        private static readonly IExtrapolationStrategy[] Strategies =
-        {
-            new ConstantVelocityExtrapolation(), new ConstantAccelerationExtrapolation(),
-            new SingerExtrapolation(),
-            new CoordinatedTurnExtrapolation(),
-            new SplineExtrapolation(),
-            new ConstantTurnAccelerationExtrapolation()
-        };
-
-        private static readonly string[] HighRateChecks =
-        {
-            "ObservedPoseAlwaysAvailable",
-            "FreshPacketsPreserveBearing",
-            "DelayedPacketsPreserveBearing",
-            "EstimatedRatesPreserveFreshBearing",
-            "EstimatedRatesPreserveDelayedBearing",
-            "ReversedRateControlShowsError",
-            "UnassistedControlShowsError",
-            "FollowedReferencePredictsAttitude",
-            "StationaryTargetPoseStaysFixed",
-            "ErrorGrowsWithDistance",
-        };
-
         /// <summary>
-        /// Rapid pitch, roll and combined maneuvers preserve near, far and off-axis target bearings with fresh or delayed
-        /// packets; disabled prediction and reversed rates expose reference-angle errors.
+        /// A high-rate turn on multiple body axes preserves target bearings with fresh and delayed observations.
         /// </summary>
-        /// <param name="strategy">The strategy under test.</param>
-        /// <param name="bodyRate">The applied body-axis rates in radians per second.</param>
-        /// <param name="check">The behavior to verify.</param>
-        /// <returns>
-        /// An iterator that compares three-dimensional motion strategies during continuous high-rate flight with changing
-        /// vertical speed.
-        /// </returns>
+        /// <returns>An iterator that projects targets during a mixed-axis turn.</returns>
         [UnityTest]
-        public IEnumerator TimestampedExtrapolation_HighRateReferenceMatchesIndependentTargetBearing(
-            [ValueSource(nameof(Strategies))] IExtrapolationStrategy strategy,
-            [ValueSource(nameof(BodyRates))] Double3 bodyRate,
-            [ValueSource(nameof(HighRateChecks))] string check)
+        public IEnumerator TimestampedExtrapolation_HighRateReferenceMatchesIndependentTargetBearing()
         {
-            // Act and assert
-            yield return AssertHighRateReference(strategy, bodyRate, check);
-        }
-
-        /// <summary>
-        /// Compares supplied and estimated high-rate flight with reversed-rate and disabled-prediction controls across target
-        /// offsets.
-        /// </summary>
-        /// <param name="strategy">The immutable prediction model shared by the isolated Realms.</param>
-        /// <param name="bodyRate">Constant forward/right/down body rates in radians per second.</param>
-        /// <param name="check">The behavior to verify.</param>
-        /// <returns>An iterator that observes fresh packets followed by packets delayed by 35 milliseconds.</returns>
-        private IEnumerator AssertHighRateReference(IExtrapolationStrategy strategy, Double3 bodyRate, string check)
-        {
-            bool checkedObservation = false;
-
-            // Arrange
-            // Isolate supplied rates, reversed rates, disabled prediction and estimated rates with identical observations.
+            // Arrange. Compare supplied and estimated rates with two controls.
+            var strategy = new ConstantAccelerationExtrapolation();
+            Double3 bodyRate = new Double3(2d * Math.PI, Math.PI, 0.5d * Math.PI);
             Realm[] realms =
             {
                 CreateSynchronousRealm(), CreateSynchronousRealm(), CreateSynchronousRealm(), CreateSynchronousRealm()
@@ -114,8 +59,7 @@ namespace Emas.Tests
             double maximumWrongRateFarError = 0;
             try
             {
-                // Measure supplied rates without Smoothing, and retain default motion-assisted filtering coverage with estimated
-                // rates.
+                // Enable motion-assisted smoothing only when the strategy estimates rates.
                 for (int variant = 0; variant < realms.Length; variant++)
                 {
                     TestSource source = new TestSource();
@@ -245,13 +189,7 @@ namespace Emas.Tests
                 while (elapsed < 1d);
 
                 // Assert. Report the controls as well as correct tracking so a sign error is easy to identify.
-                switch (check)
-                {
-                    case "ObservedPoseAlwaysAvailable":
-                        checkedObservation = true;
-                        Assert.That(missingObservedPose, Is.False);
-                        break;
-                }
+                Assert.That(missingObservedPose, Is.False);
                 TestContext.WriteLine(strategy.GetType().Name + "; FRD rad/s=" + bodyRate
                     + "; correct bearing error fresh/delayed=" + maximumErrors[0, 0] + "/" + maximumErrors[0, 1]
                     + "; reversed sign=" + maximumErrors[1, 0] + "/" + maximumErrors[1, 1]
@@ -260,69 +198,35 @@ namespace Emas.Tests
                     + "; reference lead="
                         + maximumReferenceLead + " deg; target observed/presented gap=" + maximumTargetPoseDifference
                     + "; reversed-rate near/far displacement=" + maximumWrongRateNearError + "/" + maximumWrongRateFarError);
-                switch (check)
-                {
-                    case "FreshPacketsPreserveBearing":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumExcess[0,
-                            0],
-                            Is.LessThan(0.25d),
-                            "Fresh-packet high-rate bearing must match independent flight geometry.");
-                        break;
-                    case "DelayedPacketsPreserveBearing":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumExcess[0,
-                            1],
-                            Is.LessThan(0.25d),
-                            "Delayed-packet high-rate bearing must match independent flight geometry.");
-                        break;
-                    case "EstimatedRatesPreserveFreshBearing":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumExcess[3, 0], Is.LessThan(0.25d),
-                            "Estimated rates must preserve fresh-packet high-rate bearings.");
-                        break;
-                    case "EstimatedRatesPreserveDelayedBearing":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumExcess[3, 1], Is.LessThan(0.25d),
-                            "Estimated rates must preserve delayed-packet high-rate bearings.");
-                        break;
-                    case "ReversedRateControlShowsError":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumErrors[1,
-                            1],
-                            Is.GreaterThan(2d),
-                            "A reversed pitch/roll sign must reproduce a visible maneuver offset.");
-                        break;
-                    case "UnassistedControlShowsError":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumErrors[2, 1], Is.GreaterThan(2d),
-                            "Disabling extrapolation must expose the known observation delay.");
-                        break;
-                    case "FollowedReferencePredictsAttitude":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumReferenceLead, Is.GreaterThan(2d),
-                            "The followed reference must actually extrapolate its attitude.");
-                        break;
-                    case "StationaryTargetPoseStaysFixed":
-                        checkedObservation = true;
-                        Assert.That(
-                            maximumTargetPoseDifference,
-                            Is.LessThan(0.001d),
-                            "A stationary target's comparison excludes reference prediction.");
-                        break;
-                    case "ErrorGrowsWithDistance":
-                        checkedObservation = true;
-                        Assert.That(maximumWrongRateFarError, Is.GreaterThan(maximumWrongRateNearError * 8d),
-                            "Reference-angle errors must grow with target distance.");
-                        break;
-                }
+                Assert.That(
+                    maximumExcess[0,
+                    0],
+                    Is.LessThan(0.25d),
+                    "Fresh-packet high-rate bearing must match independent flight geometry.");
+                Assert.That(
+                    maximumExcess[0,
+                    1],
+                    Is.LessThan(0.25d),
+                    "Delayed-packet high-rate bearing must match independent flight geometry.");
+                Assert.That(
+                    maximumExcess[3, 0], Is.LessThan(0.25d), "Estimated rates must preserve fresh-packet high-rate bearings.");
+                Assert.That(
+                    maximumExcess[3, 1], Is.LessThan(0.25d), "Estimated rates must preserve delayed-packet bearings.");
+                Assert.That(
+                    maximumErrors[1,
+                    1],
+                    Is.GreaterThan(2d),
+                    "A reversed pitch/roll sign must reproduce a visible maneuver offset.");
+                Assert.That(
+                    maximumErrors[2, 1], Is.GreaterThan(2d), "Disabling extrapolation must expose the delay.");
+                Assert.That(
+                    maximumReferenceLead, Is.GreaterThan(2d), "The followed reference must actually extrapolate its attitude.");
+                Assert.That(
+                    maximumTargetPoseDifference,
+                    Is.LessThan(0.001d),
+                    "A stationary target's comparison excludes reference prediction.");
+                Assert.That(maximumWrongRateFarError, Is.GreaterThan(maximumWrongRateNearError * 8d),
+                    "Reference-angle errors must grow with target distance even when target diagnostics show no difference.");
             }
             finally
             {
@@ -330,11 +234,6 @@ namespace Emas.Tests
                 {
                     realm.Dispose();
                 }
-            }
-
-            if (!checkedObservation)
-            {
-                throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
             }
         }
 

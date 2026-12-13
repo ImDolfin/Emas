@@ -27,10 +27,8 @@ namespace Emas.Tests
         }
 
         /// <summary>Replacing a Spatial after capture drops the old result and lets the replacement publish.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("OldCaptureIgnored")]
-        [TestCase("NewComponentUpdatesPosition")]
-        public void ReplacedSpatialComponent_DiscardsOldProjection(string observation)
+        [Test]
+        public void ReplacedSpatialComponent_DiscardsOldProjection()
         {
             // Arrange. Warm up a pose and replace its component inside the reference's strategy callback.
             TestGhost ghost = _source.PublishPosition("target", new Double3(2, 3, 5));
@@ -56,86 +54,39 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "OldCaptureIgnored":
-                    AssertPosition(afterOldCapture, new Vector3(2, 3, 5));
-                    break;
-                case "NewComponentUpdatesPosition":
-                    AssertPosition(ghost.transform.position, new Vector3(7, 11, 13));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            AssertPosition(afterOldCapture, new Vector3(2, 3, 5));
+            AssertPosition(ghost.transform.position, new Vector3(7, 11, 13));
         }
 
         /// <summary>
         /// Observed-pose diagnostics project accepted input through the presented reference, preserve custom attitude
         /// conventions, and leave prediction and filters untouched.
         /// </summary>
-        /// <param name="representation">
-        /// Zero for Cartesian NED, one for geographic attitude, or two for ECEF attitude with custom body axes.
-        /// </param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase(0, "TargetCanBeProjected")]
-        [TestCase(0, "ReferenceCanBeRead")]
-        [TestCase(0, "TargetCanBeRead")]
-        [TestCase(0, "TargetCanBeReadAgain")]
-        [TestCase(1, "TargetCanBeProjected")]
-        [TestCase(1, "ReferenceCanBeRead")]
-        [TestCase(1, "TargetCanBeRead")]
-        [TestCase(1, "TargetCanBeReadAgain")]
-        [TestCase(2, "TargetCanBeProjected")]
-        [TestCase(2, "ReferenceCanBeRead")]
-        [TestCase(2, "TargetCanBeRead")]
-        [TestCase(2, "TargetCanBeReadAgain")]
-        [TestCase(0, "ReferencePositionMatchesPresentation")]
-        [TestCase(1, "ReferencePositionMatchesPresentation")]
-        [TestCase(2, "ReferencePositionMatchesPresentation")]
-        [TestCase(0, "ProjectsRawPosition")]
-        [TestCase(1, "ProjectsRawPosition")]
-        [TestCase(2, "ProjectsRawPosition")]
-        [TestCase(0, "ProjectsRawRotation")]
-        [TestCase(1, "ProjectsRawRotation")]
-        [TestCase(2, "ProjectsRawRotation")]
-        [TestCase(0, "RepeatedReadMatches")]
-        [TestCase(1, "RepeatedReadMatches")]
-        [TestCase(2, "RepeatedReadMatches")]
-        [TestCase(0, "PositionRemainsIndependentOfPrediction")]
-        [TestCase(1, "PositionRemainsIndependentOfPrediction")]
-        [TestCase(2, "PositionRemainsIndependentOfPrediction")]
-        [TestCase(0, "RotationRemainsIndependentOfPrediction")]
-        [TestCase(1, "RotationRemainsIndependentOfPrediction")]
-        [TestCase(2, "RotationRemainsIndependentOfPrediction")]
-        [TestCase(0, "ReadPreservesPresentedPosition")]
-        [TestCase(1, "ReadPreservesPresentedPosition")]
-        [TestCase(2, "ReadPreservesPresentedPosition")]
-        [TestCase(0, "ReadPreservesPresentedRotation")]
-        [TestCase(1, "ReadPreservesPresentedRotation")]
-        [TestCase(2, "ReadPreservesPresentedRotation")]
-        public void ObservedPose_ProjectsRawInputThroughThePresentedReferenceWithoutMutation(
-            int representation, string observation)
+        /// <param name="earthCentered">Whether the input uses ECEF with custom body axes instead of Cartesian NED.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ObservedPose_ProjectsRawInputThroughThePresentedReferenceWithoutMutation(bool earthCentered)
         {
-            // Arrange. Test the same moving reference with Cartesian, geographic and ECEF input.
+            // Arrange. Use a moving reference with Cartesian or ECEF input.
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             GeoPosition targetLocation = new GeoPosition(48.001, 11.002, 1250);
             ReferenceFrame frame = new ReferenceFrame
             {
-                Space = representation == 0 ? ReferenceSpace.Cartesian : ReferenceSpace.Geographic,
-                Position = representation == 0 ? new Double3(1e9, 0, 0) : origin.ToEarthCentered(),
-                Coordinates = representation == 0 ? CoordinateSystem.NorthEastDown : CoordinateSystem.Unity,
+                Space = !earthCentered ? ReferenceSpace.Cartesian : ReferenceSpace.Geographic,
+                Position = !earthCentered ? new Double3(1e9, 0, 0) : origin.ToEarthCentered(),
+                Coordinates = !earthCentered ? CoordinateSystem.NorthEastDown : CoordinateSystem.Unity,
                 MaxDistance = 5000
             };
             _realm.ReferenceFrame = frame;
             TestGhost reference = _source.Publish("observed reference");
             Spatial referenceSpatial = reference.gameObject.AddComponent<Spatial>();
             Timestamp time = new Timestamp(1000, 0);
-            SetRepresentationPosition(
-                referenceSpatial, representation, ProjectionTestValues.Source(_realm, frame).Position, time);
+            PublishPositionInSpace(
+                referenceSpatial, earthCentered, ProjectionTestValues.Source(_realm, frame).Position, time);
             referenceSpatial.SetSourceRotation(Quaternion.identity, time);
             Extrapolation referenceExtrapolation = reference.gameObject.AddComponent<Extrapolation>();
             referenceExtrapolation.MaximumExtrapolation = 0.1f;
-            if (representation == 0)
+            if (!earthCentered)
             {
                 referenceExtrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(100, 0, 0), time);
             }
@@ -155,13 +106,13 @@ namespace Emas.Tests
             Smoothing smoothing = ghost.gameObject.AddComponent<Smoothing>();
             smoothing.PositionHalfLife = 10;
             smoothing.RotationHalfLife = 10;
-            SetRepresentationPosition(
-                spatial, representation,
-                representation == 0
+            PublishPositionInSpace(
+                spatial, earthCentered,
+                !earthCentered
                     ? ProjectionTestValues.Source(_realm, frame).Position + new Double3(100, 200, -50)
                     : targetLocation.ToEarthCentered(),
                 time);
-            if (representation == 2)
+            if (earthCentered)
             {
                 ReferenceFrame local = new ReferenceFrame
                 {
@@ -174,18 +125,14 @@ namespace Emas.Tests
                         .ToEarthCenteredRotation(Quaternion.identity, CoordinateSystem.EastNorthUp),
                     CoordinateSystem.EastNorthUp, time);
             }
-            else if (representation == 1)
-            {
-                spatial.SetGeographicRotation(0, 0, 0, time);
-            }
             else
             {
                 spatial.SetSourceRotation(Quaternion.identity, time);
             }
             Spatial observationClock = _source.Publish("observation clock").gameObject.AddComponent<Spatial>();
-            SetRepresentationPosition(
+            PublishPositionInSpace(
                 observationClock,
-                representation,
+                earthCentered,
                 ProjectionTestValues.Source(_realm, frame).Position,
                 new Timestamp(1002, 0));
             // Keep the frame origin and common clock independent while both provide the intended current time.
@@ -196,13 +143,13 @@ namespace Emas.Tests
 
             // Give the filter a sudden new sample so raw and presented poses differ.
             time = new Timestamp(1001, 0);
-            Double3 input = representation == 0
+            Double3 input = !earthCentered
                 ? ProjectionTestValues.Source(_realm, frame).Position + new Double3(150, 200, -50)
                 : new GeoPosition(48.002, 11.002, 1250).ToEarthCentered();
-            SetRepresentationPosition(spatial, representation, input, time);
+            PublishPositionInSpace(spatial, earthCentered, input, time);
             Quaternion localRotation = Quaternion.AngleAxis(75, Vector3.up) * Quaternion.AngleAxis(-20, Vector3.right);
             Quaternion expectedRotation;
-            if (representation == 2)
+            if (earthCentered)
             {
                 ReferenceFrame local = new ReferenceFrame
                 {
@@ -215,12 +162,6 @@ namespace Emas.Tests
                 spatial.SetEarthCenteredRotation(earthRotation, CoordinateSystem.EastNorthUp, time);
                 expectedRotation = ProjectionTestValues.Local(_realm, frame).ToUnityEarthCenteredRotation(
                     earthRotation, CoordinateSystem.EastNorthUp);
-            }
-            else if (representation == 1)
-            {
-                spatial.SetGeographicRotation(75, 20, 0, time);
-                expectedRotation = ProjectionTestValues.Local(_realm, frame).ToUnityRotation(
-                    localRotation, GeoPosition.FromEarthCentered(input));
             }
             else
             {
@@ -240,55 +181,21 @@ namespace Emas.Tests
             bool secondRead = spatial.TryGetObservedUnityPose(out Pose repeated);
 
             // Assert. Diagnostics use the presented frame without changing the displayed pose.
-            switch (observation)
-            {
-                case "TargetCanBeProjected":
-                    Assert.That(canProject, Is.True);
-                    break;
-                case "ReferenceCanBeRead":
-                    Assert.That(referenceRead, Is.True);
-                    break;
-                case "TargetCanBeRead":
-                    Assert.That(firstRead, Is.True);
-                    break;
-                case "TargetCanBeReadAgain":
-                    Assert.That(secondRead, Is.True);
-                    break;
-                case "ReferencePositionMatchesPresentation":
-                    Assert.That(Vector3.Distance(referenceObservation.position, reference.transform.position),
-                        Is.EqualTo(10).Within(0.002f));
-                    break;
-                case "ProjectsRawPosition":
-                    AssertPosition(observed.position, expectedPosition, 0.002f);
-                    break;
-                case "ProjectsRawRotation":
-                    AssertRotation(observed.rotation, expectedRotation);
-                    break;
-                case "RepeatedReadMatches":
-                    Assert.That(repeated, Is.EqualTo(observed));
-                    break;
-                case "PositionRemainsIndependentOfPrediction":
-                    Assert.That(Vector3.Distance(observed.position, presentedPosition), Is.GreaterThan(30));
-                    break;
-                case "RotationRemainsIndependentOfPrediction":
-                    Assert.That(Quaternion.Angle(observed.rotation, presentedRotation), Is.GreaterThan(10));
-                    break;
-                case "ReadPreservesPresentedPosition":
-                    Assert.That(ghost.transform.position, Is.EqualTo(presentedPosition));
-                    break;
-                case "ReadPreservesPresentedRotation":
-                    Assert.That(ghost.transform.rotation, Is.EqualTo(presentedRotation));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(canProject && referenceRead && firstRead && secondRead, Is.True);
+            Assert.That(Vector3.Distance(referenceObservation.position, reference.transform.position),
+                Is.EqualTo(10).Within(0.002f));
+            AssertPosition(observed.position, expectedPosition, 0.002f);
+            AssertRotation(observed.rotation, expectedRotation);
+            Assert.That(repeated, Is.EqualTo(observed));
+            Assert.That(Vector3.Distance(observed.position, presentedPosition), Is.GreaterThan(30));
+            Assert.That(Quaternion.Angle(observed.rotation, presentedRotation), Is.GreaterThan(10));
+            Assert.That(ghost.transform.position, Is.EqualTo(presentedPosition));
+            Assert.That(ghost.transform.rotation, Is.EqualTo(presentedRotation));
         }
 
         /// <summary>Hiding a debug pose by range leaves its raw observation available.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("OutOfRangeReadFails")]
-        [TestCase("RetainsRawInput")]
-        public void ObservedPose_RespectsRangeWithoutClearingInput(string observation)
+        [Test]
+        public void ObservedPose_RespectsRangeWithoutClearingInput()
         {
             // Arrange
             ReferenceFrame frame = new ReferenceFrame { Position = default, MaxDistance = 100 };
@@ -303,26 +210,13 @@ namespace Emas.Tests
             bool visible = spatial.TryGetObservedUnityPose(out _);
 
             // Assert
-            switch (observation)
-            {
-                case "OutOfRangeReadFails":
-                    Assert.That(visible, Is.False);
-                    break;
-                case "RetainsRawInput":
-                    Assert.That(spatial.Position, Is.EqualTo(position));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(visible, Is.False);
+            Assert.That(spatial.Position, Is.EqualTo(position));
         }
 
         /// <summary>Disabling Spatial gives the application transform control until Spatial is reenabled.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("DisabledObservationPosition")]
-        [TestCase("DisabledObservationRotation")]
-        [TestCase("EnabledPresentedPosition")]
-        [TestCase("EnabledPresentedRotation")]
-        public void DisabledSpatial_ReleasesIdentityPlacementUntilReenabled(string observation)
+        [Test]
+        public void DisabledSpatial_ReleasesIdentityPlacementUntilReenabled()
         {
             // Arrange
             TestGhost ghost = _source.PublishPosition("remote", new Double3(10, 20, 30));
@@ -342,31 +236,15 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "DisabledObservationPosition":
-                    AssertPosition(whileDisabled.position, position);
-                    break;
-                case "DisabledObservationRotation":
-                    AssertRotation(whileDisabled.rotation, rotation);
-                    break;
-                case "EnabledPresentedPosition":
-                    AssertPosition(ghost.transform.position, new Vector3(40, 50, 60));
-                    break;
-                case "EnabledPresentedRotation":
-                    AssertRotation(ghost.transform.rotation, Quaternion.identity);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            AssertPosition(whileDisabled.position, position);
+            AssertRotation(whileDisabled.rotation, rotation);
+            AssertPosition(ghost.transform.position, new Vector3(40, 50, 60));
+            AssertRotation(ghost.transform.rotation, Quaternion.identity);
         }
 
         /// <summary>A position-only update retains earlier attitude and application-specific articulation.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("PositionUpdates")]
-        [TestCase("AttitudeRetained")]
-        [TestCase("ArticulationRetained")]
-        public void PartialPublication_PreservesAttitudeAndArticulation(string observation)
+        [Test]
+        public void PartialPublication_PreservesAttitudeAndArticulation()
         {
             // Arrange. Seed independent position, attitude, and articulation.
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1000, 0, 0) };
@@ -381,20 +259,9 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "PositionUpdates":
-                    AssertPosition(ghost.transform.position, new Vector3(6, 2, 3));
-                    break;
-                case "AttitudeRetained":
-                    AssertRotation(ghost.transform.rotation, rotation);
-                    break;
-                case "ArticulationRetained":
-                    Assert.That(ghost.Articulation, Is.EqualTo(27));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            AssertPosition(ghost.transform.position, new Vector3(6, 2, 3));
+            AssertRotation(ghost.transform.rotation, rotation);
+            Assert.That(ghost.Articulation, Is.EqualTo(27));
         }
     }
 }

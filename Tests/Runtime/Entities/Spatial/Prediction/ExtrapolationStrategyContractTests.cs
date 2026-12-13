@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -32,16 +31,8 @@ namespace Emas.Tests
         }
 
         /// <summary>Application strategies receive estimated rates unless the source supplies explicit motion.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("PredictsFromEstimatedVelocity")]
-        [TestCase("PredictsFromEstimatedAngularVelocity")]
-        [TestCase("SelectsLinearRateByAvailability")]
-        [TestCase("SelectsAngularRateByAvailability")]
-        [TestCase("EstimatedLinearRate")]
-        [TestCase("EstimatedAngularRate")]
-        [TestCase("SuppliedZeroVelocity")]
-        [TestCase("SuppliedZeroAngularVelocity")]
-        public void ExtrapolationStrategies_UseEstimatedRatesUntilTheSourceSuppliesMotion(string observation)
+        [Test]
+        public void ExtrapolationStrategies_UseEstimatedRatesUntilTheSourceSuppliesMotion()
         {
             // Arrange
             ReplaceRealmWithSimulatedClock();
@@ -88,54 +79,27 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "PredictsFromEstimatedVelocity":
-                    AssertPosition(estimatedPosition, new Vector3(8.4f, 0, 0), 0.001f);
-                    break;
-                case "PredictsFromEstimatedAngularVelocity":
-                    AssertRotation(estimatedRotation, Quaternion.Euler(0, 94.5f, 0));
-                    break;
-                case "SelectsLinearRateByAvailability":
-                    Assert.That(
-                        new[] { initialLinear.VelocityIsEstimated, suppliedLinear.VelocityIsEstimated,
-                            linear.VelocityIsEstimated },
-                        Is.EqualTo(new[] { true, false, true }));
-                    break;
-                case "SelectsAngularRateByAvailability":
-                    Assert.That(
-                        new[] { initialAngular.AngularVelocityIsEstimated, suppliedAngular.AngularVelocityIsEstimated,
-                            angular.AngularVelocityIsEstimated },
-                        Is.EqualTo(new[] { true, false, true }));
-                    break;
-                case "EstimatedLinearRate":
-                    Assert.That(initialLinear.Velocity, Is.EqualTo(new Double3(8, 0, 0)));
-                    break;
-                case "EstimatedAngularRate":
-                    Assert.That(initialAngular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
-                    break;
-                case "SuppliedZeroVelocity":
-                    Assert.That(suppliedLinear.Velocity, Is.EqualTo(default(Double3)));
-                    break;
-                case "SuppliedZeroAngularVelocity":
-                    Assert.That(suppliedAngular.AngularVelocity, Is.EqualTo(default(Double3)));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            AssertPosition(estimatedPosition, new Vector3(8.4f, 0, 0), 0.001f);
+            AssertRotation(estimatedRotation, Quaternion.Euler(0, 94.5f, 0));
+            Assert.That(
+                new[] { initialLinear.VelocityIsEstimated, suppliedLinear.VelocityIsEstimated, linear.VelocityIsEstimated },
+                Is.EqualTo(new[] { true, false, true }));
+            Assert.That(
+                new[] { initialAngular.AngularVelocityIsEstimated, suppliedAngular.AngularVelocityIsEstimated,
+                    angular.AngularVelocityIsEstimated },
+                Is.EqualTo(new[] { true, false, true }));
+            Assert.That(initialLinear.Velocity, Is.EqualTo(new Double3(8, 0, 0)));
+            Assert.That(initialAngular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
+            Assert.That(suppliedLinear.Velocity, Is.EqualTo(default(Double3)));
+            Assert.That(suppliedAngular.AngularVelocity, Is.EqualTo(default(Double3)));
         }
 
         /// <summary>
         /// One full-pose strategy call supplies prediction, packet correction, smoothing and live tuning for each eligible
         /// Ghost.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("LiveTuningUsesOneCall")]
-        [TestCase("OldStrategyNeverRuns")]
-        [TestCase("ReferenceUsesOneCall")]
-        [TestCase("PeerUsesOneCall")]
-        [TestCase("ChannelsReachSharedTime")]
-        public void ExtrapolationStrategies_RunOncePerGhostPerProjection(string observation)
+        [Test]
+        public void ExtrapolationStrategies_RunOncePerGhostPerProjection()
         {
             // Arrange
             Spatial spatial = _source.Publish("single prediction").gameObject.AddComponent<Spatial>();
@@ -186,29 +150,12 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "LiveTuningUsesOneCall":
-                    Assert.That(
-                        callsPerProjection,
-                        Is.All.EqualTo(1), "Each projection shares a result across channels and filters.");
-                    break;
-                case "OldStrategyNeverRuns":
-                    Assert.That(model.Calls, Is.Zero, "Live tuning must not call the old strategy again.");
-                    break;
-                case "ReferenceUsesOneCall":
-                    Assert.That(replacement.Calls, Is.EqualTo(1), "Reference capture and root placement must reuse one result.");
-                    break;
-                case "PeerUsesOneCall":
-                    Assert.That(peerModel.Calls, Is.EqualTo(1), "Peers get their own single result on the shared timeline.");
-                    break;
-                case "ChannelsReachSharedTime":
-                    Assert.That(replacement.Request.PositionSeconds - replacement.Request.RotationSeconds,
-                        Is.EqualTo(0.1d).Within(0.00001d), "Independent sample times must reach the same reference target.");
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(callsPerProjection, Is.All.EqualTo(1), "Each projection shares a result across channels and filters.");
+            Assert.That(model.Calls, Is.Zero, "Live tuning must not call the old strategy again.");
+            Assert.That(replacement.Calls, Is.EqualTo(1), "Reference capture and root placement must reuse one result.");
+            Assert.That(peerModel.Calls, Is.EqualTo(1), "Peers get their own single result on the shared timeline.");
+            Assert.That(replacement.Request.PositionSeconds - replacement.Request.RotationSeconds,
+                Is.EqualTo(0.1d).Within(0.00001d), "Independent sample times must reach the same reference target.");
 
         }
 
@@ -260,30 +207,8 @@ namespace Emas.Tests
         /// Application models receive the full pose and independently timed motion sampled at the channel being extrapolated,
         /// including unavailable future acceleration and coordinate metadata.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("Position")]
-        [TestCase("Rotation")]
-        [TestCase("PositionTime")]
-        [TestCase("RotationTime")]
-        [TestCase("LatestVelocityTime")]
-        [TestCase("LatestAccelerationTime")]
-        [TestCase("LatestAngularVelocityTime")]
-        [TestCase("VelocityIsSupplied")]
-        [TestCase("AngularVelocityIsSupplied")]
-        [TestCase("AngularVelocityIsBodyRelative")]
-        [TestCase("RotationSpace")]
-        [TestCase("PositionSpace")]
-        [TestCase("SourceCoordinates")]
-        [TestCase("EarthCenteredBodyAxesAbsent")]
-        [TestCase("PositionObservationTime")]
-        [TestCase("PositionVelocity")]
-        [TestCase("PositionAcceleration")]
-        [TestCase("PositionAngularVelocity")]
-        [TestCase("RotationObservationTime")]
-        [TestCase("RotationVelocity")]
-        [TestCase("RotationHasNoEarlierAcceleration")]
-        [TestCase("RotationAngularVelocity")]
-        public void ExtrapolationContext_AlignsAllMotionToEachPoseChannel(string observation)
+        [Test]
+        public void ExtrapolationContext_AlignsAllMotionToEachPoseChannel()
         {
             // Arrange. Give position and rotation different times, with motion samples before and after each.
             _realm.ReferenceFrame = new ReferenceFrame { Coordinates = CoordinateSystem.NorthEastDown };
@@ -317,81 +242,33 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            ExtrapolationContext[] channels = { linear, angular };
-            switch (observation)
+            foreach (ExtrapolationContext context in new[] { linear, angular })
             {
-                case "Position":
-                    Assert.That(channels.Select(channel => channel.Position), Is.All.EqualTo(position));
-                    break;
-                case "Rotation":
-                    Assert.That(channels.Select(channel => Quaternion.Angle(channel.Rotation.Value, rotation)),
-                        Is.All.LessThan(0.05f));
-                    break;
-                case "PositionTime":
-                    Assert.That(channels.Select(channel => channel.PositionTime), Is.All.EqualTo(positionTime));
-                    break;
-                case "RotationTime":
-                    Assert.That(channels.Select(channel => channel.RotationTime), Is.All.EqualTo(rotationTime));
-                    break;
-                case "LatestVelocityTime":
-                    Assert.That(channels.Select(channel => channel.LatestVelocityTime), Is.All.EqualTo(positionTime));
-                    break;
-                case "LatestAccelerationTime":
-                    Assert.That(channels.Select(channel => channel.LatestAccelerationTime), Is.All.EqualTo(positionTime));
-                    break;
-                case "LatestAngularVelocityTime":
-                    Assert.That(channels.Select(channel => channel.LatestAngularVelocityTime),
-                        Is.All.EqualTo(new Timestamp(1003, 0)));
-                    break;
-                case "VelocityIsSupplied":
-                    Assert.That(channels.Select(channel => channel.VelocityIsEstimated), Is.All.False);
-                    break;
-                case "AngularVelocityIsSupplied":
-                    Assert.That(channels.Select(channel => channel.AngularVelocityIsEstimated), Is.All.False);
-                    break;
-                case "AngularVelocityIsBodyRelative":
-                    Assert.That(channels.Select(channel => channel.AngularVelocityIsWorld), Is.All.False);
-                    break;
-                case "RotationSpace":
-                    Assert.That(channels.Select(channel => channel.RotationSpace), Is.All.EqualTo(RotationSpace.Source));
-                    break;
-                case "PositionSpace":
-                    Assert.That(channels.Select(channel => channel.Space), Is.All.EqualTo(ReferenceSpace.Cartesian));
-                    break;
-                case "SourceCoordinates":
-                    Assert.That(channels.Select(channel => channel.SourceCoordinates),
-                        Is.All.EqualTo(CoordinateSystem.NorthEastDown));
-                    break;
-                case "EarthCenteredBodyAxesAbsent":
-                    Assert.That(channels.Select(channel => channel.EarthCenteredBodyAxes), Is.All.Null);
-                    break;
-                case "PositionObservationTime":
-                    Assert.That(linear.ObservationTime, Is.EqualTo(positionTime));
-                    break;
-                case "PositionVelocity":
-                    Assert.That(linear.Velocity, Is.EqualTo(new Double3(12, 0, 0)));
-                    break;
-                case "PositionAcceleration":
-                    Assert.That(linear.Acceleration, Is.EqualTo(new Double3(4, 0, 0)));
-                    break;
-                case "PositionAngularVelocity":
-                    Assert.That(linear.AngularVelocity.Value.Y, Is.EqualTo(Math.PI * 0.75).Within(0.00001));
-                    break;
-                case "RotationObservationTime":
-                    Assert.That(angular.ObservationTime, Is.EqualTo(rotationTime));
-                    break;
-                case "RotationVelocity":
-                    Assert.That(angular.Velocity, Is.EqualTo(new Double3(10, 0, 0)));
-                    break;
-                case "RotationHasNoEarlierAcceleration":
-                    Assert.That(angular.Acceleration, Is.Null, "Later acceleration must not describe an older attitude.");
-                    break;
-                case "RotationAngularVelocity":
-                    Assert.That(angular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(observation));
+                Assert.That(context.Position, Is.EqualTo(position));
+                AssertRotation(context.Rotation.Value, rotation);
+                Assert.That(context.PositionTime, Is.EqualTo(positionTime));
+                Assert.That(context.RotationTime, Is.EqualTo(rotationTime));
+                Assert.That(context.LatestVelocityTime, Is.EqualTo(positionTime));
+                Assert.That(context.LatestAccelerationTime, Is.EqualTo(positionTime));
+                Assert.That(context.LatestAngularVelocityTime, Is.EqualTo(new Timestamp(1003, 0)));
+                Assert.That(context.VelocityIsEstimated, Is.False);
+                Assert.That(context.AngularVelocityIsEstimated, Is.False);
+                Assert.That(context.AngularVelocityIsWorld, Is.False);
+                Assert.That(context.RotationSpace, Is.EqualTo(RotationSpace.Source));
+                Assert.That(context.Space, Is.EqualTo(ReferenceSpace.Cartesian));
+                Assert.That(context.SourceCoordinates, Is.EqualTo(CoordinateSystem.NorthEastDown));
+                Assert.That(context.EarthCenteredBodyAxes, Is.Null);
             }
+
+            Assert.That(linear.ObservationTime, Is.EqualTo(positionTime));
+            Assert.That(linear.Velocity, Is.EqualTo(new Double3(12, 0, 0)));
+            Assert.That(linear.Acceleration, Is.EqualTo(new Double3(4, 0, 0)));
+            Assert.That(linear.AngularVelocity.Value.Y, Is.EqualTo(Math.PI * 0.75).Within(0.00001));
+            Assert.That(angular.ObservationTime, Is.EqualTo(rotationTime));
+            Assert.That(angular.Velocity, Is.EqualTo(new Double3(10, 0, 0)));
+            Assert.That(angular.Acceleration, Is.Null, "Later acceleration must not describe an older attitude.");
+            Assert.That(angular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
+
         }
 
         /// <summary>A custom strategy can predict attitude from linear motion without an angular rate.</summary>

@@ -9,31 +9,13 @@ namespace Emas.Tests
     /// <summary>Checks steady-turn reconstruction and presentation against sampled flight paths.</summary>
     public sealed class CoordinatedTurnTests : TurnPredictionTestFixture
     {
-        private static readonly string[] DefaultPacketCorrectionTracksThePredictedTrajectoryObservations =
-        {
-            "SamplesSteadyFrames",
-            "FollowsPredictedPosition",
-            "FollowsPredictedAttitude",
-        };
-
         /// <summary>
         /// Pose history recovers the current flight tangent. An SDK velocity overrides the estimate.
         /// </summary>
         /// <param name="suppliedRate">Whether the angular rate comes from the SDK or timestamped attitudes.</param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase(false, "UsesExplicitMotion")]
-        [TestCase(true, "UsesExplicitMotion")]
-        [TestCase(false, "RecoversEndpointVelocity")]
-        [TestCase(true, "RecoversEndpointVelocity")]
-        [TestCase(false, "PredictsAttitude")]
-        [TestCase(true, "PredictsAttitude")]
-        [TestCase(false, "StraightLineUsesCompatibleMotion")]
-        [TestCase(true, "StraightLineUsesCompatibleMotion")]
-        [TestCase(false, "RepeatedProjectionIsStable")]
-        [TestCase(true, "RepeatedProjectionIsStable")]
-        [TestCase(false, "RetainsPositionTime")]
-        [TestCase(true, "RetainsPositionTime")]
-        public void SteadyTurn_PositionHistoryRecoversEndpointVelocity(bool suppliedRate, string observation)
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SteadyTurn_PositionHistoryRecoversEndpointVelocity(bool suppliedRate)
         {
             // Arrange
             CoordinatedTurnExtrapolation model = new CoordinatedTurnExtrapolation();
@@ -81,43 +63,20 @@ namespace Emas.Tests
             double estimateError = Error(estimated, expected);
             double suppliedError = Error(supplied, expected);
             TestContext.WriteLine("Turn error: pose-derived=" + estimateError + " m; supplied=" + suppliedError + " m");
-            switch (observation)
-            {
-                case "UsesExplicitMotion":
-                    Assert.That(suppliedError, Is.LessThan(0.002d));
-                    break;
-                case "RecoversEndpointVelocity":
-                    Assert.That(estimateError, Is.LessThan(0.004d));
-                    break;
-                case "PredictsAttitude":
-                    Assert.That(
-                        Quaternion.Angle(estimated.transform.rotation, Attitude(initial, rate, 0.64d)),
-                        Is.LessThan(0.08f));
-                    break;
-                case "StraightLineUsesCompatibleMotion":
-                    Assert.That(
-                        Error(straight, Path(initial, rate, bodyVelocity, default(Double3), 0.24d)),
-                        Is.LessThan(0.002d));
-                    break;
-                case "RepeatedProjectionIsStable":
-                    Assert.That(Vector3.Distance(estimated.transform.position, firstPrediction), Is.LessThan(0.004f));
-                    break;
-                case "RetainsPositionTime":
-                    Assert.That(estimated.PositionTime, Is.EqualTo(Stamp(0.24d)));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(suppliedError, Is.LessThan(0.002d));
+            Assert.That(estimateError, Is.LessThan(0.004d));
+            Assert.That(Quaternion.Angle(estimated.transform.rotation, Attitude(initial, rate, 0.64d)), Is.LessThan(0.08f));
+            Assert.That(Error(straight, Path(initial, rate, bodyVelocity, default(Double3), 0.24d)), Is.LessThan(0.002d));
+
+            Assert.That(Vector3.Distance(estimated.transform.position, firstPrediction), Is.LessThan(0.004f));
+            Assert.That(estimated.PositionTime, Is.EqualTo(Stamp(0.24d)));
         }
 
         /// <summary>
         /// Cold batches and reset windows reconstruct velocity with supplied inertial acceleration, including explicit zero.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("UsesInertialAcceleration")]
-        [TestCase("TeleportDiscardsHistory")]
-        [TestCase("FreshMotionResumesPrediction")]
-        public void PositionHistory_UsesInertialAccelerationAndRestartsAfterTeleport(string observation)
+        [Test]
+        public void PositionHistory_UsesInertialAccelerationAndRestartsAfterTeleport()
         {
             // Arrange
             Realm.ReferenceFrame = new ReferenceFrame
@@ -164,33 +123,18 @@ namespace Emas.Tests
             Realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "UsesInertialAcceleration":
-                    Assert.That(approachError, Is.LessThan(0.004d));
-                    break;
-                case "TeleportDiscardsHistory":
-                    Assert.That(resetError, Is.LessThan(0.001d));
-                    break;
-                case "FreshMotionResumesPrediction":
-                    Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(approachError, Is.LessThan(0.004d));
+            Assert.That(resetError, Is.LessThan(0.001d));
+            Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
         }
 
         /// <summary>
         /// Default packet correction and optional smoothing retain steady-turn tracking at the shared predicted time.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator delivering a continuous timestamped aircraft stream.</returns>
         [UnityTest]
-        public IEnumerator ContinuousTurn_DefaultPacketCorrectionTracksThePredictedTrajectory(
-            [ValueSource(nameof(DefaultPacketCorrectionTracksThePredictedTrajectoryObservations))] string observation)
+        public IEnumerator ContinuousTurn_DefaultPacketCorrectionTracksThePredictedTrajectory()
         {
-            bool checkedObservation = false;
-
             // Arrange
             ReferenceFrame frame = Realm.ReferenceFrame;
             Double3 origin = frame.Position;
@@ -254,29 +198,11 @@ namespace Emas.Tests
             TestContext.WriteLine(
                 "Continuous turn: max position error=" + maxPositionError
                     + " m; max angular error=" + maxAngularError + " degrees");
-            if (observation == "SamplesSteadyFrames")
-            {
-                checkedObservation = true;
-                Assert.That(checkedFrames, Is.GreaterThan(2));
-            }
+            Assert.That(checkedFrames, Is.GreaterThan(2));
             // Allow the packet-correction transient and variable editor frame spacing,
             // while rejecting a delayed trajectory (15 m behind at this speed and lead).
-            switch (observation)
-            {
-                case "FollowsPredictedPosition":
-                    checkedObservation = true;
-                    Assert.That(maxPositionError, Is.LessThan(1d));
-                    break;
-                case "FollowsPredictedAttitude":
-                    checkedObservation = true;
-                    Assert.That(maxAngularError, Is.LessThan(0.2f));
-                    break;
-            }
-
-            if (!checkedObservation)
-            {
-                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(maxPositionError, Is.LessThan(1d));
+            Assert.That(maxAngularError, Is.LessThan(0.2f));
         }
     }
 }

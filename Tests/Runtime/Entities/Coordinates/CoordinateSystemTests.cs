@@ -23,28 +23,13 @@ namespace Emas.Tests
             };
 
             // Act. Attempt the invalid edit and project through the remaining mapping.
-            try
-            {
-                frame.Coordinates = default;
-            }
-            catch (ArgumentException)
-            {
-                // Project through the mapping that preceded the edit.
-            }
-
-            ProjectionTestValues.Manual(frame).TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position);
+            Assert.Throws<ArgumentException>(() => frame.Coordinates = default);
+            bool projected = ProjectionTestValues.Manual(frame)
+                .TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position);
 
             // Assert
+            Assert.That(projected, Is.True);
             Assert.That(position, Is.EqualTo(new Vector3(3, -5, 2)));
-        }
-
-        /// <summary>A frame rejects a default coordinate convention.</summary>
-        [Test]
-        public void Coordinates_RejectsDefaultConvention()
-        {
-            ReferenceFrame frame = new ReferenceFrame();
-
-            Assert.Throws<ArgumentException>(() => frame.Coordinates = default);
         }
 
         /// <summary>A custom coordinate system requires three different valid axes.</summary>

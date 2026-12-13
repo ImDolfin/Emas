@@ -10,11 +10,8 @@ namespace Emas.Tests
         /// <summary>
         /// Following a key waits for its first valid position and resolves a later source in the same update.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("DefersViewWithoutPosition")]
-        [TestCase("ProjectsPeerOnPositionUpdate")]
-        [TestCase("ManifestsViewOnPositionUpdate")]
-        public void FollowedGhost_WaitsForPositionThenResolvesDuringPublicationUpdate(string observation)
+        [Test]
+        public void FollowedGhost_WaitsForPositionThenResolvesDuringPublicationUpdate()
         {
             // Arrange. Publish another entity before the followed source has a position.
             RegisterView();
@@ -34,34 +31,16 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The pending view is fulfilled on that same update.
-            switch (observation)
-            {
-                case "DefersViewWithoutPosition":
-                    Assert.That(viewWasDeferred, Is.True);
-                    break;
-                case "ProjectsPeerOnPositionUpdate":
-                    AssertPosition(remote.transform.position, new Vector3(20, 0, 0));
-                    break;
-                case "ManifestsViewOnPositionUpdate":
-                    Assert.That(ActiveView(remote), Is.Not.Null);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(viewWasDeferred, Is.True);
+            AssertPosition(remote.transform.position, new Vector3(20, 0, 0));
+            Assert.That(ActiveView(remote), Is.Not.Null);
         }
 
         /// <summary>
         /// Loss freezes the cached reference pose; recreation of the same identity restores following.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("LossMarksReferenceUnavailable")]
-        [TestCase("HeldReferenceHasPosition")]
-        [TestCase("LossFreezesPeerPosition")]
-        [TestCase("LossFreezesPeerRotation")]
-        [TestCase("ReplacementHasNewIdentity")]
-        [TestCase("ReplacementRestoresReferenceAvailability")]
-        [TestCase("ReplacementReprojectsPeer")]
-        public void FollowedGhost_LossFreezesPoseAndIdentityRecreationReacquiresIt(string observation)
+        [Test]
+        public void FollowedGhost_LossFreezesPoseAndIdentityRecreationReacquiresIt()
         {
             // Arrange. Project a followed source and remote target before removing the source.
             ReferenceFrame frame = new ReferenceFrame
@@ -91,39 +70,18 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The held frame preserves placement until the replacement resolves.
-            switch (observation)
-            {
-                case "LossMarksReferenceUnavailable":
-                    Assert.That(held.IsAvailable, Is.False);
-                    break;
-                case "HeldReferenceHasPosition":
-                    Assert.That(held.HasPosition, Is.True);
-                    break;
-                case "LossFreezesPeerPosition":
-                    AssertPosition(positionDuringLoss, retainedPosition);
-                    break;
-                case "LossFreezesPeerRotation":
-                    AssertRotation(rotationDuringLoss, retainedRotation);
-                    break;
-                case "ReplacementHasNewIdentity":
-                    Assert.That(replacement, Is.Not.SameAs(reference));
-                    break;
-                case "ReplacementRestoresReferenceAvailability":
-                    Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
-                    break;
-                case "ReplacementReprojectsPeer":
-                    AssertPosition(remote.transform.position, frame.UnityPosition + new Vector3(0, 0, 18));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(held.IsAvailable, Is.False);
+            Assert.That(held.HasPosition, Is.True);
+            AssertPosition(positionDuringLoss, retainedPosition);
+            AssertRotation(rotationDuringLoss, retainedRotation);
+            Assert.That(replacement, Is.Not.SameAs(reference));
+            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.True);
+            AssertPosition(remote.transform.position, frame.UnityPosition + new Vector3(0, 0, 18));
         }
 
         /// <summary>Repeated reads of the same untimed attitude keep its original observation age.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("ReferenceBank")]
-        [TestCase("TargetBearing")]
-        public void UntimedExtrapolation_CachedReferenceAttitudeKeepsItsObservationAge(string observation)
+        [Test]
+        public void UntimedExtrapolation_CachedReferenceAttitudeKeepsItsObservationAge()
         {
             // Arrange. Use a held bank observation and a distant target.
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
@@ -151,17 +109,8 @@ namespace Emas.Tests
             }
 
             // Assert
-            switch (observation)
-            {
-                case "ReferenceBank":
-                    Assert.That(maximumBankError, Is.LessThan(0.1f));
-                    break;
-                case "TargetBearing":
-                    Assert.That(maximumBearingError, Is.LessThan(0.1f));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(maximumBankError, Is.LessThan(0.1f));
+            Assert.That(maximumBearingError, Is.LessThan(0.1f));
         }
 
         /// <summary>A changed untimed attitude resets age even for a tiny change or a new representation.</summary>

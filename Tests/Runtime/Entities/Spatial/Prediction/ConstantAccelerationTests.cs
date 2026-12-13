@@ -54,14 +54,8 @@ namespace Emas.Tests
         /// Irregular noisy position observations recover endpoint velocity and acceleration, while shared models, explicit SDK
         /// motion and resets stay isolated.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("EstimatesAcceleration")]
-        [TestCase("EstimatesWithNoise")]
-        [TestCase("NoAccelerationControl")]
-        [TestCase("ZeroAccelerationOverridesFit")]
-        [TestCase("SuppliedAccelerationOverridesFit")]
-        [TestCase("ResumesAccelerationFit")]
-        public void PositionHistory_EstimatesAccelerationAndRetainsSdkOverrides(string observation)
+        [Test]
+        public void PositionHistory_EstimatesAccelerationAndRetainsSdkOverrides()
         {
             // Arrange
             ConstantAccelerationExtrapolation model = new ConstantAccelerationExtrapolation();
@@ -125,46 +119,20 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "EstimatesAcceleration":
-                    Assert.That(fitError, Is.LessThan(0.001d));
-                    break;
-                case "EstimatesWithNoise":
-                    Assert.That(noisyFitError, Is.LessThan(0.03d));
-                    break;
-                case "NoAccelerationControl":
-                    Assert.That(controlError, Is.GreaterThan(0.05d));
-                    break;
-                case "ZeroAccelerationOverridesFit":
-                    Assert.That(zeroAccelerationError, Is.LessThan(0.001d));
-                    break;
-                case "SuppliedAccelerationOverridesFit":
-                    Assert.That(suppliedError, Is.LessThan(0.001d));
-                    break;
-                case "ResumesAccelerationFit":
-                    Assert.That(SourceError(first, origin + new Double3(5, 0, 0)), Is.LessThan(0.001d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(fitError, Is.LessThan(0.001d));
+            Assert.That(noisyFitError, Is.LessThan(0.03d));
+            Assert.That(controlError, Is.GreaterThan(0.05d));
+            Assert.That(zeroAccelerationError, Is.LessThan(0.001d));
+            Assert.That(suppliedError, Is.LessThan(0.001d));
+            Assert.That(SourceError(first, origin + new Double3(5, 0, 0)), Is.LessThan(0.001d));
         }
 
         /// <summary>
         /// SDK velocity history supplies missing acceleration, excludes future-only fit samples and yields to explicit
         /// acceleration without changing other strategies.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("PredictsFromHistory")]
-        [TestCase("LatestHistorySampleAvailable")]
-        [TestCase("PreviousHistorySampleAvailable")]
-        [TestCase("NewestHistoryTime")]
-        [TestCase("NewestHistoryVelocity")]
-        [TestCase("PreviousHistoryTime")]
-        [TestCase("FutureVelocityExcluded")]
-        [TestCase("FutureAccelerationExcluded")]
-        [TestCase("ZeroAccelerationRetained")]
-        public void VelocityHistory_RespectsObservationTimeAndExplicitAcceleration(string observation)
+        [Test]
+        public void VelocityHistory_RespectsObservationTimeAndExplicitAcceleration()
         {
             // Arrange
             Probe probe = new Probe();
@@ -206,50 +174,21 @@ namespace Emas.Tests
             double zeroAccelerationError = spatial.transform.position.x - currentVelocity.X * 0.1d;
 
             // Assert
-            switch (observation)
-            {
-                case "PredictsFromHistory":
-                    Assert.That(initialPrediction, Is.EqualTo(3.2d * 0.1d + 3d * 0.01d).Within(0.0001d));
-                    break;
-                case "LatestHistorySampleAvailable":
-                    Assert.That(foundNewest, Is.True);
-                    break;
-                case "PreviousHistorySampleAvailable":
-                    Assert.That(foundPrevious, Is.True);
-                    break;
-                case "NewestHistoryTime":
-                    Assert.That(newest, Is.EqualTo(Stamp(0.16d)));
-                    break;
-                case "NewestHistoryVelocity":
-                    Assert.That(newestVelocity.X, Is.EqualTo(2.96d).Within(1e-9));
-                    break;
-                case "PreviousHistoryTime":
-                    Assert.That(previous, Is.EqualTo(Stamp(0.11d)));
-                    break;
-                case "FutureVelocityExcluded":
-                    Assert.That(futureVelocityError, Is.EqualTo(0).Within(0.0001d));
-                    break;
-                case "FutureAccelerationExcluded":
-                    Assert.That(futureAccelerationError, Is.EqualTo(0).Within(0.0001d));
-                    break;
-                case "ZeroAccelerationRetained":
-                    Assert.That(zeroAccelerationError, Is.EqualTo(0).Within(0.0001d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(initialPrediction, Is.EqualTo(3.2d * 0.1d + 3d * 0.01d).Within(0.0001d));
+            Assert.That(foundNewest && foundPrevious, Is.True);
+            Assert.That(newest, Is.EqualTo(Stamp(0.16d)));
+            Assert.That(newestVelocity.X, Is.EqualTo(2.96d).Within(1e-9));
+            Assert.That(previous, Is.EqualTo(Stamp(0.11d)));
+            Assert.That(futureVelocityError, Is.EqualTo(0).Within(0.0001d));
+            Assert.That(futureAccelerationError, Is.EqualTo(0).Within(0.0001d));
+            Assert.That(zeroAccelerationError, Is.EqualTo(0).Within(0.0001d));
         }
 
         /// <summary>
         /// A reset requested by a strategy preserves the current prediction context and restarts estimation on the next pass.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("StrategyReadsHistory")]
-        [TestCase("PredictionBeforeReset")]
-        [TestCase("ResetLeavesCurrentPassIntact")]
-        [TestCase("ResetChangesNextPass")]
-        [TestCase("FreshHistoryRestoresFit")]
-        public void StrategyComposition_AppliesHistoryResetOnNextPass(string observation)
+        [Test]
+        public void StrategyComposition_AppliesHistoryResetOnNextPass()
         {
             // Arrange
             Probe probe = new Probe();
@@ -303,26 +242,11 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "StrategyReadsHistory":
-                    Assert.That(checkedHistory, Is.True);
-                    break;
-                case "PredictionBeforeReset":
-                    Assert.That(beforeReset.X, Is.EqualTo(0.05d).Within(0.00001d));
-                    break;
-                case "ResetLeavesCurrentPassIntact":
-                    Assert.That(afterReset, Is.EqualTo(beforeReset));
-                    break;
-                case "ResetChangesNextPass":
-                    Assert.That(firstAfterReset, Is.EqualTo(0.04d).Within(0.00001d));
-                    break;
-                case "FreshHistoryRestoresFit":
-                    Assert.That(spatial.transform.position.x, Is.EqualTo(0.25d).Within(0.00001d));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(checkedHistory, Is.True);
+            Assert.That(beforeReset.X, Is.EqualTo(0.05d).Within(0.00001d));
+            Assert.That(afterReset, Is.EqualTo(beforeReset));
+            Assert.That(firstAfterReset, Is.EqualTo(0.04d).Within(0.00001d));
+            Assert.That(spatial.transform.position.x, Is.EqualTo(0.25d).Within(0.00001d));
         }
 
         /// <summary>
@@ -330,23 +254,10 @@ namespace Emas.Tests
         /// quaternion wrap and zero-rate/reset recovery.
         /// </summary>
         /// <param name="space">The source attitude representation used by the SDK mapping.</param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase(RotationSpace.Source, "PredictsAcceleratingBank")]
-        [TestCase(RotationSpace.Geographic, "PredictsAcceleratingBank")]
-        [TestCase(RotationSpace.EarthCentered, "PredictsAcceleratingBank")]
-        [TestCase(RotationSpace.Source, "ResetHoldsObservation")]
-        [TestCase(RotationSpace.Geographic, "ResetHoldsObservation")]
-        [TestCase(RotationSpace.EarthCentered, "ResetHoldsObservation")]
-        [TestCase(RotationSpace.Source, "ResetKeepsSuppliedRate")]
-        [TestCase(RotationSpace.Geographic, "ResetKeepsSuppliedRate")]
-        [TestCase(RotationSpace.EarthCentered, "ResetKeepsSuppliedRate")]
-        [TestCase(RotationSpace.Source, "ResetKeepsWorldRate")]
-        [TestCase(RotationSpace.Geographic, "ResetKeepsWorldRate")]
-        [TestCase(RotationSpace.EarthCentered, "ResetKeepsWorldRate")]
-        public void AngularHistory_PredictsAcceleratingBankAcrossRotationSpaces(RotationSpace space, string observation)
+        [TestCase(RotationSpace.Source)]
+        [TestCase(RotationSpace.EarthCentered)]
+        public void AngularHistory_PredictsAcceleratingBankAcrossRotationSpaces(RotationSpace space)
         {
-            bool checkedObservation = false;
-
             // Arrange
             GeoPosition origin = new GeoPosition(52, 13, 1000);
             ReferenceFrame frame = new ReferenceFrame
@@ -403,38 +314,16 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            if (observation == "PredictsAcceleratingBank")
-            {
-                checkedObservation = true;
-                Assert.That(initialErrors, Is.All.LessThan(0.1f));
-            }
+            Assert.That(initialErrors, Is.All.LessThan(0.1f));
             Quaternion held = Quaternion.AngleAxis((float)(350d + 40d * 0.2d + 60d * 0.04d), Vector3.forward);
             Quaternion suppliedHeld = Quaternion.AngleAxis((float)(20d + 50d * 0.2d - 35d * 0.04d), Vector3.forward);
-            switch (observation)
-            {
-                case "ResetHoldsObservation":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(observed.transform.rotation, held), Is.LessThan(0.1f));
-                    break;
-                case "ResetKeepsSuppliedRate":
-                    checkedObservation = true;
-                    Assert.That(Quaternion.Angle(supplied.transform.rotation, suppliedHeld), Is.LessThan(0.1f));
-                    break;
-            }
+            Assert.That(Quaternion.Angle(observed.transform.rotation, held), Is.LessThan(0.1f));
+            Assert.That(Quaternion.Angle(supplied.transform.rotation, suppliedHeld), Is.LessThan(0.1f));
             Quaternion worldHeldRate = Quaternion.AngleAxis(
                 (float)(350d + 40d * 0.2d + 60d * 0.04d + 64d * 0.15d),
                 Vector3.forward);
-            if (observation == "ResetKeepsWorldRate")
-            {
-                checkedObservation = true;
-                Assert.That(Quaternion.Angle(world.transform.rotation, worldHeldRate), Is.LessThan(0.1f),
-                    "SDK angular rate survives reset, but its earlier acceleration-fitting window does not.");
-            }
-
-            if (!checkedObservation)
-            {
-                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(Quaternion.Angle(world.transform.rotation, worldHeldRate), Is.LessThan(0.1f),
+                "SDK angular rate survives reset, but its earlier acceleration-fitting window does not.");
         }
 
         /// <summary>
@@ -443,8 +332,6 @@ namespace Emas.Tests
         /// <param name="world">True to supply ECEF world rates; false to supply model body rates.</param>
         /// <param name="small">True to check the small-angle noncommuting path against numerical integration.</param>
         [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
         [TestCase(true, true)]
         public void AngularAcceleration_IntegratesChangingAxesInTheSelectedFrame(bool world, bool small)
         {

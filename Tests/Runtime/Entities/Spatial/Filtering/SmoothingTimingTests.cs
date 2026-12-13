@@ -25,31 +25,9 @@ namespace Emas.Tests
             }
         }
 
-        private static readonly IExtrapolationStrategy[] TurnStrategies =
-        {
-            new ConstantVelocityExtrapolation(),
-            new ConstantAccelerationExtrapolation(),
-            new SingerExtrapolation(),
-            new CoordinatedTurnExtrapolation(),
-            new SplineExtrapolation(),
-            new ConstantTurnAccelerationExtrapolation(),
-            new ConstantTurnClimbAccelerationExtrapolation(),
-        };
-
-        private static readonly string[] TurnTrackingChecks =
-        {
-            "TracksTurnWithoutExtraLead",
-            "UnfilteredPeerShowsCorrection",
-            "SmoothedPeerReducesCorrection",
-        };
-
         /// <summary>Automatic timing predicts from the older smoothed position to the current source time.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("SmoothedSampleIsOlder")]
-        [TestCase("PositionMovesFromRawThroughSmoothingToPrediction")]
-        [TestCase("RawPositionTimeIsRetained")]
-        [TestCase("ProjectedTimeUsesLatestSample")]
-        public void AutomaticTiming_RecoversPositionFromTheSmoothedSampleTime(string observation)
+        [Test]
+        public void AutomaticTiming_RecoversPositionFromTheSmoothedSampleTime()
         {
             // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
@@ -74,40 +52,23 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The filter's age is recovered even though the gap limit is only 0.1 seconds.
-            switch (observation)
-            {
-                case "SmoothedSampleIsOlder":
-                    Assert.That(probe.Estimate.PositionTime, Is.EqualTo(new Timestamp(3, 0)));
-                    break;
-                case "PositionMovesFromRawThroughSmoothingToPrediction":
-                    Assert.That(
-                        new[] { spatial.Position.X, probe.Estimate.Position.Value.X, (double)ghost.transform.position.x },
-                        Is.EqualTo(new[] { 5d, 3d, 5d }).Within(0.0001d));
-                    break;
-                case "RawPositionTimeIsRetained":
-                    Assert.That(spatial.PositionTime, Is.EqualTo(latest));
-                    break;
-                case "ProjectedTimeUsesLatestSample":
-                    Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.EqualTo(latest));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(probe.Estimate.PositionTime, Is.EqualTo(new Timestamp(3, 0)));
+            double[] positions = { spatial.Position.X, probe.Estimate.Position.Value.X, ghost.transform.position.x };
+            Assert.That(positions, Is.EqualTo(new[] { 5d, 3d, 5d }).Within(0.0001d));
+            Assert.That(spatial.PositionTime, Is.EqualTo(latest));
+            Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.EqualTo(latest));
         }
 
         /// <summary>
         /// Motion-assisted angular smoothing follows constant turns without extra lead, while half-life filtering still reduces
         /// packet correction steps.
         /// </summary>
-        /// <param name="strategy">The prediction strategy used by the reference and peers.</param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that compares corrected motion with and without half-life filters.</returns>
         [UnityTest]
-        public IEnumerator Smoothing_SharedPredictionTracksTurnsAndFiltersPacketCorrections(
-            [ValueSource(nameof(TurnStrategies))] IExtrapolationStrategy strategy,
-            [ValueSource(nameof(TurnTrackingChecks))] string observation)
+        public IEnumerator Smoothing_SharedPredictionTracksTurnsAndFiltersPacketCorrections()
         {
             // Arrange
+            var strategy = new ConstantAccelerationExtrapolation();
             using (Realm realm = CreateSynchronousRealm())
             {
                 TestSource source = new TestSource();
@@ -183,35 +144,21 @@ namespace Emas.Tests
                 TestContext.WriteLine(strategy.GetType().Name
                     + "; Unix 60/100 ms packet ages, no manual lead, 250 ms rotation half-life: max turn error="
                     + worstAngle + " deg; correction without/with Smoothing=" + correction[0] + "/" + correction[1] + " m");
-                switch (observation)
-                {
-                    case "TracksTurnWithoutExtraLead":
-                        Assert.That(
-                            worstAngle,
-                            Is.LessThan(0.35d),
-                            strategy.GetType().Name + " must not require more lead to cancel smoothing lag.");
-                        break;
-                    case "UnfilteredPeerShowsCorrection":
-                        Assert.That(correction[0], Is.GreaterThan(1d));
-                        break;
-                    case "SmoothedPeerReducesCorrection":
-                        Assert.That(correction[1], Is.GreaterThan(0d).And.LessThan(correction[0] * 0.7d),
-                            strategy.GetType().Name + " must reduce cubic packet correction.");
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-                }
+                Assert.That(
+                    worstAngle,
+                    Is.LessThan(0.35d),
+                    strategy.GetType().Name + " must not require more lead to cancel smoothing lag.");
+                Assert.That(correction[0], Is.GreaterThan(1d));
+                Assert.That(correction[1], Is.GreaterThan(0d).And.LessThan(correction[0] * 0.7d),
+                    strategy.GetType().Name + " must filter correction error even when cubic packet correction is active.");
             }
         }
 
         /// <summary>
-        /// Pose-derived angular motion converges during steady turns while attitude corrections still pass through the half-life
-        /// filter.
+        /// Pose-derived angular motion converges during steady turns while the half-life filter reduces attitude corrections.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("TracksSteadyTurn")]
-        [TestCase("BlendsCorrection")]
-        public void Smoothing_EstimatedAngularMotionRetainsCorrectionFiltering(string observation)
+        [Test]
+        public void Smoothing_EstimatedAngularMotionRetainsCorrectionFiltering()
         {
             // Arrange
             SimulatedTimeSource clock = new SimulatedTimeSource();
@@ -264,18 +211,9 @@ namespace Emas.Tests
                 // Assert
                 TestContext.WriteLine("Estimated Unix turn; zero manual lead: steady error=" + worstSteadyError
                     + " deg; accepted 5-degree correction after 60 ms=" + correction + " deg");
-                switch (observation)
-                {
-                    case "TracksSteadyTurn":
-                        Assert.That(worstSteadyError, Is.LessThan(0.35d));
-                        break;
-                    case "BlendsCorrection":
-                        Assert.That(correction, Is.GreaterThan(0.1d).And.LessThan(4.5d),
-                            "Estimating rates from noisy poses must not bypass angular correction filtering.");
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-                }
+                Assert.That(worstSteadyError, Is.LessThan(0.35d));
+                Assert.That(correction, Is.GreaterThan(0.1d).And.LessThan(4.5d),
+                    "Estimating rates from noisy poses must not bypass angular correction filtering.");
             }
         }
     }

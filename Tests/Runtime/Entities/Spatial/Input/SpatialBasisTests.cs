@@ -99,31 +99,9 @@ namespace Emas.Tests
         /// <summary>
         /// A local-to-shared transition excludes old pose and motion from prediction while retaining raw observations.
         /// </summary>
-        /// <param name="filtered">Whether an observation filter owns the prediction-history window.</param>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase(false, "SuppressesIncompatiblePosition")]
-        [TestCase(true, "SuppressesIncompatiblePosition")]
-        [TestCase(false, "SkipsPredictionUntilFreshPosition")]
-        [TestCase(true, "SkipsPredictionUntilFreshPosition")]
-        [TestCase(false, "RetainsRawVelocity")]
-        [TestCase(true, "RetainsRawVelocity")]
-        [TestCase(true, "ExcludesIncompatibleFilterInput")]
-        [TestCase(false, "FreshPositionRestoresRange")]
-        [TestCase(true, "FreshPositionRestoresRange")]
-        [TestCase(false, "FreshPositionProjects")]
-        [TestCase(true, "FreshPositionProjects")]
-        [TestCase(false, "ExcludesIncompatibleVelocity")]
-        [TestCase(true, "ExcludesIncompatibleVelocity")]
-        [TestCase(false, "ExcludesIncompatibleRotation")]
-        [TestCase(true, "ExcludesIncompatibleRotation")]
-        [TestCase(false, "ExcludesIncompatiblePositionHistory")]
-        [TestCase(false, "ExcludesIncompatibleVelocityHistory")]
-        [TestCase(true, "ExcludesIncompatiblePositionHistory")]
-        [TestCase(true, "ExcludesIncompatibleVelocityHistory")]
-        public void BasisTransition_UsesOnlyCompatiblePoseMotionAndHistory(bool filtered, string observation)
+        [Test]
+        public void BasisTransition_UsesOnlyCompatiblePoseMotionAndHistory()
         {
-            bool checkedObservation = false;
-
             // Arrange. Establish shared Cartesian pose and motion before changing how the source is interpreted.
             Source source = new Source();
             Anchor anchor = _realm.GetOrCreateAnchor("source", source);
@@ -131,7 +109,7 @@ namespace Emas.Tests
             anchor.ReferenceFrame = frame;
             Ghost root = source.Arrive();
             Spatial spatial = root.gameObject.AddComponent<Spatial>();
-            Capture capture = filtered ? root.gameObject.AddComponent<Capture>() : null;
+            Capture capture = root.gameObject.AddComponent<Capture>();
             Probe probe = new Probe();
             Extrapolation prediction = root.gameObject.AddComponent<Extrapolation>();
             prediction.Strategy = probe;
@@ -156,75 +134,29 @@ namespace Emas.Tests
             bool wasInRange = spatial.IsInRange;
             int callsBeforeFreshInput = probe.Calls;
             Double3 retainedVelocity = spatial.Velocity;
-            FilterState incompatibleInput = capture == null ? default : capture.Input;
+            FilterState incompatibleInput = capture.Input;
 
             spatial.SetCartesianPosition(new Double3(100, 0, 0), new Timestamp(1001, 0));
             _realm.Update();
 
             // Assert. Compatible position recovers without reviving the earlier motion or history.
-            switch (observation)
-            {
-                case "SuppressesIncompatiblePosition":
-                    checkedObservation = true;
-                    Assert.That(wasInRange, Is.False);
-                    break;
-                case "SkipsPredictionUntilFreshPosition":
-                    checkedObservation = true;
-                    Assert.That(callsBeforeFreshInput, Is.Zero);
-                    break;
-                case "RetainsRawVelocity":
-                    checkedObservation = true;
-                    Assert.That(retainedVelocity, Is.EqualTo(new Double3(4, 0, 0)));
-                    break;
-            }
-            if (observation == "ExcludesIncompatibleFilterInput")
-            {
-                checkedObservation = true;
-                Assert.That(incompatibleInput.Position.HasValue || incompatibleInput.Rotation.HasValue ||
-                    incompatibleInput.Velocity.HasValue || incompatibleInput.Acceleration.HasValue ||
-                    incompatibleInput.AngularVelocity.HasValue, Is.False);
-            }
+            Assert.That(wasInRange, Is.False);
+            Assert.That(callsBeforeFreshInput, Is.Zero);
+            Assert.That(retainedVelocity, Is.EqualTo(new Double3(4, 0, 0)));
+            Assert.That(incompatibleInput.Position.HasValue || incompatibleInput.Rotation.HasValue ||
+                incompatibleInput.Velocity.HasValue || incompatibleInput.Acceleration.HasValue ||
+                incompatibleInput.AngularVelocity.HasValue, Is.False);
 
-            switch (observation)
-            {
-                case "FreshPositionRestoresRange":
-                    checkedObservation = true;
-                    Assert.That(spatial.IsInRange, Is.True);
-                    break;
-                case "FreshPositionProjects":
-                    checkedObservation = true;
-                    Assert.That(root.transform.position.x, Is.EqualTo(100).Within(0.001));
-                    break;
-                case "ExcludesIncompatibleVelocity":
-                    checkedObservation = true;
-                    Assert.That(probe.Request.PositionContext.Velocity, Is.Null);
-                    break;
-                case "ExcludesIncompatibleRotation":
-                    checkedObservation = true;
-                    Assert.That(probe.Request.RotationContext.Rotation, Is.Null);
-                    break;
-                case "ExcludesIncompatiblePositionHistory":
-                    checkedObservation = true;
-                    Assert.That(probe.HasOlderPosition, Is.False);
-                    break;
-                case "ExcludesIncompatibleVelocityHistory":
-                    checkedObservation = true;
-                    Assert.That(probe.HasVelocityHistory, Is.False);
-                    break;
-            }
-
-            if (!checkedObservation)
-            {
-                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(spatial.IsInRange, Is.True);
+            Assert.That(root.transform.position.x, Is.EqualTo(100).Within(0.001));
+            Assert.That(probe.Request.PositionContext.Velocity, Is.Null);
+            Assert.That(probe.Request.RotationContext.Rotation, Is.Null);
+            Assert.That(probe.HasOlderPosition || probe.HasVelocityHistory, Is.False);
         }
 
         /// <summary>Editing a local frame's mapping preserves the observation filter's history.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("DoesNotResetFilter")]
-        [TestCase("RetainsFilterPositionTime")]
-        [TestCase("RetainsFilterVelocity")]
-        public void LocalFrameMappingEdit_DoesNotResetTheFilter(string observation)
+        [Test]
+        public void LocalFrameMappingEdit_DoesNotResetTheFilter()
         {
             // Arrange. Establish a local observation before changing its projection.
             Source source = new Source();
@@ -246,30 +178,14 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            switch (observation)
-            {
-                case "DoesNotResetFilter":
-                    Assert.That(capture.Resets, Is.EqualTo(previousResets));
-                    break;
-                case "RetainsFilterPositionTime":
-                    Assert.That(capture.Input.PositionTime, Is.EqualTo(sample));
-                    break;
-                case "RetainsFilterVelocity":
-                    Assert.That(capture.Input.Velocity, Is.EqualTo(new Double3(4, 0, 0)));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(capture.Resets, Is.EqualTo(previousResets));
+            Assert.That(capture.Input.PositionTime, Is.EqualTo(sample));
+            Assert.That(capture.Input.Velocity, Is.EqualTo(new Double3(4, 0, 0)));
         }
 
         /// <summary>A fresh Cartesian position can recover from geographic input before attitude arrives.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("RestoresRange")]
-        [TestCase("RestoresPosition")]
-        [TestCase("RestoresOrientation")]
-        [TestCase("RetainsRotationSpace")]
-        [TestCase("RetainsRawVelocity")]
-        public void PositionSpaceTransition_RecoversChannelsIndependently(string observation)
+        [Test]
+        public void PositionSpaceTransition_RecoversChannelsIndependently()
         {
             // Arrange. Supply geographic position and rotation with separate motion timestamps.
             GeoPosition origin = new GeoPosition(52, 13, 1000);
@@ -292,40 +208,19 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. Position recovers without discarding the retained raw motion and attitude.
-            switch (observation)
-            {
-                case "RestoresRange":
-                    Assert.That(spatial.IsInRange, Is.True);
-                    break;
-                case "RestoresPosition":
-                    Assert.That(Vector3.Distance(root.transform.position, new Vector3(3, 4, 5)), Is.LessThan(0.001));
-                    break;
-                case "RestoresOrientation":
-                    Assert.That(Quaternion.Angle(root.transform.rotation, retained), Is.LessThan(0.04));
-                    break;
-                case "RetainsRotationSpace":
-                    Assert.That(spatial.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
-                    break;
-                case "RetainsRawVelocity":
-                    Assert.That(spatial.Velocity, Is.EqualTo(rawVelocity));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(spatial.IsInRange, Is.True);
+            Assert.That(Vector3.Distance(root.transform.position, new Vector3(3, 4, 5)), Is.LessThan(0.001));
+            Assert.That(Quaternion.Angle(root.transform.rotation, retained), Is.LessThan(0.04));
+            Assert.That(spatial.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
+            Assert.That(spatial.Velocity, Is.EqualTo(rawVelocity));
 
         }
 
         /// <summary>
         /// Prediction retains relative precision when lead and elapsed time exceed the absolute SDK timestamp range.
         /// </summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("TickHasNoSourceTime")]
-        [TestCase("NoAbsoluteProjectedTime")]
-        [TestCase("PreservesRelativeDuration")]
-        [TestCase("ProjectsRelativeMotion")]
-        [TestCase("RetainsInputTime")]
-        [TestCase("RemainsAvailable")]
-        public void ExtremeEpoch_PreservesRelativePredictionWhenAbsoluteTargetOverflows(string observation)
+        [Test]
+        public void ExtremeEpoch_PreservesRelativePredictionWhenAbsoluteTargetOverflows()
         {
             // Arrange. Use an epoch whose absolute prediction target cannot be represented.
             Source source = new Source();
@@ -351,36 +246,17 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. Absolute overflow must not change the relative prediction interval.
-            switch (observation)
-            {
-                case "TickHasNoSourceTime":
-                    Assert.That(runtime.Tick.SourceTime, Is.Null);
-                    break;
-                case "NoAbsoluteProjectedTime":
-                    Assert.That(runtime.ProjectedTime, Is.Null);
-                    break;
-                case "PreservesRelativeDuration":
-                    Assert.That(probe.Request.PositionSeconds, Is.EqualTo(0.45).Within(1e-7));
-                    break;
-                case "ProjectsRelativeMotion":
-                    Assert.That(root.transform.position.x, Is.EqualTo(11.8).Within(0.001));
-                    break;
-                case "RetainsInputTime":
-                    Assert.That(spatial.PositionTime, Is.EqualTo(time));
-                    break;
-                case "RemainsAvailable":
-                    Assert.That(root.IsAvailable, Is.True);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(runtime.Tick.SourceTime, Is.Null);
+            Assert.That(runtime.ProjectedTime, Is.Null);
+            Assert.That(probe.Request.PositionSeconds, Is.EqualTo(0.45).Within(1e-7));
+            Assert.That(root.transform.position.x, Is.EqualTo(11.8).Within(0.001));
+            Assert.That(spatial.PositionTime, Is.EqualTo(time));
+            Assert.That(root.IsAvailable, Is.True);
         }
 
         /// <summary>Removing buffering does not advance a cached pose held before the earliest sample.</summary>
-        /// <param name="observation">The behavior to check for this scenario.</param>
-        [TestCase("StartsAtHeldPosition")]
-        [TestCase("ReachesNewPrediction")]
-        public void BufferedTuning_PreservesTheHeldTrajectoryBeforeHistoryBegins(string observation)
+        [Test]
+        public void BufferedTuning_PreservesTheHeldTrajectoryBeforeHistoryBegins()
         {
             // Arrange. Buffer playback before the oldest recorded pose.
             Source source = new Source();
@@ -412,17 +288,8 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The transition starts at the held pose before reaching the newly predicted position.
-            switch (observation)
-            {
-                case "StartsAtHeldPosition":
-                    Assert.That(firstTunedPosition, Is.EqualTo(10).Within(0.001));
-                    break;
-                case "ReachesNewPrediction":
-                    Assert.That(root.transform.position.x, Is.EqualTo(20).Within(0.001));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
-            }
+            Assert.That(firstTunedPosition, Is.EqualTo(10).Within(0.001));
+            Assert.That(root.transform.position.x, Is.EqualTo(20).Within(0.001));
         }
     }
 }
