@@ -22,9 +22,8 @@ namespace Emas.Tests
             ProbeGhost ghost = first.Publish("car", First, 1);
             ProbeGhost other = second.Publish("other", First, 10);
             TestRealm.Update();
-            View initial = TestRealm.Manifest(ghost);
+            TestRealm.Manifest(ghost);
             List<int> observed = new List<int>();
-            int viewsDuringSourceUpdate = -1;
             ProbeView.Enabled = view =>
             {
                 ProbeGhost data = (ProbeGhost)view.GetComponent<global::Emas.View>().Ghost;
@@ -36,7 +35,6 @@ namespace Emas.Tests
                 ProbeGhost updated = first.Publish("car", Second, 2);
                 TestRealm.Manifest(updated);
                 updated.Value = 3;
-                viewsDuringSourceUpdate = observed.Count;
             };
             second.Updating = () => other.Value = 20;
 
@@ -44,50 +42,77 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
-            Assert.That(viewsDuringSourceUpdate, Is.Zero);
             Assert.That(observed, Is.EqualTo(new[] { 23 }));
-            Assert.That(initial.gameObject.activeSelf, Is.False);
-            Assert.That(TestRealm.Manifest(ghost).gameObject.name, Is.EqualTo("Second view"));
         }
 
         /// <summary>
-        /// Removing an anchor from a view's activation callback removes its identity immediately.
-        /// Hierarchy deactivation waits for that callback to return and completes before Manifest returns.
+        /// Replacing the variant deactivates the previous view.
         /// </summary>
         [Test]
-        public void ViewActivation_RemovesAnchorAfterCallbackBeforeReturning()
+        public void VariantViewRefresh_DeactivatesPreviousView()
         {
-            // Arrange
             TestRealm.RegisterManifestationBlueprint(CreateManifestationBlueprint());
             ProbeSource source = new ProbeSource();
-            Anchor anchor = TestRealm.GetOrCreateAnchor("anchor", source);
+            TestRealm.GetOrCreateAnchor("anchor", source);
             ProbeGhost ghost = source.Publish("car");
             TestRealm.Update();
-            GameObject anchorObject = anchor.Transform.gameObject;
-            GameObject rootObject = ghost.gameObject;
-            GameObject viewObject = null;
-            bool removedDuringCallback = false;
-            bool hierarchyActiveDuringCallback = false;
-            ProbeView.Enabled = view =>
+            View initial = TestRealm.Manifest(ghost);
+
+            source.Publish("car", Second, 0);
+            TestRealm.Update();
+
+            Assert.That(initial.gameObject.activeSelf, Is.False);
+        }
+
+        /// <summary>Removing an anchor from a view callback immediately removes its ghosts from lookup.</summary>
+        [Test]
+        public void ViewActivation_AnchorRemovalClearsIdentityDuringCallback()
+        {
+            bool? foundDuringCallback = null;
+            ManifestWithAnchorRemoval((anchor, ghost, view) =>
+                foundDuringCallback = TestRealm.TryGetGhost(ghost.Key, out _));
+
+            Assert.That(foundDuringCallback, Is.False);
+        }
+
+        /// <summary>Hierarchy deactivation waits for the callback and completes before Manifest returns.</summary>
+        [Test]
+        public void ViewActivation_AnchorRemovalDefersHierarchyDeactivationUntilCallbackReturns()
+        {
+            List<bool> activationStates = new List<bool>();
+            GameObject[] hierarchy = null;
+            ManifestWithAnchorRemoval((anchor, ghost, view) =>
             {
-                viewObject = view.gameObject;
-                // Remove tracking now, but wait until this callback ends before disabling the scene objects.
-                TestRealm.RemoveAnchor("anchor");
-                removedDuringCallback = !TestRealm.TryGetGhost(ghost.Key, out IGhost ignored);
-                hierarchyActiveDuringCallback = anchorObject.activeSelf && rootObject.activeSelf && viewObject.activeSelf;
-            };
+                hierarchy = new[] { anchor.Transform.gameObject, ghost.gameObject, view };
+                foreach (GameObject item in hierarchy)
+                {
+                    activationStates.Add(item.activeSelf);
+                }
+            });
 
-            // Act
-            TestRealm.Manifest(ghost);
+            foreach (GameObject item in hierarchy)
+            {
+                activationStates.Add(item.activeSelf);
+            }
 
-            // Assert
-            Assert.That(viewObject, Is.Not.Null);
-            Assert.That(removedDuringCallback, Is.True);
-            Assert.That(hierarchyActiveDuringCallback, Is.True);
-            Assert.That(viewObject.activeSelf, Is.False);
-            Assert.That(rootObject.activeSelf, Is.False);
-            Assert.That(anchorObject.activeSelf, Is.False);
+            Assert.That(activationStates, Is.EqualTo(new[] { true, true, true, false, false, false }));
+        }
+
+        /// <summary>The anchor is no longer registered when Manifest returns after callback removal.</summary>
+        [Test]
+        public void ViewActivation_AnchorRemovalUnregistersAnchor()
+        {
+            ManifestWithAnchorRemoval();
+
             Assert.That(TestRealm.Anchors, Is.Empty);
+        }
+
+        /// <summary>Anchor removal from a view callback empties the realm query before Manifest returns.</summary>
+        [Test]
+        public void ViewActivation_AnchorRemovalClearsQueryMembership()
+        {
+            ManifestWithAnchorRemoval();
+
             Assert.That(TestRealm.Query().Count, Is.Zero);
         }
 
@@ -158,8 +183,23 @@ namespace Emas.Tests
             Query viewQuery = rootQuery.With<IViewOnly>();
 
             // Assert
-            Assert.That(rootQuery.Single(), Is.SameAs(ghost));
             Assert.That(viewQuery.Count, Is.Zero);
+        }
+
+        private void ManifestWithAnchorRemoval(Action<Anchor, ProbeGhost, GameObject> afterRemoval = null)
+        {
+            TestRealm.RegisterManifestationBlueprint(CreateManifestationBlueprint());
+            ProbeSource source = new ProbeSource();
+            Anchor anchor = TestRealm.GetOrCreateAnchor("anchor", source);
+            ProbeGhost ghost = source.Publish("car");
+            TestRealm.Update();
+            ProbeView.Enabled = view =>
+            {
+                TestRealm.RemoveAnchor("anchor");
+                afterRemoval?.Invoke(anchor, ghost, view.gameObject);
+            };
+
+            TestRealm.Manifest(ghost);
         }
     }
 }

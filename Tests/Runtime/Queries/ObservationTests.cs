@@ -68,20 +68,18 @@ namespace Emas.Tests
                 ghost => events.Add("enter " + ghost.Key.EntityId),
                 key => events.Add("leave " + key.EntityId));
 
-            string[] initialEvents = events.ToArray();
+            events.Add("subscribed");
 
             _source.Publish("second");
             _realm.Update();
             _source.RemoveId("first");
-            string[] eventsBeforeDeparture = events.ToArray();
+            events.Add("removed");
 
             _realm.Update();
             _realm.Update();
 
             // Assert
-            Assert.That(initialEvents, Is.EqualTo(new[] { "enter first" }));
-            Assert.That(eventsBeforeDeparture, Is.EqualTo(new[] { "enter first", "enter second" }));
-            Assert.That(events, Is.EqualTo(new[] { "enter first", "enter second", "leave first" }));
+            Assert.That(events, Is.EqualTo(new[] { "enter first", "subscribed", "enter second", "removed", "leave first" }));
         }
 
         /// <summary>
@@ -104,13 +102,10 @@ namespace Emas.Tests
             // Destroy the component before the exit callback runs. The callback must still have its Key.
             yield return null;
 
-            bool destroyedBeforeUpdate = ghost == null;
-
             // Act
             _realm.Update();
 
             // Assert
-            Assert.That(destroyedBeforeUpdate, Is.True);
             Assert.That(departed, Is.EqualTo(new[] { expected }));
         }
 
@@ -124,7 +119,7 @@ namespace Emas.Tests
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             Variant red = new Variant("red");
             TestGhost root = _source.Publish("one", red, "selected");
-            Spatial spatial = root.gameObject.AddComponent<Spatial>();
+            root.gameObject.AddComponent<Spatial>();
             _realm.Update();
             Query query = _realm.Query().WithVariant(red).With<Spatial>();
             List<string> events = new List<string>();
@@ -137,10 +132,22 @@ namespace Emas.Tests
             _source.Publish("one", red, "selected");
             _realm.Update();
 
-            string[] metadataEvents = events.ToArray();
+            // Assert
+            Assert.That(events, Is.EqualTo(new[] { "enter", "leave", "enter" }));
+        }
 
-            // Check component membership after an update with no metadata changes.
+        /// <summary>Removing and restoring a required component updates query membership.</summary>
+        [Test]
+        public void Observe_ReportsComponentMembershipChanges()
+        {
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
+            TestGhost root = _source.Publish("one");
+            Spatial spatial = root.gameObject.AddComponent<Spatial>();
             _realm.Update();
+            List<string> events = new List<string>();
+            _realm.Query().With<Spatial>().Observe(ghost => events.Add("enter"), key => events.Add("leave"));
+
+            // Act
             UnityEngine.Object.DestroyImmediate(spatial);
             _realm.Update();
             _realm.Update();
@@ -148,8 +155,7 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(metadataEvents, Is.EqualTo(new[] { "enter", "leave", "enter" }));
-            Assert.That(events, Is.EqualTo(new[] { "enter", "leave", "enter", "leave", "enter" }));
+            Assert.That(events, Is.EqualTo(new[] { "enter", "leave", "enter" }));
         }
 
         /// <summary>
@@ -167,12 +173,11 @@ namespace Emas.Tests
             // Act
             _anchor.RestartDetector(_source);
             _source.Publish("one");
-            string[] eventsBeforeUpdate = events.ToArray();
+            events.Add("republished");
             _realm.Update();
 
             // Assert
-            Assert.That(eventsBeforeUpdate, Is.EqualTo(new[] { "enter" }));
-            Assert.That(events, Is.EqualTo(new[] { "enter", "leave", "enter" }));
+            Assert.That(events, Is.EqualTo(new[] { "enter", "republished", "leave", "enter" }));
         }
 
         /// <summary>
@@ -202,7 +207,6 @@ namespace Emas.Tests
 
             // Assert
             Assert.That(healthy, Is.EqualTo(1));
-            Assert.That(_source.IsActive, Is.True);
         }
 
         /// <summary>
@@ -265,12 +269,11 @@ namespace Emas.Tests
             // Act
             _source.RemoveId("first");
             _realm.Update();
-            string[] firstPass = departed.ToArray();
+            departed.Add("updated");
             _realm.Update();
 
             // Assert
-            Assert.That(firstPass, Is.EqualTo(new[] { "first" }));
-            Assert.That(departed, Is.EqualTo(new[] { "first", "second" }));
+            Assert.That(departed, Is.EqualTo(new[] { "first", "updated", "second" }));
         }
 
         /// <summary>

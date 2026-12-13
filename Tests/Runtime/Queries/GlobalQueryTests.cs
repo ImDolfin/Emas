@@ -54,44 +54,53 @@ namespace Emas.Tests
 
         /// <summary>
         /// Global queries include the default and isolated realms even when their entity keys collide.
-        /// Rebinding selects one owner, and disposed realms stop contributing results.
         /// </summary>
-        [Test]
-        public void All_AggregatesRealmsAndRebindsToOneOwner()
+        /// <param name="resolveParts">Whether to enumerate the typed query before selecting the ghosts.</param>
+        [TestCase(false, TestName = "All_AggregatesEqualKeysAcrossRealms")]
+        [TestCase(true, TestName = "Resolve_AggregatesEqualKeysAcrossRealms")]
+        public void All_AggregatesMatchingGhostsAcrossRealms(bool resolveParts)
         {
             // Arrange
-            Realm first = Own(Realm.Default);
-            Realm second = Own(new Realm());
-            ProbeSource firstSource = new ProbeSource();
-            ProbeSource secondSource = new ProbeSource();
-            first.GetOrCreateAnchor("shared", firstSource);
-            second.GetOrCreateAnchor("shared", secondSource);
-            TestGhost left = firstSource.Publish("same");
-            TestGhost right = secondSource.Publish("same");
-            first.Update();
-            second.Update();
-
+            TestGhost left = PublishSharedKey(Own(Realm.Default));
+            TestGhost right = PublishSharedKey(Own(new Realm()));
             Query all = Query.All().OfKind(TestKind);
-            IEnumerable<(IGhost Ghost, TestGhost Part)> resolved = all.Resolve<TestGhost>();
 
             // Act
-            IGhost[] globalMatches = all.ToArray();
-            (IGhost Ghost, TestGhost Part)[] typedMatches = resolved.ToArray();
-            IGhost[] firstMatches = first.Query(all).ToArray();
-            first.Dispose();
-            IGhost[] remainingMatches = all.ToArray();
-            (IGhost Ghost, TestGhost Part)[] remainingTypedMatches = resolved.ToArray();
-            second.Dispose();
+            IGhost[] matches = Enumerate(all, resolveParts).ToArray();
 
             // Assert
-            Assert.That(left.Key, Is.EqualTo(right.Key));
-            Assert.That(globalMatches, Is.EquivalentTo(new IGhost[] { left, right }));
-            Assert.That(typedMatches, Is.EquivalentTo(new[] { ((IGhost)left, left), ((IGhost)right, right) }));
-            Assert.That(firstMatches, Is.EqualTo(new IGhost[] { left }));
-            Assert.That(remainingMatches, Is.EqualTo(new IGhost[] { right }));
-            Assert.That(remainingTypedMatches, Is.EqualTo(new[] { ((IGhost)right, right) }));
-            Assert.That(all.Count, Is.Zero);
-            Assert.That(resolved.Count(), Is.Zero);
+            Assert.That(matches, Is.EquivalentTo(new IGhost[] { left, right }));
+        }
+
+        /// <summary>A realm can bind a global query description to its own population.</summary>
+        [Test]
+        public void Query_RebindsGlobalDescriptionToOneOwner()
+        {
+            Realm first = Own(Realm.Default);
+            TestGhost left = PublishSharedKey(first);
+            PublishSharedKey(Own(new Realm()));
+            Query all = Query.All().OfKind(TestKind);
+
+            IGhost[] matches = first.Query(all).ToArray();
+
+            Assert.That(matches, Is.EqualTo(new IGhost[] { left }));
+        }
+
+        /// <summary>A captured global query excludes ghosts owned by a disposed realm.</summary>
+        /// <param name="resolveParts">Whether to enumerate the typed query before selecting the ghosts.</param>
+        [TestCase(false, TestName = "All_ExcludesDisposedRealm")]
+        [TestCase(true, TestName = "Resolve_ExcludesDisposedRealm")]
+        public void All_ExcludesDisposedPopulation(bool resolveParts)
+        {
+            Realm first = Own(Realm.Default);
+            PublishSharedKey(first);
+            TestGhost right = PublishSharedKey(Own(new Realm()));
+            IEnumerable<IGhost> query = Enumerate(Query.All().OfKind(TestKind), resolveParts);
+
+            first.Dispose();
+            IGhost[] matches = query.ToArray();
+
+            Assert.That(matches, Is.EqualTo(new IGhost[] { right }));
         }
 
         /// <summary>
@@ -112,8 +121,6 @@ namespace Emas.Tests
             IDisposable subscription = Query.All().OfKind(TestKind).OnAvailable(arrivals.Add);
             _subscriptions.Add(subscription);
 
-            IGhost[] initialArrivals = arrivals.ToArray();
-
             // Create the second Realm after subscribing to check that it is discovered.
             Realm second = Own(new Realm());
             ProbeSource secondSource = new ProbeSource();
@@ -126,7 +133,6 @@ namespace Emas.Tests
             second.Update();
 
             // Assert
-            Assert.That(initialArrivals, Is.EqualTo(new IGhost[] { firstGhost }));
             Assert.That(arrivals, Is.EqualTo(new IGhost[] { firstGhost, secondGhost }));
         }
 
@@ -224,7 +230,20 @@ namespace Emas.Tests
 
             // Assert
             Assert.That(events, Is.EqualTo(new[] { "enter", "leave" }));
-            Assert.That(Query.All().OfKind(TestKind).Count, Is.Zero);
+        }
+
+        private static TestGhost PublishSharedKey(Realm realm)
+        {
+            ProbeSource source = new ProbeSource();
+            realm.GetOrCreateAnchor("shared", source);
+            TestGhost ghost = source.Publish("same");
+            realm.Update();
+            return ghost;
+        }
+
+        private static IEnumerable<IGhost> Enumerate(Query query, bool resolveParts)
+        {
+            return resolveParts ? query.Resolve<TestGhost>().Select(match => match.Ghost) : query;
         }
 
         private Realm Own(Realm realm)

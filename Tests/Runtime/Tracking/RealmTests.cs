@@ -8,102 +8,153 @@ namespace Emas.Tests
     public sealed class RealmTests : RealmTestFixture
     {
         /// <summary>
-        /// Query filters narrow a shared population by name, kind, anchor and root capability without altering the original
-        /// query.
+        /// A root capability filter composes with the name, kind and anchor filters.
         /// </summary>
         [Test]
-        public void Query_CombinesNameKindAndPartFilters()
+        public void Query_ComposesRootCapabilityFilter()
         {
-            // Arrange
-            Kind kind = new Kind("vehicles.car");
-            TestSource source = new TestSource(kind);
-            TestSource otherKind = new TestSource(new Kind("vehicles.aircraft"));
-            TestSource otherAnchor = new TestSource(kind);
-            Realm.GetOrCreateAnchor("simulation", source, otherKind);
-            Realm.GetOrCreateAnchor("other", otherAnchor);
-            TestGhost expected = source.PublishNamed("small", "Small Car", Variant.None);
-            source.PublishNamed("large", "Large Car", Variant.None);
-            source.PublishNamed("boat", "Boat", Variant.None);
-            otherKind.PublishNamed("plane", "Small Car", Variant.None);
-            otherAnchor.PublishNamed("remote", "Small Car", Variant.None);
-            expected.gameObject.AddComponent<ExtraPart>();
-            Realm.Update();
+            Query named = CreateNamedQuery(out Kind kind, out TestGhost expected);
 
-            // Act
-            Query named = Realm.Query("car");
-            Query ofKind = named.OfKind(kind);
-            Query inAnchor = ofKind.InAnchor("simulation");
-            Query exactName = inAnchor.WithExactName("SMALL CAR");
-            Query withPart = inAnchor.With<IExtraPart>();
+            Query withPart = named.OfKind(kind).InAnchor("simulation").With<IExtraPart>();
 
-            // Assert
-            Assert.That(named.Count, Is.EqualTo(4));
-            Assert.That(ofKind.Count, Is.EqualTo(3));
-            Assert.That(inAnchor.Count, Is.EqualTo(2));
-            Assert.That(exactName.Single(), Is.SameAs(expected));
             Assert.That(withPart.Single(), Is.SameAs(expected));
         }
 
-        /// <summary>
-        /// Direct root lookup follows components added and removed after publication.
-        /// </summary>
+        /// <summary>An exact name filter is case-insensitive and composes with kind and anchor filters.</summary>
         [Test]
-        public void TryGet_ReflectsRootComponentChanges()
+        public void Query_ComposesExactNameFilter()
         {
-            // Arrange
-            Kind kind = new Kind("vehicles.car");
-            TestSource source = new TestSource(kind);
-            Realm.GetOrCreateAnchor("simulation", source);
-            TestGhost ghost = source.Publish("42", Variant.None);
-            Realm.Update();
+            Query named = CreateNamedQuery(out Kind kind, out TestGhost expected);
 
-            // Act
-            ExtraPart component = ghost.gameObject.AddComponent<ExtraPart>();
-            bool found = ghost.TryGet<IExtraPart>(out IExtraPart part);
-            UnityEngine.Object.DestroyImmediate(component);
-            bool foundAfterRemoval = ghost.TryGet<IExtraPart>(out IExtraPart removed);
+            Query exactName = named.OfKind(kind).InAnchor("simulation").WithExactName("SMALL CAR");
 
-            // Assert
-            Assert.That(found, Is.True);
-            Assert.That(part, Is.SameAs(component));
-            Assert.That(foundAfterRemoval, Is.False);
-            Assert.That(removed, Is.Null);
+            Assert.That(exactName.Single(), Is.SameAs(expected));
         }
 
-        /// <summary>
-        /// Scalar query results follow changing membership and report the full match count.
-        /// </summary>
+        /// <summary>Deriving narrower queries leaves the original name query unchanged.</summary>
         [Test]
-        public void Query_ScalarResultsFollowMembership()
+        public void Query_DerivedFiltersPreserveOriginalDescription()
         {
-            // Arrange
-            TestSource first = new TestSource(new Kind("vehicles.car"));
-            TestSource second = new TestSource(new Kind("vehicles.aircraft"));
-            Anchor anchor = Realm.GetOrCreateAnchor("simulation", first, second);
-            TestGhost firstGhost = first.Publish("one", Variant.None);
-            TestGhost secondGhost = second.Publish("two", Variant.None);
+            Query named = CreateNamedQuery(out Kind kind, out _);
+
+            _ = named.OfKind(kind).InAnchor("simulation");
+
+            Assert.That(named.Count, Is.EqualTo(4));
+        }
+
+        /// <summary>A kind filter further narrows results from a name filter.</summary>
+        [Test]
+        public void Query_KindFilterNarrowsNameMatches()
+        {
+            Query named = CreateNamedQuery(out Kind kind, out _);
+
+            int count = named.OfKind(kind).Count;
+
+            Assert.That(count, Is.EqualTo(3));
+        }
+
+        /// <summary>An anchor filter further narrows results from name and kind filters.</summary>
+        [Test]
+        public void Query_AnchorFilterNarrowsKindMatches()
+        {
+            Query named = CreateNamedQuery(out Kind kind, out _);
+
+            int count = named.OfKind(kind).InAnchor("simulation").Count;
+
+            Assert.That(count, Is.EqualTo(2));
+        }
+
+        /// <summary>Direct root lookup includes components added after publication.</summary>
+        [Test]
+        public void TryGet_FindsAddedRootComponent()
+        {
+            TestGhost ghost = PublishTestGhost(out _, out _);
+            ExtraPart component = ghost.gameObject.AddComponent<ExtraPart>();
+
+            bool found = ghost.TryGet<IExtraPart>(out IExtraPart part);
+
+            Assert.That((found, part), Is.EqualTo((true, (IExtraPart)component)));
+        }
+
+        /// <summary>Direct root lookup excludes components removed after publication.</summary>
+        [Test]
+        public void TryGet_ExcludesRemovedRootComponent()
+        {
+            TestGhost ghost = PublishTestGhost(out _, out _);
+            ExtraPart component = ghost.gameObject.AddComponent<ExtraPart>();
+            ghost.TryGet<IExtraPart>(out _);
+            UnityEngine.Object.DestroyImmediate(component);
+
+            bool found = ghost.TryGet<IExtraPart>(out IExtraPart part);
+
+            Assert.That((found, part), Is.EqualTo((false, (IExtraPart)null)));
+        }
+
+        /// <summary>Count follows live membership as a detector is removed.</summary>
+        [Test]
+        public void Query_CountTracksDetectorRemoval()
+        {
+            PublishTestGhost(out Anchor anchor, out TestSource source);
+            Query query = Realm.Query();
+            int beforeRemoval = query.Count;
+
+            anchor.RemoveDetector(source);
+
+            Assert.That(new[] { beforeRemoval, query.Count }, Is.EqualTo(new[] { 1, 0 }));
+        }
+
+        /// <summary>A scalar query returns its only matching ghost.</summary>
+        [Test]
+        public void Query_SingleReturnsOnlyMatch()
+        {
+            TestGhost ghost = PublishTestGhost(out _, out _);
+
+            IGhost match = Realm.Query().Single();
+
+            Assert.That(match, Is.SameAs(ghost));
+        }
+
+        /// <summary>Single reports the match count when the query does not have one unique result.</summary>
+        /// <param name="count">The number of published roots.</param>
+        [TestCase(0, TestName = "Query_SingleReportsNoMatches")]
+        [TestCase(2, TestName = "Query_SingleReportsMultipleMatches")]
+        public void Query_SingleReportsUnexpectedMatchCount(int count)
+        {
+            TestSource source = new TestSource(new Kind("vehicles.car"));
+            Realm.GetOrCreateAnchor("simulation", source);
+            for (int index = 0; index < count; index++)
+            {
+                source.Publish(index.ToString(), Variant.None);
+            }
+
             Realm.Update();
             Query query = Realm.Query();
+            TestDelegate single = () => query.Single();
 
-            // Act. Use the same query as the number of matches changes from two to one to none.
-            int multipleCount = query.Count;
-            IGhost firstMatch = query.FirstOrDefault();
-            Exception multiple = Assert.Catch(() => query.Single());
-            anchor.RemoveDetector(first);
-            IGhost single = query.Single();
-            anchor.RemoveDetector(second);
-            Exception empty = Assert.Catch(() => query.Single());
+            Assert.That(single, Throws.InvalidOperationException.With.Message.EqualTo(
+                $"Expected exactly one ghost, but found {count}."));
+        }
 
-            // Assert
-            Assert.That(multipleCount, Is.EqualTo(2));
-            Assert.That(ReferenceEquals(firstMatch, firstGhost) || ReferenceEquals(firstMatch, secondGhost), Is.True);
-            Assert.That(multiple, Is.TypeOf<InvalidOperationException>());
-            Assert.That(multiple.Message, Is.EqualTo("Expected exactly one ghost, but found 2."));
-            Assert.That(single, Is.SameAs(secondGhost));
-            Assert.That(query.Count, Is.Zero);
-            Assert.That(query.FirstOrDefault(), Is.Null);
-            Assert.That(empty, Is.TypeOf<InvalidOperationException>());
-            Assert.That(empty.Message, Is.EqualTo("Expected exactly one ghost, but found 0."));
+        /// <summary>FirstOrDefault selects an available match when more than one exists.</summary>
+        [Test]
+        public void Query_FirstOrDefaultReturnsOneOfMultipleMatches()
+        {
+            TestGhost first = PublishTestGhost(out _, out TestSource source);
+            TestGhost second = source.Publish("second", Variant.None);
+            Realm.Update();
+
+            IGhost match = Realm.Query().FirstOrDefault();
+
+            Assert.That(match, Is.SameAs(first).Or.SameAs(second));
+        }
+
+        /// <summary>FirstOrDefault returns null for an empty query.</summary>
+        [Test]
+        public void Query_FirstOrDefaultReturnsNullForEmptyQuery()
+        {
+            IGhost match = Realm.Query().FirstOrDefault();
+
+            Assert.That(match, Is.Null);
         }
 
         /// <summary>
@@ -116,7 +167,7 @@ namespace Emas.Tests
             Kind kind = new Kind("vehicles.car");
             TestSource originalSource = new TestSource(kind);
             Realm.GetOrCreateAnchor("simulation", originalSource);
-            TestGhost original = originalSource.Publish("original", Variant.None);
+            originalSource.Publish("original", Variant.None);
             Realm.Update();
             Query description = Realm.Query().OfKind(kind).With<ITestPart>();
             using (Realm other = new Realm())
@@ -133,7 +184,6 @@ namespace Emas.Tests
 
                 // Assert
                 Assert.That(rebound.Single(), Is.SameAs(expected));
-                Assert.That(description.Single(), Is.SameAs(original));
             }
         }
 
@@ -183,9 +233,47 @@ namespace Emas.Tests
             Realm.Update();
 
             // Assert
-            Assert.That(root.gameObject.name, Is.EqualTo("42"));
             Query updated = Realm.Query().WithVariant(new Variant("small-car")).WithExactName("Car 42 updated");
             Assert.That(updated.Single(), Is.SameAs(root));
+        }
+
+        /// <summary>Updating display metadata preserves the root GameObject's entity ID name.</summary>
+        [Test]
+        public void NamedPublication_PreservesRootGameObjectName()
+        {
+            TestGhost root = PublishTestGhost(out _, out TestSource source);
+
+            source.PublishNamed("42", "Car 42 updated", null);
+            Realm.Update();
+
+            Assert.That(root.gameObject.name, Is.EqualTo("42"));
+        }
+
+        private Query CreateNamedQuery(out Kind kind, out TestGhost expected)
+        {
+            kind = new Kind("vehicles.car");
+            TestSource source = new TestSource(kind);
+            TestSource otherKind = new TestSource(new Kind("vehicles.aircraft"));
+            TestSource otherAnchor = new TestSource(kind);
+            Realm.GetOrCreateAnchor("simulation", source, otherKind);
+            Realm.GetOrCreateAnchor("other", otherAnchor);
+            expected = source.PublishNamed("small", "Small Car", Variant.None);
+            source.PublishNamed("large", "Large Car", Variant.None);
+            source.PublishNamed("boat", "Boat", Variant.None);
+            otherKind.PublishNamed("plane", "Small Car", Variant.None);
+            otherAnchor.PublishNamed("remote", "Small Car", Variant.None);
+            expected.gameObject.AddComponent<ExtraPart>();
+            Realm.Update();
+            return Realm.Query("car");
+        }
+
+        private TestGhost PublishTestGhost(out Anchor anchor, out TestSource source)
+        {
+            source = new TestSource(new Kind("vehicles.car"));
+            anchor = Realm.GetOrCreateAnchor("simulation", source);
+            TestGhost ghost = source.Publish("42", Variant.None);
+            Realm.Update();
+            return ghost;
         }
     }
 }

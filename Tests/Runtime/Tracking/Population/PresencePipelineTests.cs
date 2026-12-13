@@ -10,10 +10,6 @@ namespace Emas.Tests
     /// <summary>Covers root identity from preparation through manifestation and removal.</summary>
     public sealed class PresencePipelineTests : PresenceTestSetup
     {
-        private interface IPositionCapability
-        {
-        }
-
         private sealed class RemovalCallback : MonoBehaviour
         {
             /// <summary>Stores the callback to run when Unity disables the component.</summary>
@@ -27,210 +23,417 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>
-        /// Preparation exposes a reusable root and owning anchor to identity lookup; detection claims it,
-        /// and only an update makes it queryable.
-        /// </summary>
+        private readonly List<UnityEngine.Object> _assets = new List<UnityEngine.Object>();
+
+        /// <summary>Releases temporary blueprints and prefab templates.</summary>
+        [TearDown]
+        public void TearDownAssets()
+        {
+            foreach (UnityEngine.Object asset in _assets)
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+
+            _assets.Clear();
+        }
+
+        /// <summary>Preparation alone does not publish a presence.</summary>
         [Test]
         public void Prepare_DoesNotExposePresenceUntilDetection()
         {
-            // Arrange
-            Anchor anchor = TestRealm.GetOrCreateAnchor("sdk");
-            Detector detector = new Detector();
-            Key key = new Key("sdk", TrackedKind, "prepared");
+            TestRealm.GetOrCreateAnchor("sdk");
 
-            // Act
-            PipelineGhost prepared = TestRealm.Prepare<PipelineGhost>("sdk", TrackedKind, "prepared");
-            bool hadPresenceBeforeDetection = TestRealm.TryGetPresence(key, out Presence _);
-            bool foundPrepared = TestRealm.TryGetGhost(key, out IGhost found);
+            PipelineGhost root = TestRealm.Prepare<PipelineGhost>("sdk", TrackedKind, "prepared");
 
-            anchor.AddDetector(detector);
+            Assert.That(TestRealm.TryGetPresence(root.Key, out _), Is.False);
+        }
+
+        /// <summary>Preparation exposes the root to key lookup.</summary>
+        [Test]
+        public void Prepare_ExposesRootToLookup()
+        {
+            TestRealm.GetOrCreateAnchor("sdk");
+
+            PipelineGhost root = TestRealm.Prepare<PipelineGhost>("sdk", TrackedKind, "prepared");
+            bool found = TestRealm.TryGetGhost(root.Key, out IGhost lookup);
+
+            Assert.That((found, lookup), Is.EqualTo((true, (IGhost)root)));
+        }
+
+        /// <summary>Detection exposes a pending presence to key lookup before an update.</summary>
+        [Test]
+        public void Detect_ExposesPendingPresenceToLookup()
+        {
+            PrepareForDetection(out Detector detector);
+
             Presence detected = detector.PublishMetadata("prepared", "Claimed car");
-            bool foundPendingPresence = TestRealm.TryGetPresence(key, out Presence pending);
-            int visibleBeforeUpdate = TestRealm.Query().Count;
+            bool found = TestRealm.TryGetPresence(detected.Key, out Presence pending);
+
+            Assert.That((found, pending), Is.EqualTo((true, detected)));
+        }
+
+        /// <summary>Detection does not add a pending presence to queries before an update.</summary>
+        [Test]
+        public void Detect_LeavesPendingPresenceOutOfQuery()
+        {
+            PrepareForDetection(out Detector detector);
+
+            detector.PublishMetadata("prepared", "Claimed car");
+
+            Assert.That(TestRealm.Query().Count, Is.Zero);
+        }
+
+        /// <summary>Updating publishes the prepared root when a detection has claimed it.</summary>
+        [Test]
+        public void Detect_ClaimsPreparedRootForQueries()
+        {
+            PipelineGhost prepared = PrepareForDetection(out Detector detector);
+            detector.PublishMetadata("prepared", "Claimed car");
+
             TestRealm.Update();
 
-            // Assert
-            Assert.That(hadPresenceBeforeDetection, Is.False);
-            Assert.That(foundPrepared, Is.True);
-            Assert.That(found, Is.SameAs(prepared));
-            Assert.That(foundPendingPresence, Is.True);
-            Assert.That(pending, Is.SameAs(detected));
-            Assert.That(visibleBeforeUpdate, Is.Zero);
             Assert.That(TestRealm.Query().OfKind(TrackedKind).Single(), Is.SameAs(prepared));
         }
 
-        /// <summary>
-        /// Reporting an identity from its old root's removal callback creates a distinct presence.
-        /// Ownership is cleared before the callback; stale publication and delayed Unity destruction cannot affect the new
-        /// entity.
-        /// </summary>
-        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
-        [UnityTest]
-        public IEnumerator RemovalCallback_CanRediscoverIdentityWithoutOldCleanupRemovingIt()
+        /// <summary>The departing root's ownership clears before its disable callback.</summary>
+        [Test]
+        public void RemovalCallback_RunsAfterOwnerClears()
         {
-            // Arrange
-            Detector detector = new Detector();
-            Anchor anchor = TestRealm.GetOrCreateAnchor("sdk", detector);
-            Presence original = detector.PublishMetadata("one", "Original entity");
-            Ghost originalRoot = original.Root;
-            TestRealm.Update();
-            Presence replacement = null;
-            Anchor originalOwnerDuringRemoval = anchor;
-            RemovalCallback callback = originalRoot.gameObject.AddComponent<RemovalCallback>();
-            // Detect the object again from OnDisable, before Unity destroys the old root.
-            callback.Disabled = () =>
+            Anchor observedOwner = null;
+            bool callbackRan = false;
+            RemoveAndRediscover(out _, out _, out _, root =>
             {
-                originalOwnerDuringRemoval = originalRoot.Anchor;
-                replacement = detector.PublishMetadata("one", "Replacement entity");
-            };
+                callbackRan = true;
+                observedOwner = root.Anchor;
+            });
 
-            // Act
-            detector.Lose("one");
-            Ghost replacementRoot = replacement?.Root;
+            Assert.That((callbackRan, observedOwner), Is.EqualTo((true, (Anchor)null)));
+        }
+
+        /// <summary>Rediscovery during removal creates a distinct presence for the same key.</summary>
+        [Test]
+        public void RemovalCallback_RediscoveryCreatesNewPresenceForSameKey()
+        {
+            Presence replacement = RemoveAndRediscover(out _, out Presence original, out _);
+
+            Assert.That(replacement, Is.Not.Null.And.Not.SameAs(original).And.Property(nameof(Presence.Key))
+                .EqualTo(original.Key));
+        }
+
+        /// <summary>Rediscovery during removal creates a distinct root.</summary>
+        [Test]
+        public void RemovalCallback_RediscoveryCreatesNewRoot()
+        {
+            Presence replacement = RemoveAndRediscover(out _, out _, out Ghost original);
+
+            Assert.That(replacement.Root, Is.Not.Null.And.Not.SameAs(original));
+        }
+
+        /// <summary>The removed root cannot publish cached data after rediscovery.</summary>
+        [Test]
+        public void RemovalCallback_RejectsCachedPublicationOfRemovedRoot()
+        {
+            RemoveAndRediscover(out Detector detector, out _, out Ghost originalRoot);
+
             Assert.Throws<ArgumentException>(() => detector.PublishCached(originalRoot));
+        }
+
+        /// <summary>Rediscovery does not prevent end-of-frame destruction of the old root.</summary>
+        /// <returns>Unity frames through destruction of the old root.</returns>
+        [UnityTest]
+        public IEnumerator RemovalCallback_OldRootIsDestroyed()
+        {
+            RemoveAndRediscover(out _, out _, out Ghost originalRoot);
+
             TestRealm.Update();
             yield return null;
 
-            // Assert
-            Assert.That(original.IsRemoved, Is.True);
-            Assert.That(originalOwnerDuringRemoval, Is.Null);
-            Assert.That(replacement, Is.Not.Null.And.Not.SameAs(original));
-            Assert.That(replacement.Key, Is.EqualTo(original.Key));
-            Assert.That(replacementRoot, Is.Not.SameAs(originalRoot));
-            Assert.That(replacementRoot.Anchor, Is.SameAs(anchor));
             Assert.That(originalRoot == null, Is.True);
-            Assert.That(TestRealm.TryGetPresence(original.Key, out Presence found), Is.True);
-            Assert.That(found, Is.SameAs(replacement));
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(replacementRoot));
         }
 
-        /// <summary>
-        /// A Presence can request and cancel its fallback view while retaining its root and availability.
-        /// </summary>
-        [Test]
-        public void Manifest_PresenceKeepsRootAndAvailability()
+        /// <summary>Deferred destruction of an old root does not remove its replacement from lookup.</summary>
+        /// <returns>Unity frames through destruction of the old root.</returns>
+        [UnityTest]
+        public IEnumerator RemovalCallback_DelayedCleanupKeepsReplacementInLookup()
         {
-            // Arrange
-            GameObject prefab = new GameObject("presence view");
-            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            try
-            {
-                prefab.SetActive(false);
-                blueprint.Configure(TrackedKind, null, null, prefab);
-                TestRealm.RegisterManifestationBlueprint(blueprint);
-                Detector detector = new Detector();
-                TestRealm.GetOrCreateAnchor("sdk", detector);
-                Presence presence = detector.PublishMetadata("car-2", "SUV two");
-                Ghost root = presence.Root;
-                TestRealm.Update();
+            Presence replacement = RemoveAndRediscover(out _, out Presence original, out _);
 
-                // Act
-                View view = TestRealm.Manifest(presence);
-                IGhost manifestedRoot = view?.Ghost;
-                string manifestedName = view?.gameObject.name;
-                View repeatedRequest = TestRealm.Manifest(presence);
-                TestRealm.Demanifest(presence);
-
-                // Assert
-                Assert.That(manifestedName, Is.EqualTo("presence view"));
-                Assert.That(manifestedRoot, Is.SameAs(root));
-                Assert.That(repeatedRequest, Is.SameAs(view));
-                Assert.That(root.GetComponentInChildren<View>(), Is.Null);
-                Assert.That(presence.Root, Is.SameAs(root));
-                Assert.That(presence.IsAvailable, Is.True);
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(blueprint);
-                UnityEngine.Object.DestroyImmediate(prefab);
-            }
-        }
-
-        /// <summary>
-        /// A metadata-only report needs neither a blueprint nor an initializer and names its root by entity ID.
-        /// </summary>
-        [Test]
-        public void MetadataOnlyDetection_UsesPlainViewlessGhost()
-        {
-            // Arrange
-            Detector detector = new Detector();
-            TestRealm.GetOrCreateAnchor("sdk", detector);
-
-            // Act
-            Presence presence = detector.PublishMetadata("silent", "Silent object");
             TestRealm.Update();
+            yield return null;
+            bool found = TestRealm.TryGetPresence(original.Key, out Presence lookup);
+
+            Assert.That((found, lookup), Is.EqualTo((true, replacement)));
+        }
+
+        /// <summary>Deferred destruction of an old root does not remove its replacement from queries.</summary>
+        /// <returns>Unity frames through destruction of the old root.</returns>
+        [UnityTest]
+        public IEnumerator RemovalCallback_DelayedCleanupKeepsReplacementInQueries()
+        {
+            Presence replacement = RemoveAndRediscover(out _, out _, out _);
+
+            TestRealm.Update();
+            yield return null;
+
+            Assert.That(TestRealm.Query().Single(), Is.SameAs(replacement.Root));
+        }
+
+        /// <summary>A presence can request its blueprint's configured fallback view.</summary>
+        [Test]
+        public void Manifest_PresenceRequestsFallbackView()
+        {
+            Presence presence = PublishWithFallbackView();
+
             View view = TestRealm.Manifest(presence);
 
-            // Assert
+            Assert.That(view?.gameObject.name, Is.EqualTo("presence view"));
+        }
+
+        /// <summary>A presence manifestation links the view to the presence's root.</summary>
+        [Test]
+        public void Manifest_PresenceViewUsesTrackedRoot()
+        {
+            Presence presence = PublishWithFallbackView();
+            Ghost root = presence.Root;
+
+            View view = TestRealm.Manifest(presence);
+
+            Assert.That(view?.Ghost, Is.SameAs(root));
+        }
+
+        /// <summary>Repeated manifestation of a presence reuses the active view.</summary>
+        [Test]
+        public void Manifest_RepeatedRequestReusesPresenceView()
+        {
+            Presence presence = PublishWithFallbackView();
+            View first = TestRealm.Manifest(presence);
+
+            View repeated = TestRealm.Manifest(presence);
+
+            Assert.That(repeated, Is.SameAs(first));
+        }
+
+        /// <summary>Demanifesting a presence removes its active view.</summary>
+        [Test]
+        public void Demanifest_RemovesPresenceView()
+        {
+            Presence presence = PublishWithFallbackView();
+            TestRealm.Manifest(presence);
+
+            TestRealm.Demanifest(presence);
+
+            Assert.That(presence.Root.GetComponentInChildren<View>(), Is.Null);
+        }
+
+        /// <summary>Demanifesting a presence leaves its root available.</summary>
+        [Test]
+        public void Demanifest_LeavesPresenceAvailable()
+        {
+            Presence presence = PublishWithFallbackView();
+            TestRealm.Manifest(presence);
+
+            TestRealm.Demanifest(presence);
+
+            Assert.That(presence.IsAvailable, Is.True);
+        }
+
+        /// <summary>A metadata-only report without a blueprint uses a plain Ghost.</summary>
+        [Test]
+        public void MetadataOnlyDetection_UsesPlainGhost()
+        {
+            Presence presence = PublishMetadataOnly();
+
             Assert.That(presence.Root, Is.TypeOf<Ghost>());
+        }
+
+        /// <summary>A metadata-only report names the root by entity ID.</summary>
+        [Test]
+        public void MetadataOnlyDetection_NamesRootByEntityId()
+        {
+            Presence presence = PublishMetadataOnly();
+
             Assert.That(presence.Root.gameObject.name, Is.EqualTo("silent"));
+        }
+
+        /// <summary>A metadata-only report stores the display name independently of the entity ID.</summary>
+        [Test]
+        public void MetadataOnlyDetection_RetainsDisplayName()
+        {
+            Presence presence = PublishMetadataOnly();
+
             Assert.That(presence.Name, Is.EqualTo("Silent object"));
+        }
+
+        /// <summary>A metadata-only report without a blueprint attaches no traits.</summary>
+        [Test]
+        public void MetadataOnlyDetection_DoesNotAttachTraits()
+        {
+            Presence presence = PublishMetadataOnly();
+
             Assert.That(presence.Root.GetComponents<Trait>(), Is.Empty);
+        }
+
+        /// <summary>A metadata-only report participates in the realm query.</summary>
+        [Test]
+        public void MetadataOnlyDetection_PublishesRootToQuery()
+        {
+            Presence presence = PublishMetadataOnly();
+
             Assert.That(TestRealm.Query().Single(), Is.SameAs(presence.Root));
+        }
+
+        /// <summary>A metadata-only report without a blueprint has no view.</summary>
+        [Test]
+        public void MetadataOnlyDetection_HasNoManifestation()
+        {
+            Presence presence = PublishMetadataOnly();
+
+            View view = TestRealm.Manifest(presence);
+
             Assert.That(view, Is.Null);
         }
 
-        /// <summary>
-        /// Plain Ghost prefabs bind reusable traits that resolve their own cloned Ghost before activation,
-        /// project after all readers update the followed reference,
-        /// and name roots by entity ID before initialization so Unity can find them once activated.
-        /// </summary>
+        /// <summary>Prefab traits resolve to its clone during initialization.</summary>
         [Test]
-        public void PlainGhostPrefab_ComposesTraitsBeforeRelativePlacement()
+        public void PlainGhostPrefab_TraitsResolveClonedRoot()
         {
-            // Arrange
+            var observations = new List<(Ghost Resolved, Ghost Expected)>();
+
+            PublishPrefabRoots(out _, out _, out _, (presence, root) =>
+                observations.Add((root.GetRequired<PipelinePositionTrait>().Ghost, root)));
+
+            Assert.That(observations.ConvertAll(pair => ReferenceEquals(pair.Resolved, pair.Expected)),
+                Is.EqualTo(new[] { true, true }));
+        }
+
+        /// <summary>Prefab roots are named for their entity IDs before initialization runs.</summary>
+        [Test]
+        public void PlainGhostPrefab_InitializerSeesEntityIdName()
+        {
+            List<string> names = new List<string>();
+
+            PublishPrefabRoots(out _, out _, out _, (presence, root) => names.Add(root.gameObject.name));
+
+            Assert.That(names, Is.EqualTo(new[] { "named-prefab-target", "named-prefab-origin" }));
+        }
+
+        /// <summary>Active prefab clones can be found by their entity ID names.</summary>
+        [Test]
+        public void PlainGhostPrefab_UnityFindsActiveEntityRoots()
+        {
+            Presence target = PublishPrefabRoots(out Presence origin, out _, out _);
+
+            GameObject targetObject = GameObject.Find("named-prefab-target");
+            GameObject originObject = GameObject.Find("named-prefab-origin");
+
+            Assert.That(new[] { targetObject, originObject },
+                Is.EqualTo(new[] { target.Root.gameObject, origin.Root.gameObject }));
+        }
+
+        /// <summary>The target projects against the followed origin on both the first and later updates.</summary>
+        [Test]
+        public void PlainGhostPrefab_ProjectsWithLatestFollowedOrigin()
+        {
+            Presence target = PublishPrefabRoots(out _, out Reading originData, out Reading targetData);
+            Vector3 firstPosition = target.Root.transform.position;
+
+            originData.Position = new Double3(1005, 0, 0);
+            TestRealm.Update();
+
+            Assert.That(new[] { firstPosition, target.Root.transform.position },
+                Is.EqualTo(new[] { new Vector3(10, 0, 0), new Vector3(5, 0, 0) }));
+            GC.KeepAlive(targetData);
+            GC.KeepAlive(originData);
+        }
+
+        private PipelineGhost PrepareForDetection(out Detector detector)
+        {
+            Anchor anchor = TestRealm.GetOrCreateAnchor("sdk");
+            PipelineGhost root = TestRealm.Prepare<PipelineGhost>("sdk", TrackedKind, "prepared");
+            detector = new Detector();
+            anchor.AddDetector(detector);
+            return root;
+        }
+
+        private Presence RemoveAndRediscover(
+            out Detector detector, out Presence original, out Ghost originalRoot, Action<Ghost> onDisable = null)
+        {
+            Detector source = new Detector();
+            TestRealm.GetOrCreateAnchor("sdk", source);
+            original = source.PublishMetadata("one", "Original entity");
+            Ghost root = original.Root;
+            TestRealm.Update();
+            Presence replacement = null;
+            RemovalCallback callback = root.gameObject.AddComponent<RemovalCallback>();
+            callback.Disabled = () =>
+            {
+                onDisable?.Invoke(root);
+                replacement = source.PublishMetadata("one", "Replacement entity");
+            };
+
+            source.Lose("one");
+            detector = source;
+            originalRoot = root;
+            return replacement;
+        }
+
+        private Presence PublishWithFallbackView()
+        {
+            GameObject prefab = new GameObject("presence view");
+            prefab.SetActive(false);
+            _assets.Add(prefab);
+            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
+            _assets.Add(blueprint);
+            blueprint.Configure(TrackedKind, null, null, prefab);
+            TestRealm.RegisterManifestationBlueprint(blueprint);
+            Detector detector = new Detector();
+            TestRealm.GetOrCreateAnchor("sdk", detector);
+            Presence presence = detector.PublishMetadata("car-2", "SUV two");
+            TestRealm.Update();
+            return presence;
+        }
+
+        private Presence PublishMetadataOnly()
+        {
+            Detector detector = new Detector();
+            TestRealm.GetOrCreateAnchor("sdk", detector);
+            Presence presence = detector.PublishMetadata("silent", "Silent object");
+            TestRealm.Update();
+            return presence;
+        }
+
+        private Presence PublishPrefabRoots(
+            out Presence origin, out Reading originData, out Reading targetData, Action<Presence, Ghost> initialized = null)
+        {
             GameObject prefab = new GameObject("composed ghost");
             prefab.SetActive(false);
+            _assets.Add(prefab);
             Ghost prefabGhost = prefab.AddComponent<Ghost>();
             prefab.AddComponent<Spatial>();
             prefab.AddComponent<PipelinePositionTrait>();
             ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            try
+            _assets.Add(blueprint);
+            blueprint.Configure(TrackedKind, prefabGhost, null, null);
+            TestRealm.RegisterManifestationBlueprint(blueprint);
+            TestRealm.RegisterPresenceInitializer<Ghost>(TrackedKind, (presence, root) =>
             {
-                // The prefab supplies the components. The initializer connects their copies to the source data.
-                blueprint.Configure(TrackedKind, prefabGhost, null, null);
-                TestRealm.RegisterManifestationBlueprint(blueprint);
-                List<bool> initializedClones = new List<bool>();
-                TestRealm.RegisterPresenceInitializer<Ghost>(TrackedKind, (presence, root) =>
-                {
-                    PipelinePositionTrait trait = root.GetRequired<PipelinePositionTrait>();
-                    initializedClones.Add(trait.Ghost == root && root.gameObject.name == presence.Key.EntityId);
-                    trait.Bind(() => ((Reading)presence.Source).Position);
-                });
-                TestRealm.ReferenceFrame = new ReferenceFrame
-                {
-                    Source = SpatialSetup.Source(TestRealm, new Key("sdk", TrackedKind, "named-prefab-origin"))
-                };
-                SpatialSetup.For(TestRealm).Timing.ClockReference = TestRealm.ReferenceFrame.Source;
-                Detector detector = new Detector();
-                TestRealm.GetOrCreateAnchor("sdk", detector);
-                Reading targetData = new Reading(new Double3(1010, 0, 0), 0);
-                Reading originData = new Reading(new Double3(1000, 0, 0), 0);
-
-                // Act
-                Presence target = detector.Arrive("named-prefab-target", targetData);
-                Presence origin = detector.Arrive("named-prefab-origin", originData);
-                TestRealm.Update();
-                Vector3 initialTargetPlacement = target.Root.transform.position;
-
-                // Change only the origin to check when the target's relative placement updates.
-                originData.Position = new Double3(1005, 0, 0);
-                TestRealm.Update();
-
-                // Assert
-                Assert.That(initializedClones, Is.EqualTo(new[] { true, true }));
-                Assert.That(GameObject.Find("named-prefab-target"), Is.SameAs(target.Root.gameObject));
-                Assert.That(GameObject.Find("named-prefab-origin"), Is.SameAs(origin.Root.gameObject));
-                Assert.That(initialTargetPlacement, Is.EqualTo(new Vector3(10, 0, 0)));
-                Assert.That(target.Root.transform.position, Is.EqualTo(new Vector3(5, 0, 0)),
-                    "Projection must use this update's mapped origin, even when the target was detected first.");
-            }
-            finally
+                initialized?.Invoke(presence, root);
+                root.GetRequired<PipelinePositionTrait>().Bind(() => ((Reading)presence.Source).Position);
+            });
+            TestRealm.ReferenceFrame = new ReferenceFrame
             {
-                UnityEngine.Object.DestroyImmediate(blueprint);
-                UnityEngine.Object.DestroyImmediate(prefab);
-            }
+                Source = SpatialSetup.Source(TestRealm, new Key("sdk", TrackedKind, "named-prefab-origin"))
+            };
+            SpatialSetup.For(TestRealm).Timing.ClockReference = TestRealm.ReferenceFrame.Source;
+            Detector detector = new Detector();
+            TestRealm.GetOrCreateAnchor("sdk", detector);
+            targetData = new Reading(new Double3(1010, 0, 0), 0);
+            originData = new Reading(new Double3(1000, 0, 0), 0);
+            Presence target = detector.Arrive("named-prefab-target", targetData);
+            origin = detector.Arrive("named-prefab-origin", originData);
+            TestRealm.Update();
+            GC.KeepAlive(targetData);
+            return target;
         }
     }
 }

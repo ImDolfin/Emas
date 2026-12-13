@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -6,267 +7,314 @@ namespace Emas.Tests
     /// <summary>Verifies realm ownership and view selection throughout registration changes.</summary>
     public sealed class RealmManifestationTests : RealmTestFixture
     {
-        /// <summary>
-        /// A realm can manifest its own ghost but rejects a different realm's ghost with the same key.
-        /// </summary>
-        [Test]
-        public void Manifest_DoesNotAcceptEqualKeyFromAnotherRealm()
+        private static readonly Kind VehicleKind = new Kind("vehicles.car");
+        private static readonly Variant Full = new Variant("small_car");
+        private static readonly Variant Low = new Variant("small_car_low");
+        private readonly List<Object> _assets = new List<Object>();
+
+        /// <summary>Releases temporary blueprint assets and prefab templates.</summary>
+        [TearDown]
+        public void TearDownAssets()
         {
-            // Arrange
-            Kind kind = new Kind("vehicles.car");
-            GameObject prefab = new GameObject("Car view");
-            prefab.SetActive(false);
-            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            Realm secondRealm = new Realm();
-            try
+            foreach (Object asset in _assets)
             {
-                blueprint.Configure(kind, null, null, prefab);
-                Realm.RegisterManifestationBlueprint(blueprint);
-                TestSource firstSource = new TestSource(kind);
-                Realm.GetOrCreateAnchor("simulation", firstSource);
-                TestGhost own = firstSource.Publish("42", Variant.None);
-                Realm.Update();
-                TestSource secondSource = new TestSource(kind);
-                secondRealm.GetOrCreateAnchor("simulation", secondSource);
-                TestGhost foreign = secondSource.Publish("42", Variant.None);
-                secondRealm.Update();
+                Object.DestroyImmediate(asset);
+            }
 
-                // Act
-                View foreignView = Realm.Manifest(foreign);
-                View ownView = Realm.Manifest(own);
+            _assets.Clear();
+        }
 
-                // Assert
-                Assert.That(own.Key, Is.EqualTo(foreign.Key));
-                Assert.That(foreignView, Is.Null);
-                Assert.That(ownView, Is.Not.Null);
+        /// <summary>Manifest rejects a foreign root even if a local root has the same key.</summary>
+        [Test]
+        public void Manifest_RejectsEqualKeyFromAnotherRealm()
+        {
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("Car view"));
+            PublishGhost(Realm);
+            using (Realm other = new Realm())
+            {
+                TestGhost foreign = PublishGhost(other);
+
+                View result = Realm.Manifest(foreign);
+
+                Assert.That(result, Is.Null);
+            }
+        }
+
+        /// <summary>Manifest does not attach a view to a foreign root.</summary>
+        [Test]
+        public void Manifest_DoesNotChangeForeignHierarchy()
+        {
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("Car view"));
+            PublishGhost(Realm);
+            using (Realm other = new Realm())
+            {
+                TestGhost foreign = PublishGhost(other);
+
+                Realm.Manifest(foreign);
+
                 Assert.That(foreign.GetComponentInChildren<View>(), Is.Null);
             }
-            finally
+        }
+
+        /// <summary>A registered blueprint can manifest its realm's tracked root.</summary>
+        [Test]
+        public void Manifest_AcceptsOwnRoot()
+        {
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("Car view"));
+            TestGhost own = PublishGhost(Realm);
+
+            View result = Realm.Manifest(own);
+
+            Assert.That(result, Is.Not.Null);
+        }
+
+        /// <summary>Late blueprint registration refreshes a pending manifestation request.</summary>
+        [Test]
+        public void RegisterManifestationBlueprint_RefreshesPendingRequest()
+        {
+            TestGhost ghost = PublishGhost(Realm);
+            Realm.Manifest(ghost);
+
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("first view"));
+            Realm.Update();
+
+            Assert.That(ghost.GetComponentInChildren<View>()?.gameObject.name, Is.EqualTo("first view"));
+        }
+
+        /// <summary>Replacing a registered mapping creates the newly selected view without another request.</summary>
+        [Test]
+        public void RegisterManifestationBlueprint_RefreshesExistingView()
+        {
+            TestGhost ghost = PublishGhost(Realm);
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("first view"));
+            Realm.Manifest(ghost);
+
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("second view"));
+            Realm.Update();
+
+            Assert.That(ghost.GetComponentInChildren<View>()?.gameObject.name, Is.EqualTo("second view"));
+        }
+
+        /// <summary>Replacing a registered mapping preserves the root in the realm population.</summary>
+        [Test]
+        public void RegisterManifestationBlueprint_RefreshPreservesRoot()
+        {
+            TestGhost ghost = PublishGhost(Realm);
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("first view"));
+            Realm.Manifest(ghost);
+
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("second view"));
+            Realm.Update();
+
+            Assert.That(Realm.Query().Single(), Is.SameAs(ghost));
+        }
+
+        /// <summary>Replacing a realm blueprint refreshes requests on all registered anchors.</summary>
+        [Test]
+        public void RealmBlueprint_RefreshesViewsOnEveryAnchor()
+        {
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("first view"));
+            TestGhost first = PublishGhost(Realm, "first");
+            TestGhost second = PublishGhost(Realm, "second");
+            Realm.Manifest(first);
+            Realm.Manifest(second);
+
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("next view"));
+            Realm.Update();
+
+            Assert.That(new[]
             {
-                secondRealm.Dispose();
-                UnityEngine.Object.DestroyImmediate(blueprint);
-                UnityEngine.Object.DestroyImmediate(prefab);
+                first.GetComponentInChildren<View>()?.gameObject.name,
+                second.GetComponentInChildren<View>()?.gameObject.name
+            }, Is.All.EqualTo("next view"));
+        }
+
+        /// <summary>Removing an anchor keeps the realm blueprint available for later anchors.</summary>
+        [Test]
+        public void RealmBlueprint_AppliesToAnchorsCreatedAfterDisposal()
+        {
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("next view"));
+            TestGhost first = PublishGhost(Realm, "first");
+            Realm.Manifest(first);
+            first.Anchor.Dispose();
+
+            TestGhost later = PublishGhost(Realm, "later");
+            View laterView = Realm.Manifest(later);
+
+            Assert.That(laterView?.gameObject.name, Is.EqualTo("next view"));
+        }
+
+        /// <summary>Removing an anchor leaves another live anchor's root parented to that anchor.</summary>
+        [Test]
+        public void RealmBlueprint_AnchorRemovalPreservesOtherRootParent()
+        {
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("first view"));
+            TestGhost first = PublishGhost(Realm, "first");
+            TestGhost second = PublishGhost(Realm, "second");
+            Realm.Manifest(first);
+            Realm.Manifest(second);
+            Anchor secondAnchor = second.Anchor;
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("next view"));
+            Realm.Update();
+
+            first.Anchor.Dispose();
+
+            Assert.That(secondAnchor.Transform.Find("42"), Is.SameAs(second.transform));
+        }
+
+        /// <summary>A root published after anchor disposal is parented to its new anchor.</summary>
+        [Test]
+        public void RealmBlueprint_NewRootUsesNewAnchorParent()
+        {
+            Realm.RegisterManifestationBlueprint(CreateBlueprint("next view"));
+            TestGhost first = PublishGhost(Realm, "first");
+            Realm.Manifest(first);
+            first.Anchor.Dispose();
+
+            TestGhost later = PublishGhost(Realm, "later");
+            Realm.Manifest(later);
+
+            Assert.That(later.Anchor.Transform.Find("42"), Is.SameAs(later.transform));
+        }
+
+        /// <summary>Editing a shared blueprint asset does not change an existing registration.</summary>
+        [Test]
+        public void ManifestationBlueprint_MappingStaysAtRegisteredSnapshot()
+        {
+            using (Realm other = new Realm())
+            {
+                ManifestationBlueprint shared = RegisterSharedBlueprint(other);
+                TestGhost inFirst = PublishGhost(Realm, variant: Full);
+                TestGhost inSecond = PublishGhost(other, variant: Full);
+
+                ConfigureNamedAppearance(shared, "new view");
+
+                Assert.That(new[] { Realm.Manifest(inFirst)?.gameObject.name, other.Manifest(inSecond)?.gameObject.name },
+                    Is.All.EqualTo("old view"));
             }
         }
 
-        /// <summary>
-        /// Registering a blueprint after publication refreshes a request, and replacing it updates the view without replacing
-        /// the root.
-        /// </summary>
-        [Test]
-        public void RegisterManifestationBlueprint_RefreshesLateAndReplacementViews()
+        /// <summary>Re-registering a shared asset updates only the selected realm.</summary>
+        /// <param name="readUpdatedRealm">Whether to read the realm that re-registered the asset.</param>
+        /// <param name="expected">The expected registered view name.</param>
+        [TestCase(true, "new view", TestName = "ManifestationBlueprint_ReRegistrationRefreshesSelectedRealm")]
+        [TestCase(false, "old view", TestName = "ManifestationBlueprint_ReRegistrationPreservesOtherRealm")]
+        public void ManifestationBlueprint_SharedRegistrationsRemainIndependent(bool readUpdatedRealm, string expected)
         {
-            // Arrange
-            Kind kind = new Kind("views.late");
-            GameObject firstPrefab = new GameObject("first view");
-            GameObject secondPrefab = new GameObject("second view");
-            ManifestationBlueprint first = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            ManifestationBlueprint second = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            try
+            using (Realm other = new Realm())
             {
-                firstPrefab.SetActive(false);
-                secondPrefab.SetActive(false);
-                first.Configure(kind, null, null, firstPrefab);
-                second.Configure(kind, null, null, secondPrefab);
+                ManifestationBlueprint shared = RegisterSharedBlueprint(other);
+                TestGhost inFirst = PublishGhost(Realm, variant: Full);
+                TestGhost inSecond = PublishGhost(other, variant: Full);
+                Realm.Manifest(inFirst);
+                other.Manifest(inSecond);
 
-                TestSource source = new TestSource(kind);
-                Realm.GetOrCreateAnchor("simulation", source);
-                TestGhost ghost = source.Publish("42", Variant.None);
+                ConfigureNamedAppearance(shared, "new view");
+                other.RegisterManifestationBlueprint(shared);
                 Realm.Update();
+                other.Update();
+                View selected = readUpdatedRealm ? other.Manifest(inSecond) : Realm.Manifest(inFirst);
 
-                // Request the view while its mapping is absent.
-                Realm.Manifest(ghost);
-
-                // Act
-                Realm.RegisterManifestationBlueprint(first);
-                Realm.Update();
-                View firstView = ghost.GetComponentInChildren<View>();
-                string firstViewName = firstView?.gameObject.name;
-
-                // Replace the mapping without making a new request.
-                Realm.RegisterManifestationBlueprint(second);
-                Realm.Update();
-                View secondView = ghost.GetComponentInChildren<View>();
-
-                // Assert
-                Assert.That(firstViewName, Is.EqualTo("first view"));
-                Assert.That(secondView, Is.Not.SameAs(firstView));
-                Assert.That(secondView?.gameObject.name, Is.EqualTo("second view"));
-                Assert.That(Realm.Query().Single(), Is.SameAs(ghost));
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(first);
-                UnityEngine.Object.DestroyImmediate(second);
-                UnityEngine.Object.DestroyImmediate(firstPrefab);
-                UnityEngine.Object.DestroyImmediate(secondPrefab);
+                Assert.That(selected?.gameObject.name, Is.EqualTo(expected));
             }
         }
 
-        /// <summary>
-        /// Removing one anchor leaves the realm's Kind mapping available to existing and future anchors.
-        /// </summary>
+        /// <summary>Changing to a named LOD variant refreshes the active appearance.</summary>
         [Test]
-        public void RealmBlueprint_AppliesToEveryAnchorAndSurvivesAnchorDisposal()
+        public void VariantChanges_SwitchesToNamedLod()
         {
-            // Arrange
-            Kind kind = new Kind("views.shared");
-            GameObject firstView = new GameObject("first view");
-            GameObject nextView = new GameObject("next view");
+            TestGhost ghost = ManifestFullVariant(out TestSource source);
+
+            source.Publish("42", Low);
+            Realm.Update();
+
+            Assert.That(ghost.GetComponentInChildren<View>()?.gameObject.name, Is.EqualTo("small car low"));
+        }
+
+        /// <summary>A refreshed variant view remains linked to the same tracked root.</summary>
+        [Test]
+        public void VariantChanges_RefreshedViewUsesOriginalRoot()
+        {
+            TestGhost ghost = ManifestFullVariant(out TestSource source);
+
+            source.Publish("42", Low);
+            Realm.Update();
+
+            Assert.That(ghost.GetComponentInChildren<View>()?.Ghost, Is.SameAs(ghost));
+        }
+
+        /// <summary>Demanifesting cancels future variant-driven view refreshes.</summary>
+        [Test]
+        public void VariantChanges_RespectsDemanifest()
+        {
+            TestGhost ghost = ManifestFullVariant(out TestSource source);
+            Realm.Demanifest(ghost);
+
+            source.Publish("42", Low);
+            Realm.Update();
+
+            Assert.That(ghost.GetComponentInChildren<View>(), Is.Null);
+        }
+
+        private static TestGhost PublishGhost(Realm realm, string anchorId = "simulation", Variant variant = default)
+        {
+            TestSource source = new TestSource(VehicleKind);
+            realm.GetOrCreateAnchor(anchorId, source);
+            TestGhost ghost = source.Publish("42", variant);
+            realm.Update();
+            return ghost;
+        }
+
+        private ManifestationBlueprint RegisterSharedBlueprint(Realm other)
+        {
+            ManifestationBlueprint shared = CreateBlueprint();
+            ConfigureNamedAppearance(shared, "old view");
+            Realm.RegisterManifestationBlueprint(shared);
+            other.RegisterManifestationBlueprint(shared);
+            return shared;
+        }
+
+        private void ConfigureNamedAppearance(ManifestationBlueprint blueprint, string viewName)
+        {
+            blueprint.Configure(
+                VehicleKind, null, new[] { new ManifestationVariant(Full.Id, CreatePrefab(viewName)) }, null);
+        }
+
+        private TestGhost ManifestFullVariant(out TestSource source)
+        {
+            ManifestationBlueprint blueprint = CreateBlueprint();
+            blueprint.Configure(VehicleKind, null, new[]
+            {
+                new ManifestationVariant(Full.Id, CreatePrefab("small car")),
+                new ManifestationVariant(Low.Id, CreatePrefab("small car low"))
+            }, null);
+            Realm.RegisterManifestationBlueprint(blueprint);
+            source = new TestSource(VehicleKind);
+            Realm.GetOrCreateAnchor("simulation", source);
+            TestGhost ghost = source.Publish("42", Full);
+            Realm.Update();
+            Realm.Manifest(ghost);
+            return ghost;
+        }
+
+        private ManifestationBlueprint CreateBlueprint(string viewName = null)
+        {
             ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            try
+            _assets.Add(blueprint);
+            if (viewName != null)
             {
-                firstView.SetActive(false);
-                nextView.SetActive(false);
-                blueprint.Configure(kind, null, null, firstView);
-                Realm.RegisterManifestationBlueprint(blueprint);
-                TestSource firstSource = new TestSource(kind);
-                TestSource secondSource = new TestSource(kind);
-                Anchor firstAnchor = Realm.GetOrCreateAnchor("first", firstSource);
-                Anchor secondAnchor = Realm.GetOrCreateAnchor("second", secondSource);
-
-                TestGhost first = firstSource.Publish("one", Variant.None);
-                TestGhost second = secondSource.Publish("one", Variant.None);
-                Realm.Update();
-                Realm.Manifest(first);
-                Realm.Manifest(second);
-
-                // Act
-                blueprint.Configure(kind, null, null, nextView);
-                Realm.RegisterManifestationBlueprint(blueprint);
-                Realm.Update();
-                string refreshedView = first.GetComponentInChildren<View>()?.gameObject.name;
-
-                firstAnchor.Dispose();
-                TestSource laterSource = new TestSource(kind);
-                Anchor laterAnchor = Realm.GetOrCreateAnchor("later", laterSource);
-                TestGhost later = laterSource.Publish("two", Variant.None);
-                Realm.Update();
-                View laterView = Realm.Manifest(later);
-
-                // Assert
-                Assert.That(refreshedView, Is.EqualTo("next view"));
-                Assert.That(second.GetComponentInChildren<View>()?.gameObject.name, Is.EqualTo("next view"));
-                Assert.That(secondAnchor.Transform.Find("one"), Is.SameAs(second.transform));
-                Assert.That(laterAnchor.Transform.Find("two"), Is.SameAs(later.transform));
-                Assert.That(laterView?.gameObject.name, Is.EqualTo("next view"));
+                blueprint.Configure(VehicleKind, null, null, CreatePrefab(viewName));
             }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(blueprint);
-                UnityEngine.Object.DestroyImmediate(firstView);
-                UnityEngine.Object.DestroyImmediate(nextView);
-            }
+
+            return blueprint;
         }
 
-        /// <summary>
-        /// Shared assets keep each realm's previous settings until that realm registers again.
-        /// </summary>
-        [Test]
-        public void ManifestationBlueprint_SharedAssetUsesIndependentRegistrationSnapshots()
+        private GameObject CreatePrefab(string name)
         {
-            // Arrange
-            Kind kind = new Kind("views.shared.snapshot");
-            GameObject oldPrefab = new GameObject("old view");
-            GameObject newPrefab = new GameObject("new view");
-            ManifestationBlueprint shared = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            Realm otherRealm = new Realm();
-            try
-            {
-                oldPrefab.SetActive(false);
-                newPrefab.SetActive(false);
-                shared.Configure(kind, null, new[] { new ManifestationVariant("car", oldPrefab) }, null);
-                Realm.RegisterManifestationBlueprint(shared);
-                Anchor localAnchor = otherRealm.GetOrCreateAnchor("simulation");
-                Anchor globalAnchor = Realm.GetOrCreateAnchor("simulation");
-                otherRealm.RegisterManifestationBlueprint(shared);
-                TestSource localSource = new TestSource(kind);
-                TestSource globalSource = new TestSource(kind);
-                localAnchor.AddDetector(localSource);
-                globalAnchor.AddDetector(globalSource);
-
-                TestGhost localGhost = localSource.Publish("one", new Variant("car"));
-                TestGhost globalGhost = globalSource.Publish("one", new Variant("car"));
-                Realm.Update();
-                otherRealm.Update();
-
-                // Act
-                // Request views after editing the asset to test the registered mapping.
-                shared.Configure(kind, null, new[] { new ManifestationVariant("car", newPrefab) }, null);
-                string localBeforeRegistration = otherRealm.Manifest(localGhost)?.gameObject.name;
-                string globalBeforeRegistration = Realm.Manifest(globalGhost)?.gameObject.name;
-                otherRealm.RegisterManifestationBlueprint(shared);
-                Realm.Update();
-                otherRealm.Update();
-
-                // Assert
-                Assert.That(new[] { localBeforeRegistration, globalBeforeRegistration }, Is.All.EqualTo("old view"));
-                Assert.That(otherRealm.Manifest(localGhost)?.gameObject.name, Is.EqualTo("new view"));
-                Assert.That(Realm.Manifest(globalGhost)?.gameObject.name, Is.EqualTo(globalBeforeRegistration));
-            }
-            finally
-            {
-                otherRealm.Dispose();
-                UnityEngine.Object.DestroyImmediate(shared);
-                UnityEngine.Object.DestroyImmediate(oldPrefab);
-                UnityEngine.Object.DestroyImmediate(newPrefab);
-            }
-        }
-
-        /// <summary>
-        /// Named LOD variants switch a requested view without replacing the root; demanifesting cancels automatic refresh.
-        /// </summary>
-        [Test]
-        public void VariantChanges_SwitchViewsAndRespectDemanifest()
-        {
-            // Arrange
-            Kind kind = new Kind("vehicles.car");
-            GameObject fullPrefab = new GameObject("small car");
-            GameObject lowPrefab = new GameObject("small car low");
-            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            try
-            {
-                fullPrefab.SetActive(false);
-                lowPrefab.SetActive(false);
-                Variant full = new Variant("small_car");
-                Variant low = new Variant("small_car_low");
-                blueprint.Configure(kind, null, new[]
-                {
-                    new ManifestationVariant(full.Id, fullPrefab),
-                    new ManifestationVariant(low.Id, lowPrefab)
-                }, null);
-                Realm.RegisterManifestationBlueprint(blueprint);
-                TestSource source = new TestSource(kind);
-                Realm.GetOrCreateAnchor("simulation", source);
-                TestGhost ghost = source.Publish("42", full);
-                Realm.Update();
-
-                View view = Realm.Manifest(ghost);
-
-                // Act
-                source.Publish("42", low);
-                Realm.Update();
-                View lowView = ghost.GetComponentInChildren<View>();
-                string lowViewName = lowView?.gameObject.name;
-                IGhost lowViewRoot = lowView?.Ghost;
-
-                // Cancel the request before changing the variant again.
-                Realm.Demanifest(ghost);
-                source.Publish("42", full);
-                Realm.Update();
-
-                // Assert
-                Assert.That(lowViewName, Is.EqualTo("small car low"));
-                Assert.That(lowViewRoot, Is.SameAs(ghost));
-                Assert.That(lowView, Is.Not.SameAs(view));
-                Assert.That(ghost.GetComponentInChildren<View>(), Is.Null);
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(blueprint);
-                UnityEngine.Object.DestroyImmediate(fullPrefab);
-                UnityEngine.Object.DestroyImmediate(lowPrefab);
-            }
+            GameObject prefab = new GameObject(name);
+            prefab.SetActive(false);
+            _assets.Add(prefab);
+            return prefab;
         }
     }
 }

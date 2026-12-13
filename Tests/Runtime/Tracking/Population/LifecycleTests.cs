@@ -10,42 +10,515 @@ namespace Emas.Tests
     /// <summary>Covers anchor attachment, detector replacement and population cleanup.</summary>
     public sealed class LifecycleTests : LifecycleTestSetup
     {
-        /// <summary>
-        /// Rejected attachment cannot remove the source's original population.
-        /// </summary>
+        /// <summary>An attached detector cannot be passed to another anchor creation.</summary>
         [Test]
-        public void Detector_CannotBeAttachedToTwoAnchors()
+        public void Detector_GetOrCreateAnchorRejectsAlreadyAttachedDetector()
         {
-            // Arrange
             ProbeSource source = new ProbeSource();
-            Anchor firstAnchor = TestRealm.GetOrCreateAnchor("first", source);
+            TestRealm.GetOrCreateAnchor("first", source);
+
+            Assert.Throws<InvalidOperationException>(() => TestRealm.GetOrCreateAnchor("second", source));
+        }
+
+        /// <summary>An attached detector cannot be added to a second existing anchor.</summary>
+        [Test]
+        public void Detector_AddDetectorRejectsAlreadyAttachedDetector()
+        {
+            ProbeSource source = new ProbeSource();
+            TestRealm.GetOrCreateAnchor("first", source);
+            Anchor second = TestRealm.GetOrCreateAnchor("second");
+
+            Assert.Throws<InvalidOperationException>(() => second.AddDetector(source));
+        }
+
+        /// <summary>Rejected detector attachment preserves the original population.</summary>
+        [Test]
+        public void Detector_RejectedAttachmentPreservesOriginalPopulation()
+        {
+            ProbeSource source = new ProbeSource();
+            TestRealm.GetOrCreateAnchor("first", source);
             ProbeGhost ghost = source.Publish("car");
             TestRealm.Update();
 
-            // Act
-            Assert.Throws<InvalidOperationException>(() => TestRealm.GetOrCreateAnchor("second", source));
-            Anchor secondAnchor = TestRealm.GetOrCreateAnchor("second");
-            Assert.Throws<InvalidOperationException>(() => secondAnchor.AddDetector(source));
+            TryAttachToSecondAnchor(source);
 
-            // Assert
             Assert.That(TestRealm.Query().Single(), Is.SameAs(ghost));
-            Assert.That(ghost.transform.parent, Is.SameAs(firstAnchor.Transform));
         }
 
-        /// <summary>
-        /// Failed source batches on an existing anchor undo only this call's new attachments.
-        /// </summary>
+        /// <summary>Rejected detector attachment preserves the original root's parent transform.</summary>
         [Test]
-        public void GetOrCreateAnchor_RollsBackNewSourcesOnExistingAnchorFailure()
+        public void Detector_RejectedAttachmentPreservesRootParent()
         {
-            // Arrange
-            ProbeSource retained = new ProbeSource();
-            Anchor anchor = TestRealm.GetOrCreateAnchor("anchor", retained);
-            ProbeGhost kept = retained.Publish("kept");
-            ProbeGhost prepared = TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared");
+            ProbeSource source = new ProbeSource();
+            Anchor first = TestRealm.GetOrCreateAnchor("first", source);
+            ProbeGhost ghost = source.Publish("car");
             TestRealm.Update();
 
-            // Use a prepared root and create new ones, then make a later detector fail during the same call.
+            TryAttachToSecondAnchor(source);
+
+            Assert.That(ghost.transform.parent, Is.SameAs(first.Transform));
+        }
+
+        /// <summary>A failed detector batch rethrows the triggering startup exception.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchRethrowsStartupError()
+        {
+            ConfigureStartupBatch(out _, out _, out _, out _, out Anchor anchor, out ProbeSource[] sources);
+            TestDelegate start = () => TestRealm.GetOrCreateAnchor(anchor.Id, sources);
+
+            Assert.That(start, Throws.InvalidOperationException.With.Message.EqualTo("start failed"));
+        }
+
+        /// <summary>A failed detector batch keeps the previously attached detector.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchRetainsExistingDetector()
+        {
+            ConfigureStartupBatch(out ProbeSource retained, out _, out _, out _, out Anchor anchor, out ProbeSource[] sources);
+
+            AttemptStartupBatch(anchor, sources);
+
+            Assert.That(anchor.Detectors, Is.EqualTo(new[] { retained }));
+        }
+
+        /// <summary>A failed detector batch does not stop the previous attachment.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchKeepsExistingDetectorRunning()
+        {
+            ConfigureStartupBatch(out ProbeSource retained, out _, out _, out _, out Anchor anchor, out ProbeSource[] sources);
+
+            AttemptStartupBatch(anchor, sources);
+
+            Assert.That((retained.IsActive, retained.StopCount), Is.EqualTo((true, 0)));
+        }
+
+        /// <summary>A failed detector batch detaches all attempted attachments.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchDetachesNewDetectors()
+        {
+            ConfigureStartupBatch(
+                out _, out _, out _, out ProbeSource[] additions, out Anchor anchor, out ProbeSource[] sources);
+
+            AttemptStartupBatch(anchor, sources);
+
+            Assert.That(Array.ConvertAll(additions, detector => detector.IsAttached), Is.All.False);
+        }
+
+        /// <summary>A failed detector batch stops all attempted attachments once.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchStopsNewDetectorsOnce()
+        {
+            ConfigureStartupBatch(
+                out _, out _, out _, out ProbeSource[] additions, out Anchor anchor, out ProbeSource[] sources);
+
+            AttemptStartupBatch(anchor, sources);
+
+            Assert.That(Array.ConvertAll(additions, detector => detector.StopCount), Is.All.EqualTo(1));
+        }
+
+        /// <summary>A claimed prepared root remains addressable after batch rollback.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchRestoresPreparedRoot()
+        {
+            ConfigureStartupBatch(out _, out ProbeGhost prepared, out _, out _, out Anchor anchor, out ProbeSource[] sources);
+
+            AttemptStartupBatch(anchor, sources);
+            bool found = TestRealm.TryGetGhost(prepared.Key, out IGhost root);
+
+            Assert.That((found, root), Is.EqualTo((true, (IGhost)prepared)));
+        }
+
+        /// <summary>A rolled-back prepared root remains unavailable.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchKeepsPreparedRootUnavailable()
+        {
+            ConfigureStartupBatch(out _, out ProbeGhost prepared, out _, out _, out Anchor anchor, out ProbeSource[] sources);
+
+            AttemptStartupBatch(anchor, sources);
+
+            Assert.That(prepared.IsAvailable, Is.False);
+        }
+
+        /// <summary>A failed detector batch drops only the attempted publications.</summary>
+        [Test]
+        public void GetOrCreateAnchor_FailedBatchPreservesExistingPopulation()
+        {
+            ConfigureStartupBatch(out _, out _, out ProbeGhost kept, out _, out Anchor anchor, out ProbeSource[] sources);
+
+            AttemptStartupBatch(anchor, sources);
+
+            Assert.That(TestRealm.Query().Single(), Is.SameAs(kept));
+        }
+
+        /// <summary>A disposed realm cannot create a new anchor.</summary>
+        [Test]
+        public void DisposedRealm_RejectsNewAnchor()
+        {
+            DisposeTrackedRealm(out _);
+
+            Assert.Throws<ObjectDisposedException>(() => TestRealm.GetOrCreateAnchor("late"));
+        }
+
+        /// <summary>A disposed realm cannot register a blueprint.</summary>
+        [Test]
+        public void DisposedRealm_RejectsBlueprintRegistration()
+        {
+            ManifestationBlueprint blueprint = CreateManifestationBlueprint();
+            DisposeTrackedRealm(out _);
+
+            Assert.Throws<ObjectDisposedException>(() => TestRealm.RegisterManifestationBlueprint(blueprint));
+        }
+
+        /// <summary>A disposed realm cannot prepare another ghost.</summary>
+        [Test]
+        public void DisposedRealm_RejectsPreparation()
+        {
+            DisposeTrackedRealm(out _);
+
+            Assert.Throws<ObjectDisposedException>(() => TestRealm.Prepare<ProbeGhost>("anchor", Kind, "late"));
+        }
+
+        /// <summary>A disposed realm cannot manifest a root.</summary>
+        [Test]
+        public void DisposedRealm_RejectsManifestation()
+        {
+            DisposeTrackedRealm(out ProbeGhost ghost);
+
+            Assert.Throws<ObjectDisposedException>(() => TestRealm.Manifest(ghost));
+        }
+
+        /// <summary>A disposed realm cannot demanifest a root.</summary>
+        [Test]
+        public void DisposedRealm_RejectsDemanifestation()
+        {
+            DisposeTrackedRealm(out ProbeGhost ghost);
+
+            Assert.Throws<ObjectDisposedException>(() => TestRealm.Demanifest(ghost));
+        }
+
+        /// <summary>A disposed realm rejects explicit anchor removal.</summary>
+        [Test]
+        public void DisposedRealm_RejectsAnchorRemoval()
+        {
+            DisposeTrackedRealm(out _);
+
+            Assert.Throws<ObjectDisposedException>(() => TestRealm.RemoveAnchor("anchor"));
+        }
+
+        /// <summary>A disposed realm cannot accept a new query subscription.</summary>
+        [Test]
+        public void DisposedRealm_RejectsSubscription()
+        {
+            DisposeTrackedRealm(out _);
+
+            Assert.Throws<ObjectDisposedException>(() => TestRealm.Query().OnAvailable(value => { }));
+        }
+
+        /// <summary>Disposing a realm again is safe.</summary>
+        [Test]
+        public void DisposedRealm_DisposeIsIdempotent()
+        {
+            DisposeTrackedRealm(out _);
+
+            Assert.DoesNotThrow(TestRealm.Dispose);
+        }
+
+        /// <summary>Updating a disposed realm is safe.</summary>
+        [Test]
+        public void DisposedRealm_UpdateIsSafe()
+        {
+            DisposeTrackedRealm(out _);
+
+            Assert.DoesNotThrow(TestRealm.Update);
+        }
+
+        /// <summary>A disposed realm has no query members.</summary>
+        [Test]
+        public void DisposedRealm_HasEmptyQuery()
+        {
+            DisposeTrackedRealm(out _);
+
+            Assert.That(TestRealm.Query().Count, Is.Zero);
+        }
+
+        /// <summary>Disposing a realm clears the tracked root's owning anchor.</summary>
+        [Test]
+        public void DisposedRealm_ClearsGhostOwner()
+        {
+            DisposeTrackedRealm(out ProbeGhost ghost);
+
+            Assert.That(ghost.Anchor, Is.Null);
+        }
+
+        /// <summary>Direct anchor disposal unregisters a prepared root before Unity destroys it.</summary>
+        [Test]
+        public void DisposedAnchor_UnregistersPreparedRootImmediately()
+        {
+            Anchor anchor = PrepareAnchor(out ProbeGhost prepared);
+
+            anchor.Dispose();
+            bool found = TestRealm.TryGetGhost(prepared.Key, out _);
+
+            Assert.That(found, Is.False);
+        }
+
+        /// <summary>Direct anchor disposal clears the prepared root's owning anchor.</summary>
+        [Test]
+        public void DisposedAnchor_ClearsPreparedRootOwner()
+        {
+            Anchor anchor = PrepareAnchor(out ProbeGhost prepared);
+
+            anchor.Dispose();
+
+            Assert.That(prepared.Anchor, Is.Null);
+        }
+
+        /// <summary>A disposed anchor cannot accept a new detector.</summary>
+        [Test]
+        public void DisposedAnchor_RejectsDetectorAttachment()
+        {
+            Anchor anchor = PrepareAnchor(out _);
+            anchor.Dispose();
+
+            Assert.Throws<ObjectDisposedException>(() => anchor.AddDetector(new ProbeSource()));
+        }
+
+        /// <summary>Disposing an anchor frees its ID for a different anchor.</summary>
+        [Test]
+        public void DisposedAnchor_IdCanBeReused()
+        {
+            Anchor anchor = PrepareAnchor(out _);
+            anchor.Dispose();
+
+            Anchor next = TestRealm.GetOrCreateAnchor("anchor");
+
+            Assert.That(next, Is.Not.SameAs(anchor));
+        }
+
+        /// <summary>Disposing an anchor frees its prepared entity key for reuse.</summary>
+        [Test]
+        public void DisposedAnchor_PreparedKeyCanBeReused()
+        {
+            Anchor anchor = PrepareAnchor(out ProbeGhost prepared);
+            anchor.Dispose();
+            TestRealm.GetOrCreateAnchor("anchor");
+
+            ProbeGhost next = TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared");
+
+            Assert.That(next, Is.Not.SameAs(prepared));
+        }
+
+        /// <summary>A replacement failure removes the old population from lookup.</summary>
+        [Test]
+        public void FailedReplacement_RemovesPopulationFromLookup()
+        {
+            ReplaceWithFailingDetector(out _, out ProbeGhost ghost);
+            bool found = TestRealm.TryGetGhost(ghost.Key, out _);
+
+            Assert.That(found, Is.False);
+        }
+
+        /// <summary>A failed replacement stays attached but inactive for retry.</summary>
+        [Test]
+        public void FailedReplacement_LeavesInactiveAttachment()
+        {
+            ProbeSource failed = ReplaceWithFailingDetector(out _, out _);
+
+            Assert.That((failed.IsAttached, failed.IsActive), Is.EqualTo((true, false)));
+        }
+
+        /// <summary>Replacing a failed detector republishes the same identity with a new root.</summary>
+        [Test]
+        public void FailedReplacement_RetryCreatesNewRoot()
+        {
+            ProbeSource failed = ReplaceWithFailingDetector(out Anchor anchor, out ProbeGhost old);
+            ProbeSource recovery = new ProbeSource();
+
+            anchor.ReplaceDetector(failed, recovery);
+            recovery.Publish("car");
+            TestRealm.Update();
+            TestRealm.TryGetGhost(old.Key, out IGhost recovered);
+
+            Assert.That(recovered, Is.Not.Null.And.Not.SameAs(old));
+        }
+
+        /// <summary>Replacing a failed detector restores its query membership.</summary>
+        [Test]
+        public void FailedReplacement_RetryRestoresQueryMembership()
+        {
+            ProbeSource failed = ReplaceWithFailingDetector(out Anchor anchor, out _);
+            ProbeSource recovery = new ProbeSource();
+
+            anchor.ReplaceDetector(failed, recovery);
+            ProbeGhost recovered = recovery.Publish("car");
+            TestRealm.Update();
+
+            Assert.That(TestRealm.Query().Single(), Is.SameAs(recovered));
+        }
+
+        /// <summary>A pending startup batch keeps retained roots addressable until queued reports run.</summary>
+        [Test]
+        public void Replacement_KeepsPendingStartupRootsInLookup()
+        {
+            BeginQueuedReplacement(out ProbeGhost retained, out ProbeGhost abandoned, out _);
+
+            TestRealm.Update();
+            bool foundRetained = TestRealm.TryGetGhost(retained.Key, out _);
+            bool foundAbandoned = TestRealm.TryGetGhost(abandoned.Key, out _);
+
+            Assert.That(new[] { foundRetained, foundAbandoned }, Is.All.True);
+        }
+
+        /// <summary>Pending startup roots do not appear in the query before their queued publications run.</summary>
+        [Test]
+        public void Replacement_HidesRootsDuringPendingStartup()
+        {
+            BeginQueuedReplacement(out _, out _, out _);
+
+            TestRealm.Update();
+
+            Assert.That(TestRealm.Query().Count, Is.Zero);
+        }
+
+        /// <summary>A queued startup report reuses the retained root after the first dispatch batch.</summary>
+        [Test]
+        public void Replacement_QueuedStartupReportRetainsRoot()
+        {
+            BeginQueuedReplacement(out ProbeGhost retained, out _, out Func<ProbeGhost> reclaimed);
+
+            TestRealm.Update();
+            ProbeGhost firstPublication = reclaimed();
+            TestRealm.Update();
+
+            Assert.That(new[] { firstPublication, reclaimed() }, Is.EqualTo(new ProbeGhost[] { null, retained }));
+        }
+
+        /// <summary>Later queued work cannot retain a root unreported by replacement startup.</summary>
+        [Test]
+        public void Replacement_RemovesUnreportedRootDespiteLaterTraffic()
+        {
+            ProbeSource replacement = BeginQueuedReplacement(out _, out ProbeGhost abandoned, out _);
+            Action laterTraffic = null;
+            laterTraffic = () => replacement.Queue(laterTraffic);
+            replacement.Queue(laterTraffic);
+
+            TestRealm.Update();
+            TestRealm.Update();
+            bool found = TestRealm.TryGetGhost(abandoned.Key, out _);
+
+            Assert.That(found, Is.False);
+        }
+
+        /// <summary>Later queued work executes in a separate pass from the startup batch limit.</summary>
+        [Test]
+        public void Replacement_ResumesLaterTrafficAfterStartup()
+        {
+            ProbeSource replacement = BeginQueuedReplacement(out _, out _, out _);
+            int laterCalls = 0;
+            Action laterTraffic = null;
+            laterTraffic = () =>
+            {
+                laterCalls++;
+                replacement.Queue(laterTraffic);
+            };
+            replacement.Queue(laterTraffic);
+
+            TestRealm.Update();
+            TestRealm.Update();
+
+            Assert.That(laterCalls, Is.EqualTo(1));
+        }
+
+        /// <summary>Scene unload removes the scene's published roots from the realm query.</summary>
+        /// <returns>Unity operations that unload the authored scene.</returns>
+        [UnityTest]
+        public IEnumerator SceneUnload_ClearsQueryMembership()
+        {
+            Scene scene = PrepareScene(out _, out _, out _, out _);
+
+            yield return SceneManager.UnloadSceneAsync(scene);
+
+            Assert.That(TestRealm.Query().Count, Is.Zero);
+        }
+
+        /// <summary>Scene unload destroys both published and prepared scene roots.</summary>
+        /// <returns>Unity operations that unload the authored scene.</returns>
+        [UnityTest]
+        public IEnumerator SceneUnload_DestroysPublishedAndPreparedRoots()
+        {
+            Scene scene = PrepareScene(out _, out _, out ProbeGhost published, out ProbeGhost prepared);
+
+            yield return SceneManager.UnloadSceneAsync(scene);
+
+            Assert.That(new[] { published == null, prepared == null }, Is.All.True);
+        }
+
+        /// <summary>Scene unload stops its detector once.</summary>
+        /// <returns>Unity operations that unload the authored scene.</returns>
+        [UnityTest]
+        public IEnumerator SceneUnload_StopsDetectorOnce()
+        {
+            Scene scene = PrepareScene(out _, out ProbeSource source, out _, out _);
+
+            yield return SceneManager.UnloadSceneAsync(scene);
+
+            Assert.That(source.StopCount, Is.EqualTo(1));
+        }
+
+        /// <summary>Scene unload permits registration of another anchor with the same ID.</summary>
+        /// <returns>Unity operations that unload the authored scene.</returns>
+        [UnityTest]
+        public IEnumerator SceneUnload_FreesAnchorId()
+        {
+            Scene scene = PrepareScene(out Anchor previous, out _, out _, out _);
+
+            yield return SceneManager.UnloadSceneAsync(scene);
+
+            Anchor next = TestRealm.GetOrCreateAnchor("scene");
+
+            Assert.That(next, Is.Not.SameAs(previous));
+        }
+
+        /// <summary>Scene unload permits a prepared entity key to be reused.</summary>
+        /// <returns>Unity operations that unload the authored scene.</returns>
+        [UnityTest]
+        public IEnumerator SceneUnload_FreesPreparedKey()
+        {
+            Scene scene = PrepareScene(out _, out _, out _, out _);
+
+            yield return SceneManager.UnloadSceneAsync(scene);
+
+            TestRealm.GetOrCreateAnchor("scene");
+            ProbeGhost next = TestRealm.Prepare<ProbeGhost>("scene", Kind, "prepared");
+
+            Assert.That(next, Is.Not.Null);
+        }
+
+        private void TryAttachToSecondAnchor(ProbeSource source)
+        {
+            try
+            {
+                TestRealm.GetOrCreateAnchor("second", source);
+            }
+            catch (InvalidOperationException)
+            {
+                // Inspect the original attachment after rejection.
+            }
+        }
+
+        private void ConfigureStartupBatch(
+            out ProbeSource retained,
+            out ProbeGhost prepared,
+            out ProbeGhost kept,
+            out ProbeSource[] additions,
+            out Anchor anchor,
+            out ProbeSource[] sources)
+        {
+            retained = new ProbeSource();
+            anchor = TestRealm.GetOrCreateAnchor("anchor", retained);
+            kept = retained.Publish("kept");
+            prepared = TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared");
+            TestRealm.Update();
+
             ProbeSource added = new ProbeSource();
             added.Starting = () =>
             {
@@ -54,101 +527,50 @@ namespace Emas.Tests
             };
             ProbeSource alsoAdded = new ProbeSource();
             alsoAdded.Starting = () => alsoAdded.Publish("another");
-            ProbeSource failing = new ProbeSource();
-            failing.Starting = () =>
+            ProbeSource failed = new ProbeSource();
+            failed.Starting = () =>
             {
-                failing.Publish("failed");
+                failed.Publish("failed");
                 throw new InvalidOperationException("start failed");
             };
-
-            // Act
-            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
-                TestRealm.GetOrCreateAnchor("anchor", retained, added, alsoAdded, failing));
-
-            // Assert. Roll back new attachments and restore the prepared root.
-            Assert.That(error.Message, Is.EqualTo("start failed"));
-            Assert.That(anchor.Detectors, Is.EquivalentTo(new[] { retained }));
-            Assert.That(retained.IsActive, Is.True);
-            Assert.That(retained.StopCount, Is.Zero);
-            Assert.That(added.IsAttached, Is.False);
-            Assert.That(added.StopCount, Is.EqualTo(1));
-            Assert.That(alsoAdded.IsAttached, Is.False);
-            Assert.That(alsoAdded.StopCount, Is.EqualTo(1));
-            Assert.That(failing.IsAttached, Is.False);
-            Assert.That(failing.StopCount, Is.EqualTo(1));
-            IGhost found;
-            Assert.That(TestRealm.TryGetGhost(prepared.Key, out found), Is.True);
-            Assert.That(found, Is.SameAs(prepared));
-            Assert.That(prepared.IsAvailable, Is.False);
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(kept));
+            additions = new[] { added, alsoAdded, failed };
+            sources = new[] { retained, added, alsoAdded, failed };
         }
 
-        /// <summary>
-        /// A disposed realm cannot create unmanaged scene objects or accept mutations.
-        /// </summary>
-        [Test]
-        public void DisposedRealm_RejectsMutationsAndKeepsDisposeIdempotent()
+        private void AttemptStartupBatch(Anchor anchor, ProbeSource[] sources)
         {
-            // Arrange
+            try
+            {
+                TestRealm.GetOrCreateAnchor(anchor.Id, sources);
+            }
+            catch (InvalidOperationException)
+            {
+                // Inspect rollback state after the startup failure.
+            }
+        }
+
+        private void DisposeTrackedRealm(out ProbeGhost ghost)
+        {
             ProbeSource source = new ProbeSource();
             TestRealm.GetOrCreateAnchor("anchor", source);
-            ProbeGhost ghost = source.Publish("car");
+            ghost = source.Publish("car");
             TestRealm.Update();
-            ManifestationBlueprint blueprint = CreateManifestationBlueprint();
-
             TestRealm.Dispose();
-
-            // Act and assert
-            Assert.That(ghost.Anchor, Is.Null);
-            Assert.Throws<ObjectDisposedException>(() => TestRealm.GetOrCreateAnchor("late"));
-            Assert.Throws<ObjectDisposedException>(() => TestRealm.RegisterManifestationBlueprint(blueprint));
-            Assert.Throws<ObjectDisposedException>(() => TestRealm.Prepare<ProbeGhost>("anchor", Kind, "late"));
-            Assert.Throws<ObjectDisposedException>(() => TestRealm.Manifest(ghost));
-            Assert.Throws<ObjectDisposedException>(() => TestRealm.Demanifest(ghost));
-            Assert.Throws<ObjectDisposedException>(() => TestRealm.RemoveAnchor("anchor"));
-            Assert.Throws<ObjectDisposedException>(() => TestRealm.Query().OnAvailable(value =>
-            {
-            }));
-            Assert.DoesNotThrow(() => TestRealm.Dispose());
-            Assert.DoesNotThrow(() => TestRealm.Update());
-            Assert.That(TestRealm.Query().Count, Is.EqualTo(0));
         }
 
-        /// <summary>
-        /// Direct anchor disposal unregisters prepared records immediately and rejects mutations.
-        /// </summary>
-        [Test]
-        public void DisposedAnchor_UnregistersBeforeDeferredDestruction()
+        private Anchor PrepareAnchor(out ProbeGhost prepared)
         {
-            // Arrange
             ProbeSource source = new ProbeSource();
             Anchor anchor = TestRealm.GetOrCreateAnchor("anchor", source);
-            ProbeGhost prepared = TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared");
-
-            // Act
-            anchor.Dispose();
-            bool stillRegistered = TestRealm.TryGetGhost(prepared.Key, out IGhost _);
-            Anchor next = TestRealm.GetOrCreateAnchor("anchor");
-            ProbeGhost replacement = TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared");
-
-            // Assert
-            Assert.That(prepared.Anchor, Is.Null);
-            Assert.That(stillRegistered, Is.False);
-            Assert.Throws<ObjectDisposedException>(() => anchor.AddDetector(new ProbeSource()));
-            Assert.That(next, Is.Not.SameAs(anchor));
-            Assert.That(replacement, Is.Not.SameAs(prepared));
+            prepared = TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared");
+            return anchor;
         }
 
-        /// <summary>
-        /// A replacement failure removes its population and supports recovery with new ghost objects.
-        /// </summary>
-        [Test]
-        public void FailedReplacement_RemovesPopulationAndCanRecover()
+        private ProbeSource ReplaceWithFailingDetector(out Anchor anchor, out ProbeGhost ghost)
         {
-            // Arrange
             ProbeSource source = new ProbeSource();
-            Anchor anchor = TestRealm.GetOrCreateAnchor("anchor", source);
-            ProbeGhost ghost = source.Publish("car");
+            anchor = TestRealm.GetOrCreateAnchor("anchor", source);
+            ghost = source.Publish("car");
             TestRealm.Update();
             ProbeSource failed = new ProbeSource();
             failed.Starting = () =>
@@ -156,46 +578,32 @@ namespace Emas.Tests
                 failed.Publish("car");
                 throw new InvalidOperationException("replacement failed");
             };
-            ProbeSource recovery = new ProbeSource();
 
-            // Act
-            Assert.Throws<InvalidOperationException>(() => anchor.ReplaceDetector(source, failed));
-            bool stillRegistered = TestRealm.TryGetGhost(ghost.Key, out IGhost _);
-            bool failedDetectorAttached = failed.IsAttached;
-            bool failedDetectorActive = failed.IsActive;
+            try
+            {
+                anchor.ReplaceDetector(source, failed);
+            }
+            catch (InvalidOperationException)
+            {
+                // Inspect the population after the replacement rolls back.
+            }
 
-            anchor.ReplaceDetector(failed, recovery);
-            ProbeGhost recovered = recovery.Publish("car");
-            TestRealm.Update();
-
-            // Assert
-            Assert.That(stillRegistered, Is.False);
-            Assert.That(failedDetectorAttached, Is.True);
-            Assert.That(failedDetectorActive, Is.False);
-            Assert.That(recovered, Is.Not.SameAs(ghost));
-            Assert.That(recovered.Key, Is.EqualTo(ghost.Key));
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(recovered));
+            return failed;
         }
 
-        /// <summary>
-        /// Replacement startup can reclaim retained identities across multiple dispatch batches.
-        /// Later queued traffic does not keep unreported identities alive after startup finishes.
-        /// </summary>
-        [Test]
-        public void Replacement_WaitsForStartupPublicationsBeforeRemovingUnreportedGhosts()
+        private ProbeSource BeginQueuedReplacement(out ProbeGhost retained, out ProbeGhost abandoned, out Func<ProbeGhost> find)
         {
-            // Arrange
             ProbeSource original = new ProbeSource();
             Anchor anchor = TestRealm.GetOrCreateAnchor("anchor", original);
-            ProbeGhost retained = original.Publish("retained");
-            ProbeGhost abandoned = original.Publish("abandoned");
+            retained = original.Publish("retained");
+            abandoned = original.Publish("abandoned");
             TestRealm.Update();
 
             ProbeSource replacement = new ProbeSource();
             ProbeGhost reclaimed = null;
             replacement.Starting = () =>
             {
-                // Queue enough work to delay finding the old root until a later update.
+                // Delay the report until a later dispatch batch.
                 for (int index = 0; index < 256; index++)
                 {
                     replacement.Queue(() => { });
@@ -203,71 +611,23 @@ namespace Emas.Tests
 
                 replacement.Queue(() => reclaimed = replacement.Publish("retained"));
             };
-
-            int laterCalls = 0;
-            Action laterTraffic = null;
-            laterTraffic = () =>
-            {
-                laterCalls++;
-                replacement.Queue(laterTraffic);
-            };
-
-            // Act
             anchor.ReplaceDetector(original, replacement);
-            replacement.Queue(laterTraffic);
-
-            // Keep both old roots while the startup reports are still queued.
-            TestRealm.Update();
-            ProbeGhost firstPublication = reclaimed;
-            bool retainedBeforeStartupEnds = TestRealm.TryGetGhost(retained.Key, out IGhost _);
-            bool abandonedBeforeStartupEnds = TestRealm.TryGetGhost(abandoned.Key, out IGhost _);
-            int visibleBeforeStartupEnds = TestRealm.Query().Count;
-
-            // Later traffic must not retain an unreported root after startup completes.
-            TestRealm.Update();
-
-            // Assert
-            Assert.That(firstPublication, Is.Null);
-            Assert.That(retainedBeforeStartupEnds, Is.True);
-            Assert.That(abandonedBeforeStartupEnds, Is.True);
-            Assert.That(visibleBeforeStartupEnds, Is.Zero);
-            Assert.That(reclaimed, Is.SameAs(retained));
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(retained));
-            Assert.That(TestRealm.TryGetGhost(abandoned.Key, out IGhost _), Is.False);
-            Assert.That(laterCalls, Is.EqualTo(1));
+            find = () => reclaimed;
+            return replacement;
         }
 
-        /// <summary>
-        /// Scene unload removes both published and prepared roots and permits identity reuse.
-        /// </summary>
-        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
-        [UnityTest]
-        public IEnumerator SceneUnload_RemovesAnchorAndAllItsRecords()
+        private Scene PrepareScene(
+            out Anchor anchor, out ProbeSource source, out ProbeGhost published, out ProbeGhost prepared)
         {
-            // Arrange
             Scene scene = SceneManager.CreateScene("Emas lifecycle " + Guid.NewGuid().ToString("N"));
             GameObject frame = new GameObject("Scene frame");
             SceneManager.MoveGameObjectToScene(frame, scene);
-            ProbeSource source = new ProbeSource();
-            Anchor anchor = TestRealm.GetOrCreateAnchor("scene", frame.transform, source);
-            ProbeGhost ghost = source.Publish("published");
-            ProbeGhost prepared = TestRealm.Prepare<ProbeGhost>("scene", Kind, "prepared");
+            source = new ProbeSource();
+            anchor = TestRealm.GetOrCreateAnchor("scene", frame.transform, source);
+            published = source.Publish("published");
+            prepared = TestRealm.Prepare<ProbeGhost>("scene", Kind, "prepared");
             TestRealm.Update();
-
-            // Act
-            yield return SceneManager.UnloadSceneAsync(scene);
-            int visibleAfterUnload = TestRealm.Query().Count;
-            Anchor next = TestRealm.GetOrCreateAnchor("scene");
-            ProbeGhost nextPrepared = TestRealm.Prepare<ProbeGhost>("scene", Kind, "prepared");
-
-            // Assert
-            Assert.That(visibleAfterUnload, Is.Zero);
-            Assert.That(ghost == null, Is.True);
-            Assert.That(prepared == null, Is.True);
-            Assert.That(source.StopCount, Is.EqualTo(1));
-
-            Assert.That(next, Is.Not.SameAs(anchor));
-            Assert.That(nextPrepared, Is.Not.Null);
+            return scene;
         }
     }
 }

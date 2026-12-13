@@ -12,8 +12,13 @@ namespace Emas.Tests
         /// <summary>
         /// Exact names select independent appearances, including LOD variants; unknown or unspecified names use the fallback.
         /// </summary>
-        [Test]
-        public void ResolveViewPrefab_UsesExactNameAndFallback()
+        /// <param name="variantName">The requested appearance name, or null for an unspecified appearance.</param>
+        /// <param name="expectedName">The expected prefab name.</param>
+        [TestCase("small_car", "car", TestName = "ResolveViewPrefab_SelectsExactName")]
+        [TestCase("small_car_low", "car low", TestName = "ResolveViewPrefab_SelectsNamedLod")]
+        [TestCase("SMALL_CAR", "fallback", TestName = "ResolveViewPrefab_UsesFallbackForCaseMismatch")]
+        [TestCase(null, "fallback", TestName = "ResolveViewPrefab_UsesFallbackForUnspecifiedVariant")]
+        public void ResolveViewPrefab_SelectsConfiguredAppearance(string variantName, string expectedName)
         {
             // Arrange
             ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
@@ -25,25 +30,15 @@ namespace Emas.Tests
                 ManifestationVariant car = new ManifestationVariant("small_car", full);
                 ManifestationVariant carLow = new ManifestationVariant("small_car_low", low);
                 Kind kind = new Kind("cars");
-                Variant differentCase = new Variant("SMALL_CAR");
                 blueprint.Configure(kind, null, new[] { car, carLow }, fallback);
+                Variant variant = variantName == null ? Variant.None : new Variant(variantName);
+                GameObject expected = Array.Find(new[] { full, low, fallback }, prefab => prefab.name == expectedName);
 
                 // Act
-                GameObject exact = blueprint.ResolveViewPrefab(car.Variant);
-                GameObject lod = blueprint.ResolveViewPrefab(carLow.Variant);
-                GameObject caseMismatch = blueprint.ResolveViewPrefab(differentCase);
-                GameObject unspecified = blueprint.ResolveViewPrefab(Variant.None);
-
-                // Remove the fallback and the LOD row to check how the missing variant resolves.
-                blueprint.Configure(kind, null, new[] { car }, null);
-                GameObject withoutFallback = blueprint.ResolveViewPrefab(carLow.Variant);
+                GameObject selected = blueprint.ResolveViewPrefab(variant);
 
                 // Assert
-                Assert.That(exact, Is.SameAs(full));
-                Assert.That(lod, Is.SameAs(low));
-                Assert.That(caseMismatch, Is.SameAs(fallback));
-                Assert.That(unspecified, Is.SameAs(fallback));
-                Assert.That(withoutFallback, Is.Null);
+                Assert.That(selected, Is.SameAs(expected));
             }
             finally
             {
@@ -54,23 +49,39 @@ namespace Emas.Tests
             }
         }
 
+        /// <summary>An unknown appearance resolves to null when no fallback is configured.</summary>
+        [Test]
+        public void ResolveViewPrefab_ReturnsNullWithoutFallback()
+        {
+            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
+            GameObject prefab = new GameObject("car");
+            try
+            {
+                blueprint.Configure(
+                    new Kind("cars"), null, new[] { new ManifestationVariant("small_car", prefab) }, null);
+
+                GameObject selected = blueprint.ResolveViewPrefab(new Variant("small_car_low"));
+
+                Assert.That(selected, Is.Null);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(blueprint);
+                UnityEngine.Object.DestroyImmediate(prefab);
+            }
+        }
+
         /// <summary>
-        /// Invalid names and missing prefabs are rejected when constructing a named appearance in code.
+        /// An appearance name cannot be blank.
         /// </summary>
         [Test]
-        public void ManifestationVariant_RequiresNameAndPrefab()
+        public void ManifestationVariant_RejectsBlankName()
         {
             // Arrange
             GameObject prefab = new GameObject("view");
             try
             {
-                // Act
-                Exception invalidName = Assert.Catch(() => new ManifestationVariant("  ", prefab));
-                Exception missingPrefab = Assert.Catch(() => new ManifestationVariant("car", null));
-
-                // Assert
-                Assert.That(invalidName, Is.TypeOf<ArgumentException>());
-                Assert.That(missingPrefab, Is.TypeOf<ArgumentNullException>());
+                Assert.Throws<ArgumentException>(() => new ManifestationVariant("  ", prefab));
             }
             finally
             {
@@ -78,11 +89,41 @@ namespace Emas.Tests
             }
         }
 
+        /// <summary>A named appearance requires a prefab.</summary>
+        [Test]
+        public void ManifestationVariant_RejectsMissingPrefab()
+        {
+            Assert.Throws<ArgumentNullException>(() => new ManifestationVariant("car", null));
+        }
+
+        /// <summary>Configuration rejects invalid appearance rows.</summary>
+        /// <param name="duplicateName">Whether to supply duplicate names instead of an unconfigured row.</param>
+        [TestCase(true, TestName = "Configure_RejectsDuplicateNames")]
+        [TestCase(false, TestName = "Configure_RejectsUnconfiguredRow")]
+        public void Configure_RejectsInvalidRows(bool duplicateName)
+        {
+            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
+            GameObject prefab = new GameObject("car");
+            try
+            {
+                ManifestationVariant[] rows = CreateInvalidRows(prefab, duplicateName);
+
+                Assert.Throws<ArgumentException>(() => blueprint.Configure(new Kind("cars"), null, rows, null));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(blueprint);
+                UnityEngine.Object.DestroyImmediate(prefab);
+            }
+        }
+
         /// <summary>
         /// Duplicate names and unconfigured rows leave the blueprint's previous mapping usable.
         /// </summary>
-        [Test]
-        public void Configure_RejectsInvalidRowsAtomically()
+        /// <param name="duplicateName">Whether to supply duplicate names instead of an unconfigured row.</param>
+        [TestCase(true, TestName = "Configure_PreservesMappingAfterDuplicateNames")]
+        [TestCase(false, TestName = "Configure_PreservesMappingAfterUnconfiguredRow")]
+        public void Configure_InvalidRowsPreservePreviousMapping(bool duplicateName)
         {
             // Arrange
             ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
@@ -91,20 +132,23 @@ namespace Emas.Tests
             try
             {
                 ManifestationVariant first = new ManifestationVariant("car", original);
-                ManifestationVariant duplicate = new ManifestationVariant("car", replacement);
-                ManifestationVariant[] duplicateRows = { first, duplicate };
-                ManifestationVariant[] unconfiguredRows = { default(ManifestationVariant) };
+                ManifestationVariant[] rows = CreateInvalidRows(replacement, duplicateName);
                 Kind kind = new Kind("cars");
                 blueprint.Configure(kind, null, new[] { first }, null);
 
                 // Act
-                Exception duplicateError = Assert.Catch(() => blueprint.Configure(kind, null, duplicateRows, null));
-                Exception unconfiguredError = Assert.Catch(() => blueprint.Configure(kind, null, unconfiguredRows, null));
+                try
+                {
+                    blueprint.Configure(kind, null, rows, null);
+                }
+                catch (ArgumentException)
+                {
+                    // Inspect the previously configured mapping after rejection.
+                }
+
                 GameObject retained = blueprint.ResolveViewPrefab(first.Variant);
 
                 // Assert
-                Assert.That(duplicateError, Is.TypeOf<ArgumentException>());
-                Assert.That(unconfiguredError, Is.TypeOf<ArgumentException>());
                 Assert.That(retained, Is.SameAs(original));
             }
             finally
@@ -142,6 +186,17 @@ namespace Emas.Tests
                 UnityEngine.Object.DestroyImmediate(original);
                 UnityEngine.Object.DestroyImmediate(replacement);
             }
+        }
+
+        private static ManifestationVariant[] CreateInvalidRows(GameObject prefab, bool duplicateName)
+        {
+            if (duplicateName)
+            {
+                ManifestationVariant row = new ManifestationVariant("car", prefab);
+                return new[] { row, row };
+            }
+
+            return new[] { default(ManifestationVariant) };
         }
     }
 }
