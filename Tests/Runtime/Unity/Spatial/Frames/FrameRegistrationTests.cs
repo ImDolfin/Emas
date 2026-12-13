@@ -101,17 +101,18 @@ namespace Emas.Tests
 
                 // Act
                 runtime.Update();
+                bool? pendingWasActive = pending?.IsActive;
+                bool? pendingWasAvailable = pending?.IsAvailable;
+                Exception disposedError = Assert.Catch(() => runtime.Update());
+                pending?.Dispose();
 
                 // Assert
                 Assert.That(source.Samples, Is.EqualTo(1));
-                Assert.That(pending, Is.Not.Null);
                 Assert.That(existing.IsActive, Is.False);
-                Assert.That(pending.IsActive, Is.False);
-                Assert.That(pending.IsAvailable, Is.False);
+                Assert.That(pendingWasActive, Is.False);
+                Assert.That(pendingWasAvailable, Is.False);
 
-                // Act and assert. Check operations on the disposed runtime and pending registration.
-                Assert.Throws<ObjectDisposedException>(() => runtime.Update());
-                Assert.DoesNotThrow(() => pending.Dispose());
+                Assert.That(disposedError, Is.TypeOf<ObjectDisposedException>());
             }
         }
 
@@ -137,7 +138,7 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>A newer connection from a queued reset callback supersedes an older unpublished parent assignment.</summary>
+        /// <summary>A connection from a queued reset callback supersedes an older pending parent assignment.</summary>
         [Test]
         public void ResetCallback_PreservesTheLatestRequestedParentConnection()
         {
@@ -207,41 +208,37 @@ namespace Emas.Tests
                 realm.ReferenceFrame = new ReferenceFrame { Source = held };
                 SpatialSetup.For(realm).Timing.ClockReference = held;
 
-                // Act. Publish the initial observation.
+                // Act. Remove and republish the held observation around a collection.
                 PublishPosition(detector, "held", 10);
                 realm.Update();
+                SpatialSource beforeRemoval = held.Observe();
 
-                // Assert
-                Assert.That(held.Observe().Position.X, Is.EqualTo(10));
-
-                // Act and assert. Remove the held observation and check that the port becomes unavailable.
                 detector.Leave("held");
                 realm.Update();
-                Assert.That(held.Observe().IsAvailable, Is.False);
+                bool availableAfterRemoval = held.Observe().IsAvailable;
 
-                // Arrange. Capture weak references to a removed port and an active port.
                 WeakReference removed = CaptureRemovedPort(realm, detector);
                 WeakReference active = CaptureActivePort(realm, detector);
-
-                // Act. Collect any released ports.
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
 
-                // Assert
-                Assert.That(removed.IsAlive, Is.False);
-                Assert.That(active.IsAlive, Is.True);
-                Assert.That(
-                    SpatialSetup.Source(realm, new Key("ports", new Kind("source-port"), "active")),
-                    Is.SameAs(active.Target));
+                object activeAfterCollection = active.Target;
+                bool removedCollected = !removed.IsAlive;
+                ISpatialSource activePort = SpatialSetup.Source(realm, new Key("ports", new Kind("source-port"), "active"));
                 realm.Update();
-
-                // Act and assert. Republish through the held port.
                 PublishPosition(detector, "held", 20);
                 realm.Update();
+                SpatialSource republished = held.Observe();
+
+                // Assert
+                Assert.That(beforeRemoval.Position.X, Is.EqualTo(10));
+                Assert.That(availableAfterRemoval, Is.False);
+                Assert.That(removedCollected, Is.True);
+                Assert.That(activePort, Is.SameAs(activeAfterCollection).And.Not.Null);
                 Assert.That(SpatialSetup.Source(realm, heldKey), Is.SameAs(held));
-                Assert.That(held.Observe().IsAvailable, Is.True);
-                Assert.That(held.Observe().Position.X, Is.EqualTo(20));
+                Assert.That(republished.IsAvailable, Is.True);
+                Assert.That(republished.Position.X, Is.EqualTo(20));
                 GC.KeepAlive(held);
                 GC.KeepAlive(realm);
             }

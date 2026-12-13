@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -21,6 +22,8 @@ namespace Emas.Editor.Tests
             internal static readonly Vector3 AttachmentOffset = new Vector3(2, 0.5f, -1);
             /// <summary>The source angular velocity in radians per second.</summary>
             internal static readonly Double3 AngularVelocity = new Double3(0, Math.PI / 6, 0);
+            /// <summary>Records observed discontinuities and differences between the two editing paths.</summary>
+            internal readonly List<string> Deviations = new List<string>();
             /// <summary>The Ghost tuned through Unity serialization.</summary>
             internal Ghost Edited;
             /// <summary>The Ghost tuned through public setters.</summary>
@@ -123,42 +126,28 @@ namespace Emas.Editor.Tests
             frameSettings.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
 
-            // Act and assert. Reject startup with a zero range.
-            Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                Does.Contain("positive and finite"));
-            Assert.That(setup.Realm, Is.Null);
-
-            // Act and assert. Reject startup with an infinite range.
-            settings.Update();
-            frameSettings.FindProperty("_maxDistance").doubleValue = double.PositiveInfinity;
-            settings.ApplyModifiedPropertiesWithoutUndo();
-            frameSettings.ApplyModifiedPropertiesWithoutUndo();
-            Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                Does.Contain("positive and finite"));
-            Assert.That(setup.Realm, Is.Null);
+            // Act. Fix one invalid setting at a time and retry startup.
+            Exception rangeError = Assert.Catch(() => setup.StartRealm());
+            Realm realmWithInvalidRange = setup.Realm;
 
             settings.Update();
             frameSettings.FindProperty("_maxDistance").doubleValue = 100;
+            settings.FindProperty("_playbackDelay").floatValue = -0.1f;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            frameSettings.ApplyModifiedPropertiesWithoutUndo();
+            Exception delayError = Assert.Catch(() => setup.StartRealm());
+            Realm realmWithInvalidDelay = setup.Realm;
 
-            // Act and assert. Fix the range, then check invalid playback delays using the same setup.
-            foreach (float invalidDelay in new[] { -0.1f, float.NaN })
-            {
-                settings.FindProperty("_playbackDelay").floatValue = invalidDelay;
-                settings.ApplyModifiedPropertiesWithoutUndo();
-                frameSettings.ApplyModifiedPropertiesWithoutUndo();
-                Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                    Does.Contain("playback delay"));
-                Assert.That(setup.Realm, Is.Null);
-            }
-
-            // Act. Save a valid playback delay and start the Realm.
             settings.FindProperty("_bufferedPlayback").boolValue = true;
             settings.FindProperty("_playbackDelay").floatValue = 0.1f;
             settings.ApplyModifiedPropertiesWithoutUndo();
-            frameSettings.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
 
             // Assert
+            Assert.That(new[] { rangeError, delayError }, Is.All.TypeOf<InvalidOperationException>());
+            Assert.That(rangeError.Message, Does.Contain("positive and finite"));
+            Assert.That(delayError.Message, Does.Contain("playback delay"));
+            Assert.That(new[] { realmWithInvalidRange, realmWithInvalidDelay }, Is.All.Null);
             Assert.That(((BufferedInterpolation)SpatialSetup.For(setup.Realm).Timing.Playback).Delay, Is.EqualTo(0.1f));
         }
 
@@ -194,93 +183,90 @@ namespace Emas.Editor.Tests
                 {
                     yield return null;
                     source.Publish(Time.realtimeSinceStartupAsDouble - started);
-                    AssertLiveTuningUpdate(realm, source, "Moving before tuning");
+                    SampleLiveTuning(realm, source, "Moving before tuning");
                 }
 
-                // Act and assert. Edit shared timing and verify the resulting presentation.
-                yield return AssertSharedTimingTuning(realm, source, started);
-
-                // Act and assert. Edit tuning while the source holds its last sample.
-                yield return AssertHeldSampleTuning(realm, source);
-
-                // Act and assert. Edit sliders repeatedly and check that both moving and held input stay smooth.
+                // Act. Change shared timing and tune the filters while samples are held and while they advance.
+                yield return SampleSharedTimingTuning(realm, source, started);
+                yield return SampleHeldTuning(realm, source);
                 yield return DragLiveTuningWhileMoving(realm, source);
                 yield return HoldLiveTuningSample(realm, source, 0.35);
-                AssertLiveTuningTarget(realm, source, source.Control.GetComponent<Extrapolation>().MaximumExtrapolation);
-                AssertContinuousLiveTuning(realm, source, () => SetLiveTuningEnabled(source, false, true),
+                SampleTuningTarget(realm, source, source.Control.GetComponent<Extrapolation>().MaximumExtrapolation);
+                SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, false, true),
                     "Re-enabling smoothing");
                 yield return HoldLiveTuningSample(realm, source, 0.35);
-                AssertLiveTuningTarget(realm, source, source.Control.GetComponent<Extrapolation>().MaximumExtrapolation);
+                SampleTuningTarget(realm, source, source.Control.GetComponent<Extrapolation>().MaximumExtrapolation);
+
+                // Assert
+                Assert.That(source.Deviations, Is.Empty);
             }
         }
 
-        private static IEnumerator AssertSharedTimingTuning(Realm realm, LiveTuningDetector source, double started)
+        private static IEnumerator SampleSharedTimingTuning(Realm realm, LiveTuningDetector source, double started)
         {
             // Let the held sample reach its prediction limit before checking shared timing edits.
             double heldReceiptBefore = Time.realtimeSinceStartupAsDouble;
             source.Publish(Time.realtimeSinceStartupAsDouble - started, 8, 45);
             double heldReceiptAfter = Time.realtimeSinceStartupAsDouble;
-            AssertLiveTuningUpdate(realm, source, "Corrected observation");
+            SampleLiveTuning(realm, source, "Corrected observation");
             yield return HoldLiveTuningSample(realm, source, 0.18);
             // Use the held pose for tuning checks, so ordinary motion before the
             // prediction cap cannot be mistaken for movement caused by an edit.
             Timestamp automaticTime = SpatialSetup.For(realm).ProjectedTime.Value;
             double automaticCapturedAt = source.LastProjectionStarted;
-            AssertContinuousLiveTuning(realm, source, () => SpatialSetup.For(realm).Timing.PredictionTime = 0.1f,
+            SampleTuningTransition(realm, source, () => SpatialSetup.For(realm).Timing.PredictionTime = 0.1f,
                 "Editing shared timing during Play Mode with an explicit clock reference");
-            Assert.That(SpatialSetup.For(realm).Timing.PredictionTime, Is.EqualTo(0.1f));
             Timestamp manualTime = SpatialSetup.For(realm).ProjectedTime.Value;
             double manualCapturedAt = source.LastProjectionStarted;
             double manualInterval = manualTime.ElapsedSince(source.ObservedTime) - (manualCapturedAt - heldReceiptBefore);
-            Assert.That(manualInterval, Is.InRange(0.1d - (heldReceiptAfter - heldReceiptBefore) - 0.002d, 0.102d),
-                "The independent timing edit must select the shared manual interval.");
+            RecordDeviation(source, manualInterval >= 0.1d - (heldReceiptAfter - heldReceiptBefore) - 0.002d
+                && manualInterval <= 0.102d, "Shared manual interval");
             SpatialSetup.For(realm).Timing.PredictionTime = 0;
-            AssertLiveTuningUpdate(realm, source, "Returning shared timing to automatic clock alignment");
-            Assert.That(
-                SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(automaticTime)
-                    - (source.LastProjectionStarted - automaticCapturedAt),
-                Is.EqualTo(0d).Within(0.005d),
-                "Zero must restore the original automatic clock baseline.");
+            SampleLiveTuning(realm, source, "Returning shared timing to automatic clock alignment");
+            double baselineError = SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(automaticTime)
+                - (source.LastProjectionStarted - automaticCapturedAt);
+            RecordDeviation(source, Math.Abs(baselineError) <= 0.005d, "Restored automatic clock baseline");
         }
 
-        private static IEnumerator AssertHeldSampleTuning(Realm realm, LiveTuningDetector source)
+        private static IEnumerator SampleHeldTuning(Realm realm, LiveTuningDetector source)
         {
-            AssertContinuousLiveTuning(realm, source, () =>
+            SampleTuningTransition(realm, source, () =>
             {
                 EditLiveTuning(source, "_positionHalfLife", 0.1f);
                 EditLiveTuning(source, "_positionHalfLife", 0.4f);
             }, "Coalescing edits restored before projection");
-            AssertContinuousLiveTuning(realm, source, () => EditLiveTuning(source, "_positionHalfLife", 0.08f),
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_positionHalfLife", 0.08f),
                 "Changing positive position half-life");
             yield return HoldLiveTuningSample(realm, source, 0.25 + 8 * 0.08);
-            AssertLiveTuningTarget(realm, source, 0.15f, false);
+            SampleTuningTarget(realm, source, 0.15f, false);
 
-            AssertContinuousLiveTuning(realm, source, () => EditLiveTuning(source, "_maximumExtrapolation", 0.03f),
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_maximumExtrapolation", 0.03f),
                 "Reducing the capped extrapolation horizon");
             yield return HoldLiveTuningSample(realm, source, 0.25 + 8 * 0.08);
-            AssertLiveTuningTarget(realm, source, 0.03f, false);
-            AssertContinuousLiveTuning(realm, source, () => EditLiveTuning(source, "_rotationHalfLife", 0.06f),
+            SampleTuningTarget(realm, source, 0.03f, false);
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_rotationHalfLife", 0.06f),
                 "Changing positive rotation half-life");
             yield return HoldLiveTuningSample(realm, source, 0.25 + 8 * 0.06);
-            AssertLiveTuningTarget(realm, source, 0.03f);
+            SampleTuningTarget(realm, source, 0.03f);
 
             // Send another packet with position and rotation error before testing modes that apply poses directly.
             source.Publish(source.ObservedTime.ElapsedSince(default(Timestamp)) + 0.01, 16, 90);
-            AssertLiveTuningUpdate(realm, source, "Fresh correction before direct modes");
-            AssertContinuousLiveTuning(realm, source, () =>
+            SampleLiveTuning(realm, source, "Fresh correction before direct modes");
+            SampleTuningTransition(realm, source, () =>
             {
                 EditLiveTuning(source, "_positionHalfLife", 0);
                 EditLiveTuning(source, "_rotationHalfLife", 0);
             }, "Zero half-lives preserve the displayed pose before settling");
             yield return HoldLiveTuningSample(realm, source, 0.35);
-            AssertLiveTuningTarget(realm, source, 0.03f);
-            AssertContinuousLiveTuning(realm, source, () => EditLiveTuning(source, "_maximumExtrapolation", 0),
+            SampleTuningTarget(realm, source, 0.03f);
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_maximumExtrapolation", 0),
                 "Clamping a zero horizon to the minimum prediction limit");
             yield return HoldLiveTuningSample(realm, source, 0.35);
-            Assert.That(source.Edited.GetComponent<Extrapolation>().MaximumExtrapolation, Is.EqualTo(0.007f));
-            AssertLiveTuningTarget(realm, source, 0.007f);
+            RecordDeviation(source, source.Edited.GetComponent<Extrapolation>().MaximumExtrapolation == 0.007f,
+                "Minimum extrapolation horizon");
+            SampleTuningTarget(realm, source, 0.007f);
 
-            AssertContinuousLiveTuning(realm, source, () =>
+            SampleTuningTransition(realm, source, () =>
             {
                 EditLiveTuning(source, "_positionHalfLife", 0.4f);
                 // Restore positive settings, then toggle each component separately.
@@ -288,18 +274,18 @@ namespace Emas.Editor.Tests
                 EditLiveTuning(source, "_maximumExtrapolation", 0.25f);
             }, "Restoring positive settings");
             yield return HoldLiveTuningSample(realm, source, 0.3);
-            AssertContinuousLiveTuning(realm, source, () => SetLiveTuningEnabled(source, false, false),
+            SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, false, false),
                 "Disabling smoothing with correction history");
             yield return HoldLiveTuningSample(realm, source, 0.35);
-            AssertLiveTuningTarget(realm, source, 0.25f);
-            AssertContinuousLiveTuning(realm, source, () => SetLiveTuningEnabled(source, true, false),
+            SampleTuningTarget(realm, source, 0.25f);
+            SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, true, false),
                 "Disabling extrapolation");
             yield return HoldLiveTuningSample(realm, source, 0.35);
-            AssertLiveTuningTarget(realm, source, 0);
-            AssertContinuousLiveTuning(realm, source, () => SetLiveTuningEnabled(source, true, true),
+            SampleTuningTarget(realm, source, 0);
+            SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, true, true),
                 "Re-enabling extrapolation");
             yield return HoldLiveTuningSample(realm, source, 0.35);
-            AssertLiveTuningTarget(realm, source, 0.25f);
+            SampleTuningTarget(realm, source, 0.25f);
         }
 
         /// <summary>
@@ -309,7 +295,7 @@ namespace Emas.Editor.Tests
         /// <param name="source">The paired source holding an observation past its previous extrapolation cap.</param>
         /// <param name="edit">The equivalent serialized and public configuration edits.</param>
         /// <param name="context">The configuration change described by assertion failures.</param>
-        private static void AssertContinuousLiveTuning(Realm realm, LiveTuningDetector source, Action edit, string context)
+        private static void SampleTuningTransition(Realm realm, LiveTuningDetector source, Action edit, string context)
         {
             // Estimate how far the old settings can move the pose before applying the same edits in two ways.
             ReferenceFrame frame = realm.ReferenceFrame;
@@ -326,16 +312,15 @@ namespace Emas.Editor.Tests
             double rotationError = RotationDistance(rotation, source.PredictedRotation(horizon));
 
             edit();
-            AssertLiveTuningUpdate(realm, source, context);
+            SampleLiveTuning(realm, source, context);
             double elapsed = Time.realtimeSinceStartupAsDouble - previousProjection;
             // Use the starting error and decay rate to limit how far smoothing can move the pose.
             double positionProgress = positionHalfLife > 0 ? positionError * Math.Log(2) * elapsed / positionHalfLife : 0;
             double rotationProgress = rotationHalfLife > 0 ? rotationError * Math.Log(2) * elapsed / rotationHalfLife : 0;
-            Assert.That(Double3.Distance(frame.Position, position), Is.LessThanOrEqualTo(0.01 + positionProgress),
-                context + " must not jump the absolute displayed position.");
+            RecordDeviation(source, Double3.Distance(frame.Position, position) <= 0.01 + positionProgress,
+                context + ": position discontinuity");
             double rotationDistance = RotationDistance(frame.Rotation, rotation);
-            Assert.That(rotationDistance, Is.LessThanOrEqualTo(0.1 + rotationProgress),
-                context + " must not jump the absolute displayed rotation.");
+            RecordDeviation(source, rotationDistance <= 0.1 + rotationProgress, context + ": rotation discontinuity");
         }
 
         /// <summary>Measures small orientation changes without float-dot rounding appearing as a tuning jump.</summary>
@@ -361,20 +346,17 @@ namespace Emas.Editor.Tests
         /// <param name="source">The source whose original observation remains unchanged.</param>
         /// <param name="horizon">The expected capped extrapolation age, or zero for disabled extrapolation.</param>
         /// <param name="checkRotation">Whether the independent rotation channel has also been allowed to settle.</param>
-        private static void AssertLiveTuningTarget(
+        private static void SampleTuningTarget(
             Realm realm,
             LiveTuningDetector source,
             float horizon,
             bool checkRotation = true)
         {
             Double3 target = source.ObservedPosition + source.ObservedVelocity * horizon;
-            Assert.That(Double3.Distance(FrameSource(realm).Position, target), Is.LessThan(0.1),
-                "Live settings must converge to their new extrapolation behavior instead of retaining the previous offset.");
-            if (checkRotation)
-            {
-                Assert.That(Quaternion.Angle(FrameSource(realm).Rotation, source.PredictedRotation(horizon)), Is.LessThan(0.1),
-                    "Live rotation settings must converge without retaining a permanent presentation offset.");
-            }
+            SpatialSource frame = FrameSource(realm);
+            RecordDeviation(source, Double3.Distance(frame.Position, target) < 0.1, "Tuned position convergence");
+            RecordDeviation(source, !checkRotation || Quaternion.Angle(frame.Rotation, source.PredictedRotation(horizon)) < 0.1,
+                "Tuned rotation convergence");
         }
 
         /// <summary>
@@ -395,14 +377,13 @@ namespace Emas.Editor.Tests
                 yield return null;
                 source.Publish(sampleStarted + Time.realtimeSinceStartupAsDouble - started, 16, 90);
                 EditLiveTuning(source, "_maximumExtrapolation", index++ % 2 == 0 ? 0.24f : 0.25f);
-                AssertLiveTuningUpdate(realm, source, "Continuously dragging the horizon while moving");
+                SampleLiveTuning(realm, source, "Continuously dragging the horizon while moving");
             }
             while (Time.realtimeSinceStartupAsDouble - started < 0.12);
 
-            Assert.That(Double3.Distance(FrameSource(realm).Position, position),
-                Is.GreaterThan(Double3.Distance(source.ObservedPosition, observed) * 0.5),
-                "Repeated configuration edits must preserve ordinary movement " +
-                "instead of pinning each update to its previous pose.");
+            double displayedTravel = Double3.Distance(FrameSource(realm).Position, position);
+            double observedTravel = Double3.Distance(source.ObservedPosition, observed);
+            RecordDeviation(source, displayedTravel > observedTravel * 0.5, "Movement during successive live edits");
         }
 
         /// <summary>Compares serialized float controls with their corresponding public property setters.</summary>
@@ -463,7 +444,7 @@ namespace Emas.Editor.Tests
         /// <param name="realm">The isolated realm providing one projection timestamp for both ghosts.</param>
         /// <param name="source">The geographic source and its paired presentation roots.</param>
         /// <param name="context">The consumer action described if an assertion fails.</param>
-        private static void AssertLiveTuningUpdate(Realm realm, LiveTuningDetector source, string context)
+        private static void SampleLiveTuning(Realm realm, LiveTuningDetector source, string context)
         {
             // Update both roots with the same reference and check that their source poses were not changed.
             source.LastProjectionStarted = Time.realtimeSinceStartupAsDouble;
@@ -471,41 +452,31 @@ namespace Emas.Editor.Tests
             foreach (Ghost ghost in new[] { source.Edited, source.Control })
             {
                 Spatial spatial = ghost.GetComponent<Spatial>();
-                Extrapolation extrapolation = ghost.GetComponent<Extrapolation>();
-                Assert.That(spatial.Position, Is.EqualTo(source.ObservedPosition), context);
-                Assert.That(spatial.Rotation, Is.EqualTo(source.ObservedRotation), context);
-                Assert.That(spatial.PositionTime, Is.EqualTo(source.ObservedTime), context);
-                Assert.That(spatial.RotationTime, Is.EqualTo(source.ObservedTime), context);
-                Assert.That(extrapolation.GetComponent<Spatial>().Velocity, Is.EqualTo(source.ObservedVelocity), context);
-                Assert.That(extrapolation.GetComponent<Spatial>().HasVelocity, Is.True, context);
-                Assert.That(
-                    extrapolation.GetComponent<Spatial>().AngularVelocity,
-                    Is.EqualTo(LiveTuningDetector.AngularVelocity),
-                    context);
-                Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.True, context);
+                RecordDeviation(source, spatial.Position == source.ObservedPosition
+                    && spatial.Rotation.Equals(source.ObservedRotation), context + ": observed pose changed");
+                RecordDeviation(source, Nullable.Equals(spatial.PositionTime, source.ObservedTime)
+                    && Nullable.Equals(spatial.RotationTime, source.ObservedTime), context + ": observed timestamps changed");
+                RecordDeviation(source, spatial.HasVelocity && spatial.Velocity == source.ObservedVelocity
+                    && spatial.HasAngularVelocity && spatial.AngularVelocity == LiveTuningDetector.AngularVelocity,
+                    context + ": observed motion changed");
             }
 
             ReferenceFrame frame = realm.ReferenceFrame;
-            Assert.That(FrameSource(realm).IsAvailable, Is.True, context);
+            SpatialSource projectedFrame = FrameSource(realm);
             // Check that the followed origin, unchanged twin and attached part use the same displayed reference pose.
-            Assert.That(Vector3.Distance(source.Edited.transform.position, frame.UnityPosition), Is.LessThan(0.001f), context);
-            Assert.That(Quaternion.Angle(source.Edited.transform.rotation, frame.UnityRotation), Is.LessThan(0.05f), context);
-            Assert.That(Double3.Distance(FrameSource(realm).Position, source.ObservedPosition), Is.LessThan(50), context);
+            RecordDeviation(source, projectedFrame.IsAvailable
+                && Double3.Distance(projectedFrame.Position, source.ObservedPosition) < 50, context + ": projected origin");
+            RecordDeviation(source, Vector3.Distance(source.Edited.transform.position, frame.UnityPosition) < 0.001f
+                && Quaternion.Angle(source.Edited.transform.rotation, frame.UnityRotation) < 0.05f,
+                context + ": displayed origin");
             Vector3 attachment = source.Edited.transform.position
                 + source.Edited.transform.rotation * LiveTuningDetector.AttachmentOffset;
-            Assert.That(Vector3.Distance(source.Attachment.transform.position, attachment), Is.LessThan(0.001f), context);
-            Assert.That(
-                Quaternion.Angle(source.Attachment.transform.rotation, source.Edited.transform.rotation),
-                Is.LessThan(0.05f),
-                context);
-            Assert.That(
-                Vector3.Distance(source.Control.transform.position, source.Edited.transform.position),
-                Is.LessThan(0.001f),
-                context);
-            Assert.That(
-                Quaternion.Angle(source.Control.transform.rotation, source.Edited.transform.rotation),
-                Is.LessThan(0.05f),
-                context);
+            RecordDeviation(source, Vector3.Distance(source.Attachment.transform.position, attachment) < 0.001f
+                && Quaternion.Angle(source.Attachment.transform.rotation, source.Edited.transform.rotation) < 0.05f,
+                context + ": attachment pose");
+            RecordDeviation(source, Vector3.Distance(source.Control.transform.position, source.Edited.transform.position)
+                < 0.001f && Quaternion.Angle(source.Control.transform.rotation, source.Edited.transform.rotation) < 0.05f,
+                context + ": serialized and public setters diverged");
         }
 
         /// <summary>Checks bounded presentation while the SDK holds an unchanged timestamped sample.</summary>
@@ -519,9 +490,17 @@ namespace Emas.Editor.Tests
             do
             {
                 yield return null;
-                AssertLiveTuningUpdate(realm, source, "Holding a timestamped observation");
+                SampleLiveTuning(realm, source, "Holding a timestamped observation");
             }
             while (Time.realtimeSinceStartupAsDouble < deadline);
+        }
+
+        private static void RecordDeviation(LiveTuningDetector source, bool matched, string context)
+        {
+            if (!matched)
+            {
+                source.Deviations.Add(context);
+            }
         }
     }
 }

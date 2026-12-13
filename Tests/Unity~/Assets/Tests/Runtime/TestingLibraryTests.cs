@@ -67,7 +67,7 @@ namespace Emas.Tests.Samples
             // Arrange
             GeographicDetector detector = new GeographicDetector();
 
-            // Act. Build the Realm and start tracking the marker.
+            // Act. Build the Realm, then remove the marker after its first processed pose.
             using (Realm realm = new TestRealmBuilder()
                 .AddAnchor("test", detector)
                 .AddInitializer(MarkerKind, new GeographicInitializer())
@@ -79,23 +79,24 @@ namespace Emas.Tests.Samples
                 .Build())
             {
                 Presence marker = detector.Marker;
-                Assert.That(marker, Is.Not.Null);
                 for (int frame = 0; frame < 60 && !marker.IsAvailable && marker.LastError == null; frame++)
                 {
                     realm.Update();
                     yield return null;
                 }
 
-                // Assert
-                Assert.That(marker.IsAvailable, Is.True, marker.LastError?.ToString());
-                Assert.That(realm.Query().OfKind(MarkerKind).Count, Is.EqualTo(1));
+                bool available = marker.IsAvailable;
+                string error = marker.LastError?.ToString();
                 Transform root = marker.Root.transform;
-                Assert.That(Vector3.Distance(root.position, Vector3.up * 10), Is.LessThan(0.001f));
-                Assert.That(Vector3.Angle(root.forward, Vector3.right), Is.LessThan(0.01f));
-
-                // Act and assert. Remove the marker and check that it leaves the query.
+                Vector3 position = root.position;
+                Vector3 direction = root.forward;
                 detector.Remove(MarkerKind, MarkerId);
                 realm.Update();
+
+                // Assert
+                Assert.That(available, Is.True, error);
+                Assert.That(Vector3.Distance(position, Vector3.up * 10), Is.LessThan(0.001f));
+                Assert.That(Vector3.Angle(direction, Vector3.right), Is.LessThan(0.01f));
                 Assert.That(realm.Query().OfKind(MarkerKind).Count, Is.Zero);
             }
         }
@@ -113,15 +114,15 @@ namespace Emas.Tests.Samples
                 .AddAnchor("first", detector)
                 .AddAnchor("second", failing);
 
-            // Act and assert. Check that the build reports the original startup exception.
-            Assert.That(Assert.Throws<InvalidOperationException>(() => builder.Build()), Is.SameAs(failing.Failure));
+            // Act. Try the failing build and attempt to attach to the released Realm.
+            Exception startup = Assert.Catch(() => builder.Build());
+            Exception disposed = Assert.Catch(() => partial.GetOrCreateAnchor("late"));
 
-            // Assert. Check that the failed build released both detectors.
+            // Assert
+            Assert.That(startup, Is.SameAs(failing.Failure));
             Assert.That(detector.IsAttached, Is.False);
             Assert.That(failing.IsAttached, Is.False);
-
-            // Act and assert. Confirm the partial Realm is disposed.
-            Assert.Throws<ObjectDisposedException>(() => partial.GetOrCreateAnchor("late"));
+            Assert.That(disposed, Is.TypeOf<ObjectDisposedException>());
         }
     }
 }

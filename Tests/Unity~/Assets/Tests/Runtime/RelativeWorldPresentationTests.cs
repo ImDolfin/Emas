@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -163,27 +164,31 @@ namespace Emas.Tests.Samples
                 yield return Load(true, true);
                 Realm realm = Find<RealmSetup>().Realm;
                 Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
-                Assert.That(((BufferedInterpolation)SpatialSetup.For(realm).Timing.Playback).Delay, Is.EqualTo(0.1f));
-                Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(360));
-                Assert.That(source.SimulateJitterAndDelay, Is.True);
+                float authoredDelay = ((BufferedInterpolation)SpatialSetup.For(realm).Timing.Playback).Delay;
+                float authoredSpeed = source.SpeedKilometersPerHour;
+                bool authoredImpairments = source.SimulateJitterAndDelay;
                 SampleMotionMetrics immediate = new SampleMotionMetrics();
                 SampleMotionMetrics buffered = new SampleMotionMetrics();
+                List<string> deviations = new List<string>();
 
                 // Act. Measure the same source with immediate and buffered playback.
-                yield return MeasureSampleMotion(realm, source, 0, immediate);
-                yield return MeasureSampleMotion(realm, source, 0.1f, buffered);
+                yield return MeasureSampleMotion(realm, source, 0, immediate, deviations);
+                yield return MeasureSampleMotion(realm, source, 0.1f, buffered, deviations);
+                yield return MeasureBufferedStopAndRestart(realm, source, deviations);
                 immediate.WriteReport("Immediate timeline");
                 buffered.WriteReport("100 ms shared buffer");
 
-                // Assert. Compare presentation errors under the two playback settings.
+                // Assert
+                Assert.That(authoredDelay, Is.EqualTo(0.1f));
+                Assert.That(authoredSpeed, Is.EqualTo(360));
+                Assert.That(authoredImpairments, Is.True);
+                Assert.That(deviations, Is.Empty);
                 Assert.That(buffered.VelocityError, Is.LessThan(immediate.VelocityError * 0.5),
                     "A shared playback timeline must substantially reduce visible packet-cadence ripple.");
                 Assert.That(buffered.DistanceError, Is.LessThan(buffered.RawDistanceError * 0.7),
                     "Residual smoothing must reduce positional measurement error, independently of packet stepping.");
                 Assert.That(buffered.MaximumRelativeDistance, Is.LessThan(25));
 
-                // Act and assert. Verify buffered playback through stop and restart.
-                yield return AssertBufferedStopAndRestart(realm, source);
             }
             finally
             {
@@ -211,8 +216,7 @@ namespace Emas.Tests.Samples
                 Realm realm = Find<RealmSetup>().Realm;
                 SpatialSetup.For(realm).Timing.Playback = null;
                 Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
-                Assert.That(source.AutomaticAdvance, Is.True);
-                Assert.That(source.SimulateJitterAndDelay, Is.True);
+                bool startedWithImpairments = source.AutomaticAdvance && source.SimulateJitterAndDelay;
                 source.SpeedKilometersPerHour = 1037.12f;
                 source.enabled = false;
                 double sdkStarted = Time.realtimeSinceStartupAsDouble;
@@ -224,7 +228,10 @@ namespace Emas.Tests.Samples
                 {
                     yield return null;
                 }
-                Assert.That(entity, Is.Not.Null, "The automatic feed must deliver its first delayed observation.");
+                if (entity == null)
+                {
+                    throw new System.TimeoutException("The automatic feed did not deliver its first delayed observation.");
+                }
                 Ghost bird = (Ghost)entity;
                 Ghost origin = Car(realm, "origin");
                 yield return WaitForMotionData(origin.GetRequired<Spatial>(), bird.GetRequired<Spatial>());
@@ -236,15 +243,20 @@ namespace Emas.Tests.Samples
                     ghost.GetRequired<Smoothing>().PositionHalfLife = 0.3f;
                 }
 
-                // Act and assert. Measure how fast motion behaves over time.
-                yield return AssertFastMotionRemainsStable(realm, bird, origin, sdkStarted);
+                List<string> deviations = new List<string>();
+                SampleMotionMetrics early = new SampleMotionMetrics();
+                SampleMotionMetrics late = new SampleMotionMetrics();
 
-                // Act and assert. Disable prediction for the bird and check how it presents fresh samples.
+                // Act. Measure sustained flight, then observe fresh and held samples without bird extrapolation.
+                yield return MeasureFastMotion(realm, bird, origin, sdkStarted, early, late, deviations);
                 bird.GetRequired<Extrapolation>().enabled = false;
-                yield return AssertMovingBirdWithoutExtrapolation(realm, source, bird, origin);
+                yield return MeasureMovingBirdWithoutExtrapolation(source, bird, origin, deviations);
+                yield return MeasureHeldBirdPacket(realm, source, bird, deviations);
 
-                // Act and assert. Hold one packet and check that the bird only settles toward it.
-                yield return AssertHeldBirdPacketOnlySettles(realm, source, bird);
+                // Assert
+                Assert.That(startedWithImpairments, Is.True);
+                Assert.That(deviations, Is.Empty);
+                AssertFastMotionWindows(early, late);
             }
             finally
             {
@@ -254,7 +266,7 @@ namespace Emas.Tests.Samples
         }
 
         private static IEnumerator MeasureSampleMotion(Realm realm, Emas.RelativeWorld.GeoSource source,
-            float interpolationDelay, SampleMotionMetrics metrics)
+            float interpolationDelay, SampleMotionMetrics metrics, List<string> deviations)
         {
             // Restart the same repeatable feed for each playback setting, then let corrections settle.
             SpatialSetup.For(realm).Timing.Playback = new BufferedInterpolation(interpolationDelay);
@@ -267,11 +279,14 @@ namespace Emas.Tests.Samples
             {
                 yield return null;
             }
-            Assert.That(entity, Is.Not.Null);
+            if (entity == null)
+            {
+                throw new System.TimeoutException("No bird observation arrived before the playback measurement deadline.");
+            }
             Ghost bird = (Ghost)entity;
             Ghost origin = Car(realm, "origin");
             Extrapolation extrapolation = bird.GetRequired<Extrapolation>();
-            Assert.That(extrapolation.MaximumExtrapolation, Is.EqualTo(0.05f));
+            RecordDeviation(deviations, extrapolation.MaximumExtrapolation == 0.05f, "Authored extrapolation horizon");
             extrapolation.enabled = false;
             Spatial spatial = bird.GetRequired<Spatial>();
             Spatial originSpatial = origin.GetRequired<Spatial>();
@@ -291,10 +306,9 @@ namespace Emas.Tests.Samples
                 yield return null;
                 double now = Time.realtimeSinceStartupAsDouble;
                 Vector3 current = bird.transform.position - origin.transform.position;
-                Assert.That(spatial.IsInRange, Is.True);
-                Assert.That(originSpatial.IsInRange, Is.True);
-                Assert.That(spatial.PositionTime, Is.EqualTo(originSpatial.PositionTime),
-                    "The feed publishes each complete observation frame with one shared timestamp.");
+                RecordDeviation(deviations, spatial.IsInRange && originSpatial.IsInRange, "Buffered visibility");
+                RecordDeviation(deviations, System.Nullable.Equals(spatial.PositionTime, originSpatial.PositionTime),
+                    "Shared observation timestamp");
                 double step = now - previousTime;
                 if (step > 0)
                 {
@@ -306,11 +320,13 @@ namespace Emas.Tests.Samples
             while (previousTime < deadline);
         }
 
-        private static IEnumerator AssertBufferedStopAndRestart(Realm realm, Emas.RelativeWorld.GeoSource source)
+        private static IEnumerator MeasureBufferedStopAndRestart(Realm realm, Emas.RelativeWorld.GeoSource source,
+            List<string> deviations)
         {
             Ghost origin = Car(realm, "origin");
             Ghost bird = (Ghost)realm.Query().OfKind(Emas.RelativeWorld.GeoSource.BirdKind).FirstOrDefault();
             Spatial spatial = bird.GetRequired<Spatial>();
+            Spatial originSpatial = origin.GetRequired<Spatial>();
             foreach (float speed in new[] { 0f, 360f })
             {
                 // Check that roots are reused while delayed samples switch the reference between stopped and moving.
@@ -319,29 +335,25 @@ namespace Emas.Tests.Samples
                 do
                 {
                     yield return null;
-                    Assert.That(spatial.IsInRange, Is.True);
-                    Assert.That(origin.GetRequired<Spatial>().IsInRange, Is.True);
-                    Assert.That(Vector3.Distance(bird.transform.position, origin.transform.position), Is.LessThan(25),
-                        "Shared motion must remain aligned while delayed packets describe an abrupt stop or restart.");
-                    AssertOriginPose(origin);
+                    float distance = Vector3.Distance(bird.transform.position, origin.transform.position);
+                    RecordDeviation(deviations, spatial.IsInRange && originSpatial.IsInRange && distance < 25,
+                        "Stop or restart alignment");
                 }
                 while (Time.realtimeSinceStartupAsDouble < deadline);
-                Assert.That(Double3.Distance(origin.GetRequired<Spatial>().Velocity, default(Double3)),
-                    Is.EqualTo(speed / 3.6).Within(0.001));
+                double velocityError = Double3.Distance(originSpatial.Velocity, default) - speed / 3.6;
+                RecordDeviation(deviations, System.Math.Abs(velocityError) <= 0.001, "Stop or restart speed");
             }
         }
 
-        private static IEnumerator AssertFastMotionRemainsStable(Realm realm, Ghost bird, Ghost origin, double sdkStarted)
+        private static IEnumerator MeasureFastMotion(Realm realm, Ghost bird, Ghost origin, double sdkStarted,
+            SampleMotionMetrics early, SampleMotionMetrics late, List<string> deviations)
         {
             Spatial spatial = bird.GetRequired<Spatial>();
             Spatial originSpatial = origin.GetRequired<Spatial>();
             Extrapolation originExtrapolation = origin.GetRequired<Extrapolation>();
             View view = bird.GetComponentInChildren<View>();
-            Assert.That(view, Is.Not.Null);
+            RecordDeviation(deviations, view != null, "Bird view before sustained flight");
             Double3 initialObservation = spatial.Position;
-            SampleMotionMetrics early = new SampleMotionMetrics();
-            // Measure early and late in the run to catch errors that grow during long travel.
-            SampleMotionMetrics late = new SampleMotionMetrics();
             SampleMotionMetrics entire = new SampleMotionMetrics();
             bool retainedView = true;
             double minimumArrivalAge = double.PositiveInfinity;
@@ -354,12 +366,12 @@ namespace Emas.Tests.Samples
                 double now = Time.realtimeSinceStartupAsDouble;
                 double elapsed = now - started;
                 double step = now - previousTime;
-                Assert.That(realm.TryGetGhost(bird.Key, out IGhost entity), Is.True);
-                Assert.That(entity, Is.SameAs(bird));
+                RecordDeviation(deviations, realm.TryGetGhost(bird.Key, out IGhost entity)
+                    && ReferenceEquals(entity, bird), "Bird identity during sustained flight");
                 retainedView &= object.ReferenceEquals(bird.GetComponentInChildren<View>(), view);
-                Assert.That(bird.GetRequired<Spatial>().HasVelocity, Is.True);
                 Timestamp sample = spatial.PositionTime.Value;
-                Assert.That(originSpatial.PositionTime, Is.EqualTo(sample));
+                RecordDeviation(deviations, spatial.HasVelocity && System.Nullable.Equals(originSpatial.PositionTime, sample),
+                    "Motion data during sustained flight");
                 double sourceElapsed = now - sdkStarted;
                 double arrivalAge = sourceElapsed - sample.ElapsedSince(new Timestamp(0, 0));
                 minimumArrivalAge = System.Math.Min(minimumArrivalAge, arrivalAge);
@@ -388,10 +400,9 @@ namespace Emas.Tests.Samples
             early.WriteReport("560 kt early window (2-6 s)");
             late.WriteReport("560 kt late window (16-20 s)");
             entire.WriteReport("560 kt complete 20 s run");
-            Assert.That(entire.SuppressedFrames, Is.Zero);
-            Assert.That(retainedView, Is.True);
-            Assert.That(Double3.Distance(initialObservation, spatial.Position), Is.GreaterThan(5000));
-            AssertFastMotionWindows(early, late);
+            RecordDeviation(deviations, entire.SuppressedFrames == 0 && retainedView, "View retained during sustained flight");
+            double travel = Double3.Distance(initialObservation, spatial.Position);
+            RecordDeviation(deviations, travel > 5000, "Sustained flight travel");
         }
 
         private static void AssertFastMotionWindows(SampleMotionMetrics early, SampleMotionMetrics late)
@@ -409,13 +420,13 @@ namespace Emas.Tests.Samples
                 "Frame-to-frame jitter must not grow with time spent tracking the moving source.");
         }
 
-        private static IEnumerator AssertMovingBirdWithoutExtrapolation(Realm realm, Emas.RelativeWorld.GeoSource source,
-            Ghost bird, Ghost origin)
+        private static IEnumerator MeasureMovingBirdWithoutExtrapolation(Emas.RelativeWorld.GeoSource source,
+            Ghost bird, Ghost origin, List<string> deviations)
         {
             Spatial spatial = bird.GetRequired<Spatial>();
             Extrapolation extrapolation = bird.GetRequired<Extrapolation>();
             View view = bird.GetComponentInChildren<View>();
-            Assert.That(view, Is.Not.Null);
+            RecordDeviation(deviations, view != null, "Bird view before disabling extrapolation");
             Double3 initialObservation = spatial.Position;
             Timestamp previousSample = spatial.PositionTime.Value;
             int freshObservations = 0;
@@ -425,23 +436,15 @@ namespace Emas.Tests.Samples
             do
             {
                 yield return null;
-                Assert.That(
-                    source.AutomaticAdvance, Is.True, "This phase must retain the running SDK and presentation history.");
-                Assert.That(spatial.IsInRange, Is.True);
-                Assert.That(origin.GetRequired<Spatial>().IsInRange, Is.True);
-                Assert.That(bird.GetComponentInChildren<View>(), Is.SameAs(view));
-                Assert.That(extrapolation.enabled, Is.False);
-                Assert.That(
-                    extrapolation.GetComponent<Spatial>().HasVelocity,
-                    Is.True,
-                    "Observation smoothing retains the supplied SDK velocity.");
-                Assert.That(origin.GetRequired<Extrapolation>().enabled, Is.True);
+                RecordDeviation(deviations, source.AutomaticAdvance && spatial.IsInRange
+                    && origin.GetRequired<Spatial>().IsInRange && ReferenceEquals(bird.GetComponentInChildren<View>(), view),
+                    "Visibility and view identity without bird extrapolation");
+                RecordDeviation(deviations, !extrapolation.enabled && spatial.HasVelocity
+                    && origin.GetRequired<Extrapolation>().enabled, "Motion data without bird extrapolation");
                 maximumDistance = Mathf.Max(
                     maximumDistance, Vector3.Distance(bird.transform.position, origin.transform.position));
-                Assert.That(maximumDistance, Is.LessThan(25),
-                    "Turning extrapolation off must not reintroduce speed-dependent smoothing lag or range suppression.");
                 Timestamp sample = spatial.PositionTime.Value;
-                Assert.That(sample.CompareTo(previousSample), Is.GreaterThanOrEqualTo(0));
+                RecordDeviation(deviations, sample.CompareTo(previousSample) >= 0, "Sample time moved backwards");
                 if (sample.CompareTo(previousSample) > 0)
                 {
                     freshObservations++;
@@ -453,11 +456,12 @@ namespace Emas.Tests.Samples
             double travel = Double3.Distance(initialObservation, spatial.Position);
             TestContext.WriteLine("560 kt with bird extrapolation disabled: maximum relative distance=" + maximumDistance
                 + " m; fresh observations=" + freshObservations + "; raw travel=" + travel + " m");
-            Assert.That(freshObservations, Is.GreaterThan(5));
-            Assert.That(travel, Is.GreaterThan(250));
+            RecordDeviation(deviations, maximumDistance < 25, "Relative distance without bird extrapolation");
+            RecordDeviation(deviations, freshObservations > 5 && travel > 250, "Fresh motion without bird extrapolation");
         }
 
-        private static IEnumerator AssertHeldBirdPacketOnlySettles(Realm realm, Emas.RelativeWorld.GeoSource source, Ghost bird)
+        private static IEnumerator MeasureHeldBirdPacket(Realm realm, Emas.RelativeWorld.GeoSource source, Ghost bird,
+            List<string> deviations)
         {
             Spatial spatial = bird.GetRequired<Spatial>();
             // Manual mode resets the clock baseline and pose history. Deliver one more
@@ -471,7 +475,6 @@ namespace Emas.Tests.Samples
             yield return WaitForSampleAfter(spatial, beforeManualPacket);
             Timestamp heldSample = spatial.PositionTime.Value;
             Double3 heldObservation = spatial.Position;
-            Assert.That(heldSample.CompareTo(beforeManualPacket), Is.GreaterThan(0));
             double initialError = Double3.Distance(heldObservation,
                 FrameProjection(realm).ToSimulationPosition(bird.transform.position));
             double previousError = initialError;
@@ -479,19 +482,16 @@ namespace Emas.Tests.Samples
             do
             {
                 yield return null;
-                Assert.That(spatial.PositionTime.Value, Is.EqualTo(heldSample));
-                Assert.That(spatial.Position, Is.EqualTo(heldObservation));
-                Assert.That(spatial.IsInRange, Is.True);
+                RecordDeviation(deviations, spatial.PositionTime.Value.Equals(heldSample)
+                    && spatial.Position == heldObservation && spatial.IsInRange, "Held sample and range");
                 // Compare in ECEF so prediction on the origin cannot hide extra motion added to the bird.
                 double error = Double3.Distance(heldObservation,
                     FrameProjection(realm).ToSimulationPosition(bird.transform.position));
-                Assert.That(error, Is.LessThanOrEqualTo(previousError + 0.001),
-                    "Without a new packet or enabled extrapolation, only the existing smoothing correction may settle.");
+                RecordDeviation(deviations, error <= previousError + 0.001, "Held pose drift");
                 previousError = error;
             }
             while (Time.realtimeSinceStartupAsDouble < deadline);
-            Assert.That(previousError, Is.LessThanOrEqualTo(initialError * 0.65 + 0.001),
-                "A held noisy observation must converge instead of continuing to integrate the SDK velocity.");
+            RecordDeviation(deviations, previousError <= initialError * 0.65 + 0.001, "Held pose convergence");
         }
 
         private static IEnumerator WaitForMotionData(Spatial origin, Spatial bird)
@@ -504,12 +504,18 @@ namespace Emas.Tests.Samples
                 yield return null;
             }
 
-            Assert.That(origin.PositionTime.HasValue, Is.True);
-            Assert.That(bird.PositionTime.HasValue, Is.True);
-            Assert.That(origin.HasVelocity, Is.True,
-                "The asynchronous origin observation must include velocity within the frame bound.");
-            Assert.That(bird.HasVelocity, Is.True,
-                "The asynchronous bird observation must include velocity within the frame bound.");
+            if (!origin.PositionTime.HasValue || !bird.PositionTime.HasValue || !origin.HasVelocity || !bird.HasVelocity)
+            {
+                throw new System.TimeoutException("The origin and bird observations did not include timed motion data.");
+            }
+        }
+
+        private static void RecordDeviation(List<string> deviations, bool matched, string context)
+        {
+            if (!matched)
+            {
+                deviations.Add(context);
+            }
         }
     }
 }

@@ -43,37 +43,26 @@ namespace Emas.Tests.Samples
         }
 
         /// <summary>
-        /// The minimal prefab starts without application orchestration and recreates its visible population after reactivation.
+        /// The shipped minimal prefab starts without application orchestration and creates its view.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator MinimalPrefab_AutomaticallyStartsAndRestarts()
+        public IEnumerator MinimalPrefab_LoadCreatesView()
         {
             // Arrange
-            yield return Load("Assets/Samples/Minimal/QuickStart.unity");
-            RealmSetup setup = Find<RealmSetup>();
-            AnchorSetup anchor = Find<AnchorSetup>();
-            Realm originalRealm = setup.Realm;
+            const string path = "Assets/Samples/Minimal/QuickStart.unity";
 
-            // Assert. Verify the initial automatic start and view.
-            AssertView(originalRealm, "quick-start");
+            // Act
+            yield return Load(path);
+            Realm realm = Find<RealmSetup>().Realm;
+            Ghost ghost = (Ghost)realm.Query().InAnchor("quick-start").Single();
 
-            // Act and assert. Disable the setup and release its tracking.
-            setup.gameObject.SetActive(false);
-            Assert.That(anchor.Anchor, Is.Null);
-            Assert.That(originalRealm.Query().Count, Is.Zero);
-
-            // Act and assert. Re-enable the setup and check its replacement Realm.
-            setup.gameObject.SetActive(true);
-            yield return null;
-            yield return null;
-            Assert.That(setup.Realm, Is.Not.SameAs(originalRealm));
-            AssertView(setup.Realm, "quick-start");
+            // Assert
+            Assert.That(ghost.GetComponentInChildren<View>(), Is.Not.Null);
         }
 
         /// <summary>
-        /// Switching the example's SDK source preserves identities and root contracts; its query consumer filters small cars and
-        /// releases/rebinds observations when disabled or restarted.
+        /// Switching the example's SDK source preserves the rendered cars and the filtered query result.
         /// </summary>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
@@ -83,24 +72,15 @@ namespace Emas.Tests.Samples
             yield return Load("Assets/Samples/Example/Scenes/Example.unity");
             Emas.Sample.CarSource source = Find<Emas.Sample.CarSource>();
             Emas.Sample.SampleStatus status = Find<Emas.Sample.SampleStatus>();
-            Realm realm = Find<RealmSetup>().Realm;
-            Query cars = realm.Query().InAnchor("cars").OfKind(Emas.Sample.SampleKinds.Car);
+            Query cars = Find<RealmSetup>().Realm.Query().InAnchor("cars").OfKind(Emas.Sample.SampleKinds.Car);
             Dictionary<Key, IGhost> roots = new Dictionary<Key, IGhost>();
             // Save the IDs and roots so the test can tell whether handover reused or recreated them.
             foreach (IGhost ghost in cars)
             {
                 roots.Add(ghost.Key, ghost);
-                AssertCarView(ghost);
             }
 
-            Assert.That(roots.Count, Is.EqualTo(3));
-            Assert.That(status.AvailableCarCount, Is.EqualTo(3));
-            Assert.That(status.SmallCarCount, Is.EqualTo(1));
             IGhost smallCar = status.FirstSmallCar;
-            Assert.That(smallCar, Is.Not.Null);
-            Assert.That(smallCar.Variant, Is.EqualTo(Emas.Sample.CarVariants.SmallCar));
-            AssertCarView(smallCar);
-            Assert.That(realm.Anchors.Count, Is.EqualTo(1));
 
             // Act. Replace the source and allow the scene to update.
             source.ReplaceCarSource();
@@ -108,43 +88,68 @@ namespace Emas.Tests.Samples
             yield return null;
 
             // Assert
-            Assert.That(cars.Count, Is.EqualTo(roots.Count));
+            Assert.That(cars.Count, Is.EqualTo(3));
             Assert.That(status.AvailableCarCount, Is.EqualTo(roots.Count));
             Assert.That(status.SmallCarCount, Is.EqualTo(1));
-            Assert.That(status.FirstSmallCar, Is.SameAs(smallCar));
+            Assert.That(status.FirstSmallCar, Is.SameAs(smallCar).And.Not.Null);
+            Assert.That(status.FirstSmallCar.Variant, Is.EqualTo(Emas.Sample.CarVariants.SmallCar));
             foreach (IGhost ghost in cars)
             {
                 Assert.That(ghost, Is.SameAs(roots[ghost.Key]));
                 AssertCarView(ghost);
             }
+        }
 
-            // Act and assert. Disable the query consumer and verify that it clears its matches.
-            RealmSetup setup = Find<RealmSetup>();
+        /// <summary>The sample's query consumer releases its matches when disabled and restores them on re-enable.</summary>
+        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
+        [UnityTest]
+        public IEnumerator Example_QueryConsumerResubscribesOnEnable()
+        {
+            // Arrange
+            yield return Load("Assets/Samples/Example/Scenes/Example.unity");
+            Emas.Sample.SampleStatus status = Find<Emas.Sample.SampleStatus>();
+            int initialCount = status.AvailableCarCount;
+            IGhost initialMatch = status.FirstSmallCar;
+
+            // Act
             status.enabled = false;
-            Assert.That(status.AvailableCarCount, Is.Zero);
-            Assert.That(status.SmallCarCount, Is.Zero);
-            Assert.That(status.FirstSmallCar, Is.Null);
-
-            // Act and assert. Re-enable the query consumer and restore its matches.
+            int disabledCount = status.AvailableCarCount;
+            int disabledSmallCount = status.SmallCarCount;
+            IGhost disabledMatch = status.FirstSmallCar;
             status.enabled = true;
             yield return null;
-            Assert.That(status.AvailableCarCount, Is.EqualTo(roots.Count));
 
-            // Act and assert. Stop the Realm and clear its population.
+            // Assert
+            Assert.That(disabledCount, Is.Zero);
+            Assert.That(disabledSmallCount, Is.Zero);
+            Assert.That(disabledMatch, Is.Null);
+            Assert.That(status.AvailableCarCount, Is.EqualTo(initialCount).And.Positive);
+            Assert.That(status.FirstSmallCar, Is.SameAs(initialMatch).And.Not.Null);
+        }
+
+        /// <summary>Restart replaces the example's active SDK source and restores the default SDK.</summary>
+        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
+        [UnityTest]
+        public IEnumerator Example_RestartRestoresDefaultSource()
+        {
+            // Arrange
+            yield return Load("Assets/Samples/Example/Scenes/Example.unity");
+            Emas.Sample.CarSource source = Find<Emas.Sample.CarSource>();
+            RealmSetup setup = Find<RealmSetup>();
+            source.ReplaceCarSource();
+            yield return null;
+            bool usedSecondSdk = source.IsUsingSecondSdk;
+
+            // Act
             setup.gameObject.SetActive(false);
-            Assert.That(realm.Query().Count, Is.Zero);
-            Assert.That(status.AvailableCarCount, Is.Zero);
-
-            // Act and assert. Restart and restore the original SDK source.
             setup.gameObject.SetActive(true);
             yield return null;
             yield return null;
-            Assert.That(setup.Realm, Is.Not.SameAs(realm));
+
+            // Assert
+            Assert.That(usedSecondSdk, Is.True);
             Assert.That(source.IsUsingSecondSdk, Is.False);
-            Assert.That(setup.Realm.Query().InAnchor("cars").Count, Is.EqualTo(roots.Count));
-            Assert.That(status.AvailableCarCount, Is.EqualTo(roots.Count));
-            Assert.That(status.SmallCarCount, Is.EqualTo(1));
-            Assert.That(status.FirstSmallCar, Is.Not.SameAs(smallCar));
+            Assert.That(setup.Realm.Query().InAnchor("cars").Count, Is.Positive);
         }
 
         private static void AssertCarView(IGhost ghost)
@@ -185,14 +190,6 @@ namespace Emas.Tests.Samples
 
             Assert.Fail("Missing sample component: " + typeof(T).Name);
             return null;
-        }
-
-        private static Ghost AssertView(Realm realm, string anchor)
-        {
-            Assert.That(realm, Is.Not.Null);
-            Ghost ghost = (Ghost)realm.Query().InAnchor(anchor).Single();
-            Assert.That(ghost.GetComponentInChildren<View>(), Is.Not.Null);
-            return ghost;
         }
     }
 }

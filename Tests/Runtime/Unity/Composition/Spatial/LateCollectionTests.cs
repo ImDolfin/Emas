@@ -165,10 +165,13 @@ namespace Emas.Tests
 
                 Spatial diagnostic = ghost.GetComponent<Spatial>();
                 SpatialTick tick = SpatialSetup.For(realm).Tick;
-                Assert.That(ghost.IsAvailable, Is.True,
-                    $"Warmup tick {tick.Number} at {tick.ElapsedTime:F3}. HasPosition {diagnostic.HasPosition}. "
-                    + $"Ghost updates {ghost.UpdateCount}. Detector updates {detector.UpdateCount}. Error {ghost.LastError}.");
-                Assert.That(ghost.UpdateCount, Is.GreaterThan(0));
+                if (!ghost.IsAvailable || ghost.UpdateCount == 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Warmup tick {tick.Number} at {tick.ElapsedTime:F3}. HasPosition {diagnostic.HasPosition}. "
+                        + $"Ghost updates {ghost.UpdateCount}. Detector updates {detector.UpdateCount}. "
+                        + $"Error {ghost.LastError}.");
+                }
                 ghost.GetComponent<PipelinePositionTrait>().Bind(() =>
                 {
                     reads++;
@@ -185,17 +188,23 @@ namespace Emas.Tests
                 driver.ChangedPrediction = prediction;
                 _activeDriver = driver;
 
-                // Act and assert. Advance frames and check that late collection does not repeat Realm work.
+                // Act. Track whether late collection repeats any work within a frame.
+                int mismatchedReads = 0;
+                int mismatchedGhostUpdates = 0;
+                int mismatchedDetectorUpdates = 0;
                 for (int frame = 0; frame < 120 && driver.LateCount < 60; frame++)
                 {
                     yield return null;
-                    Assert.That(reads, Is.EqualTo(baselineReads + driver.UpdateCount));
-                    Assert.That(ghost.UpdateCount, Is.EqualTo(baselineGhostUpdates + driver.UpdateCount));
-                    Assert.That(detector.UpdateCount, Is.EqualTo(baselineDetectorUpdates + driver.UpdateCount));
+                    mismatchedReads += reads == baselineReads + driver.UpdateCount ? 0 : 1;
+                    mismatchedGhostUpdates += ghost.UpdateCount == baselineGhostUpdates + driver.UpdateCount ? 0 : 1;
+                    mismatchedDetectorUpdates += detector.UpdateCount == baselineDetectorUpdates + driver.UpdateCount ? 0 : 1;
                 }
                 driver.enabled = false;
 
                 // Assert. Check whether late collection applied the captured poses.
+                Assert.That(mismatchedReads, Is.Zero);
+                Assert.That(mismatchedGhostUpdates, Is.Zero);
+                Assert.That(mismatchedDetectorUpdates, Is.Zero);
                 Assert.That(driver.LateCount, Is.GreaterThanOrEqualTo(60));
                 if (replaceSettings)
                 {

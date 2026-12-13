@@ -47,24 +47,24 @@ namespace Emas.Tests
                 FrameRegistration other = runtime.RegisterFrame(new ReferenceFrame { Position = new Double3(4, 5, 6) },
                     SpatialInputBasis.FrameLocal);
 
-                // Act and assert. Connect the frames and reject the reverse edge.
                 runtime.Connect(first, other);
-                Assert.Throws<InvalidOperationException>(() => runtime.Connect(other, first));
 
-                // Act. Replace the first registration and dispose its old handle again.
+                // Act. Try the reverse edge, replace the registration, and reuse the stale handle.
+                Exception cycle = Assert.Catch(() => runtime.Connect(other, first));
                 first.Dispose();
                 FrameRegistration replacement = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
                 first.Dispose();
                 runtime.Update();
+                Exception stale = Assert.Catch(() => runtime.Connect(first, replacement));
 
                 // Assert
+                Assert.That(cycle, Is.TypeOf<InvalidOperationException>());
+                Assert.That(stale, Is.TypeOf<InvalidOperationException>());
                 Assert.That(first.IsActive, Is.False);
                 Assert.That(replacement.IsActive, Is.True);
                 Assert.That(replacement.IsAvailable, Is.True);
                 Assert.That(replacement.Id, Is.Not.EqualTo(first.Id));
 
-                // Act and assert. Reject connections from the old handle.
-                Assert.Throws<InvalidOperationException>(() => runtime.Connect(first, replacement));
                 replacement.Dispose();
                 other.Dispose();
             }
@@ -104,14 +104,14 @@ namespace Emas.Tests
 
                 // Act. Apply the queued edges.
                 runtime.Update();
+                runtime.Update();
+                Exception publishedCycle = Assert.Catch(() => runtime.Connect(b, a));
 
                 // Assert
                 Assert.That(called, Is.True);
                 Assert.That(rejected, Is.True, "The second queued edge must be rejected during the callback.");
 
-                // Act and assert. Check that the published graph still rejects the reverse edge.
-                runtime.Update();
-                Assert.Throws<InvalidOperationException>(() => runtime.Connect(b, a));
+                Assert.That(publishedCycle, Is.TypeOf<InvalidOperationException>());
             }
         }
     }

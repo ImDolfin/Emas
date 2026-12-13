@@ -26,21 +26,19 @@ namespace Emas.Tests.Samples
         {
             // Arrange
             PackageInfo package = PackageInfo.FindForAssembly(typeof(Realm).Assembly);
-            Assert.That(package, Is.Not.Null);
             string source = Path.Combine(package.resolvedPath, "Samples~", sample);
             string imported = Path.Combine(Application.dataPath, "Samples", sample);
-            Assert.That(Directory.Exists(imported), Is.True, imported);
             string[] expected = RelativeFiles(source);
 
-            // Act and assert. Compare file lists first so missing assets or metadata are caught before comparing contents.
-            Assert.That(RelativeFiles(imported), Is.EquivalentTo(expected), "Reimport the updated sample.");
-            foreach (string relative in expected)
-            {
-                // Compare text so Git's different line endings do not cause a mismatch.
-                Assert.That(File.ReadAllText(Path.Combine(imported, relative)).Replace("\r\n", "\n"),
-                    Is.EqualTo(File.ReadAllText(Path.Combine(source, relative)).Replace("\r\n", "\n")),
-                    sample + "/" + relative + ": reimport the updated sample.");
-            }
+            // Act. Normalize Git line endings when comparing files present in both copies.
+            string[] actual = Directory.Exists(imported) ? RelativeFiles(imported) : new string[0];
+            string[] changed = expected.Intersect(actual).Where(relative =>
+                File.ReadAllText(Path.Combine(imported, relative)).Replace("\r\n", "\n")
+                != File.ReadAllText(Path.Combine(source, relative)).Replace("\r\n", "\n")).ToArray();
+
+            // Assert
+            Assert.That(actual, Is.EquivalentTo(expected), "Reimport the updated sample.");
+            Assert.That(changed, Is.Empty, sample + " contains changed files. Reimport the updated sample.");
         }
 
         /// <summary>
@@ -103,7 +101,6 @@ namespace Emas.Tests.Samples
 
                 SerializedProperty blueprints = serializedSetup.FindProperty("_blueprints");
 
-                // Assert. Check the root and variant assets for every Kind.
                 Assert.That(blueprints.arraySize, Is.GreaterThan(0));
                 for (int index = 0; index < blueprints.arraySize; index++)
                 {

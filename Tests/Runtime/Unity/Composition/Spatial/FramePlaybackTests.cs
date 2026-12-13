@@ -50,19 +50,17 @@ namespace Emas.Tests
             b.GetComponent<Spatial>().ResetPresentation();
             Realm.Update();
 
-            // Act. Advance the injected clock before checking the first untimed observation.
+            // Act. Advance the clock before and after a late root, then apply a shared prediction lead.
             strategy.Calls = 0;
             Clock.ElapsedTime += 0.25;
             Realm.Update();
 
-            // Assert
-            AssertPosition(a.transform, new Vector3(52, 0, 0));
-            AssertPosition(b.transform, new Vector3(11, 0, 0), 0.02f);
-            Assert.That(strategy.Calls, Is.EqualTo(1));
-            Assert.That(strategy.PositionSeconds, Is.EqualTo(0.25).Within(0.005));
-            Assert.That(strategy.Velocity, Is.EqualTo(new Double3(4, 0, 0)));
+            Vector3 localPosition = a.transform.position;
+            Vector3 directPosition = b.transform.position;
+            int calls = strategy.Calls;
+            double firstInterval = strategy.PositionSeconds;
+            Double3? velocity = strategy.Velocity;
 
-            // Act and assert. A root that gains Spatial later uses the same clock for its receipt age.
             Ghost lateRoot = grouped.ArriveBare("late");
             Spatial late = lateRoot.gameObject.AddComponent<Spatial>();
             late.SetCartesianPosition(new Double3(3, 0, 0));
@@ -71,11 +69,18 @@ namespace Emas.Tests
             Realm.Update();
             Clock.ElapsedTime += 0.25;
             Realm.Update();
-            AssertPosition(lateRoot.transform, new Vector3(53.5f, 0, 0), 0.02f);
+            Vector3 latePosition = lateRoot.transform.position;
 
-            // Act and assert. Add a shared prediction lead.
             SpatialSetup.For(Realm).Timing.PredictionTime = 0.2f;
             Realm.Update();
+
+            // Assert
+            Assert.That(Vector3.Distance(localPosition, new Vector3(52, 0, 0)), Is.LessThan(0.001f));
+            Assert.That(Vector3.Distance(directPosition, new Vector3(11, 0, 0)), Is.LessThan(0.02f));
+            Assert.That(Vector3.Distance(latePosition, new Vector3(53.5f, 0, 0)), Is.LessThan(0.02f));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(firstInterval, Is.EqualTo(0.25).Within(0.005));
+            Assert.That(velocity, Is.EqualTo(new Double3(4, 0, 0)));
             Assert.That(strategy.PositionSeconds, Is.EqualTo(0.7).Within(0.005),
                 "Untimed observations use receipt age plus shared explicit lead.");
         }
@@ -118,22 +123,21 @@ namespace Emas.Tests
             SetPose(b, new Double3(40, 0, 0), Quaternion.identity, next);
             strategy.Calls = 0;
             Realm.Update();
+            int evaluatedCalls = strategy.Calls;
+            bool hasFrameContext = runtime.TryGetFrameContext(outer, out ProjectionContext context);
+            bool hasObservedPose = b.GetComponent<Spatial>().TryGetObservedUnityPose(out Pose observed);
 
             // Assert
             Assert.That(runtime.Tick.SourceTime.Value.ElapsedSince(start), Is.EqualTo(1).Within(1e-8));
             Assert.That(runtime.ProjectedTime.Value.ElapsedSince(start), Is.EqualTo(0.5).Within(1e-8));
-            ProjectionContext context;
-            Assert.That(runtime.TryGetFrameContext(outer, out context), Is.True);
+            Assert.That(hasFrameContext, Is.True);
             Assert.That(context.Source.Position.X, Is.EqualTo(5).Within(1e-6));
             AssertPosition(a.transform, new Vector3(3, 0, 0));
             AssertPosition(b.transform, new Vector3(25, 0, 0));
-            Assert.That(strategy.Calls, Is.EqualTo(1));
-
-            // Act and assert. Read the observed pose without sampling again.
-            Pose observed;
-            Assert.That(b.GetComponent<Spatial>().TryGetObservedUnityPose(out observed), Is.True);
+            Assert.That(evaluatedCalls, Is.EqualTo(1));
+            Assert.That(hasObservedPose, Is.True);
             Assert.That(observed.position.x, Is.EqualTo(35).Within(0.001));
-            Assert.That(strategy.Calls, Is.EqualTo(1), "Passive diagnostics must not advance strategies.");
+            Assert.That(strategy.Calls, Is.EqualTo(evaluatedCalls), "Passive diagnostics must not advance strategies.");
             Assert.That(a.GetComponent<Spatial>().Position.X, Is.EqualTo(4));
         }
     }

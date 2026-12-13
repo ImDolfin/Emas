@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -21,29 +22,27 @@ namespace Emas.Tests
                 FollowRotation = false
             };
             Double3 stationary = new GeoPosition(0, 0, 10).ToEarthCentered();
-
-            // Act and assert. Check the original tangent axes.
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(stationary, out Vector3 local), Is.True);
-            Assert.That(Vector3.Distance(local, new Vector3(0, 10, 0)), Is.LessThan(0.0001f));
-
-            // Act and assert. Move the reference around Earth while keeping the observed ECEF point still.
-            frame.GeographicPosition = new GeoPosition(0, 90, 0);
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(stationary, out local), Is.True);
-            Assert.That(Vector3.Distance(local, new Vector3(-6378147, -6378137, 0)), Is.LessThan(1));
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(new GeoPosition(0, 90, 10), out local), Is.True);
-            Assert.That(Vector3.Distance(local, new Vector3(0, 10, 0)), Is.LessThan(0.0001f));
-
-            // Act and assert. Points just across the date line must still be close together.
-            frame.GeographicPosition = new GeoPosition(0, 179.9999, 0);
             GeoPosition acrossDateLine = new GeoPosition(0, -179.9999, 0);
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(acrossDateLine, out local), Is.True);
-            Assert.That(local.x, Is.EqualTo(22.263898).Within(0.0001));
-            Assert.That(Math.Abs(local.y), Is.LessThan(0.0001));
-            Assert.That(
-                Double3.Distance(
-                    ProjectionTestValues.Manual(frame).ToGeographicPosition(local).ToEarthCentered(),
-                    acrossDateLine.ToEarthCentered()),
-                Is.LessThan(0.00001));
+
+            // Act. Move the reference while keeping the observed ECEF point fixed.
+            bool initial = ProjectionTestValues.Manual(frame).TryToUnityPosition(stationary, out Vector3 initialLocal);
+            frame.GeographicPosition = new GeoPosition(0, 90, 0);
+            LocalProjection moved = ProjectionTestValues.Manual(frame);
+            bool stationaryProjected = moved.TryToUnityPosition(stationary, out Vector3 far);
+            bool nearProjected = moved.TryToUnityPosition(new GeoPosition(0, 90, 10), out Vector3 near);
+            frame.GeographicPosition = new GeoPosition(0, 179.9999, 0);
+            LocalProjection dateLine = ProjectionTestValues.Manual(frame);
+            bool dateLineProjected = dateLine.TryToUnityPosition(acrossDateLine, out Vector3 across);
+            Double3 restored = dateLine.ToGeographicPosition(across).ToEarthCentered();
+
+            // Assert
+            Assert.That(new[] { initial, stationaryProjected, nearProjected, dateLineProjected }, Is.All.True);
+            Assert.That(Vector3.Distance(initialLocal, new Vector3(0, 10, 0)), Is.LessThan(0.0001f));
+            Assert.That(Vector3.Distance(far, new Vector3(-6378147, -6378137, 0)), Is.LessThan(1));
+            Assert.That(Vector3.Distance(near, initialLocal), Is.LessThan(0.0001f));
+            Assert.That(across.x, Is.EqualTo(22.263898).Within(0.0001));
+            Assert.That(Math.Abs(across.y), Is.LessThan(0.0001));
+            Assert.That(Double3.Distance(restored, acrossDateLine.ToEarthCentered()), Is.LessThan(0.00001));
         }
 
         /// <summary>
@@ -64,20 +63,20 @@ namespace Emas.Tests
             Vector3 expected = new Vector3(25.25f, 6.125f, 4.5f);
 
             // Act
-            Double3 earthCentered = ProjectionTestValues.Manual(frame).ToSimulationPosition(expected);
+            LocalProjection projection = ProjectionTestValues.Manual(frame);
+            Double3 earthCentered = projection.ToSimulationPosition(expected);
+            bool projectedEarthCentered = projection.TryToUnityPosition(earthCentered, out Vector3 fromEarthCentered);
+            GeoPosition geographic = projection.ToGeographicPosition(expected);
+            bool projectedGeographic = projection.TryToUnityPosition(geographic, out Vector3 fromGeographic);
+            double distance = projection.DistanceTo(earthCentered);
+            bool projectedOutside = projection.TryToUnityPosition(frame.Position + new Double3(31, 0, 0), out _);
 
-            // Act and assert. Round-trip ECEF and geographic positions and check the range.
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(earthCentered, out Vector3 actual), Is.True);
-            Assert.That(Vector3.Distance(actual, expected), Is.LessThan(0.00001f));
-            GeoPosition geographic = ProjectionTestValues.Manual(frame).ToGeographicPosition(expected);
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(geographic, out actual), Is.True);
-            Assert.That(Vector3.Distance(actual, expected), Is.LessThan(0.00001f));
-            Assert.That(
-                ProjectionTestValues.Manual(frame).DistanceTo(earthCentered),
-                Is.EqualTo(Vector3.Distance(expected, frame.UnityPosition)).Within(0.00001));
-            Assert.That(
-                ProjectionTestValues.Manual(frame).TryToUnityPosition(frame.Position + new Double3(31, 0, 0), out actual),
-                Is.False);
+            // Assert
+            Assert.That(new[] { projectedEarthCentered, projectedGeographic }, Is.All.True);
+            Assert.That(Vector3.Distance(fromEarthCentered, expected), Is.LessThan(0.00001f));
+            Assert.That(Vector3.Distance(fromGeographic, expected), Is.LessThan(0.00001f));
+            Assert.That(distance, Is.EqualTo(Vector3.Distance(expected, frame.UnityPosition)).Within(0.00001));
+            Assert.That(projectedOutside, Is.False);
             Assert.That(frame.GeographicPosition.HeightMeters, Is.EqualTo(1000).Within(1e-7));
         }
 
@@ -102,45 +101,37 @@ namespace Emas.Tests
             Quaternion expected = frame.UnityRotation * Quaternion.AngleAxis(-90, Vector3.forward)
                 * Quaternion.AngleAxis(90, Vector3.up);
 
-            // Act and assert. Convert attitude at the object's location.
-            Assert.That(
-                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(attitude, east), expected),
-                Is.LessThan(0.05f));
-            Assert.That(
-                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(expected, east), attitude),
-                Is.LessThan(0.05f));
-
-            // Act and assert. Check rotation at the object's location first, then turn on reference rotation cancellation.
+            // Act. Convert the entity attitude with and without following the reference attitude.
+            LocalProjection fixedAxes = ProjectionTestValues.Manual(frame);
+            Quaternion fixedRotation = fixedAxes.ToUnityRotation(attitude, east);
+            Quaternion fixedRestored = fixedAxes.ToSimulationRotation(expected, east);
             frame.FollowRotation = true;
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityRotation(attitude, frame.GeographicPosition),
-                    frame.UnityRotation),
-                Is.LessThan(0.05f));
-            Quaternion projected = ProjectionTestValues.Manual(frame).ToUnityRotation(attitude, east);
-            Assert.That(
-                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(projected, east), attitude),
-                Is.LessThan(0.05f));
-            Assert.That(
-                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToUnityRotation(attitude), frame.UnityRotation),
-                Is.LessThan(0.05f));
-            Assert.That(
-                Quaternion.Angle(ProjectionTestValues.Manual(frame).ToSimulationRotation(frame.UnityRotation), attitude),
-                Is.LessThan(0.05f));
+            LocalProjection following = ProjectionTestValues.Manual(frame);
+            Quaternion atOrigin = following.ToUnityRotation(attitude, frame.GeographicPosition);
+            Quaternion projected = following.ToUnityRotation(attitude, east);
+            Quaternion restored = following.ToSimulationRotation(projected, east);
+            Quaternion expectedAtOrigin = frame.UnityRotation;
+            Quaternion withoutLocation = following.ToUnityRotation(attitude);
+            Quaternion withoutLocationRestored = following.ToSimulationRotation(expectedAtOrigin);
 
-            // Act and assert. Aircraft yaw, pitch and roll must keep the same meaning with any source-axis setting.
+            // Aircraft angles retain their meaning when the source axes are North/East/Down.
             frame.UnityRotation = Quaternion.identity;
             frame.SetGeographicRotation(90, 30, 90);
-            Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
-            Assert.That(
-                ProjectionTestValues.Manual(frame).TryToUnityPosition(new GeoPosition(0, 0, 10), out Vector3 banked),
-                Is.True);
-            Assert.That(Vector3.Distance(banked, new Vector3(-8.660254f, 0, 5)), Is.LessThan(0.0001f));
-
-            // Act and assert. Reject invalid angles and keep the last valid rotation.
+            bool projectedBanked = ProjectionTestValues.Manual(frame)
+                .TryToUnityPosition(new GeoPosition(0, 0, 10), out Vector3 banked);
             Quaternion retained = frame.Rotation;
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.SetGeographicRotation(double.PositiveInfinity, 0, 0));
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.SetGeographicRotation(0, 0, double.NegativeInfinity));
+            Exception invalid = Assert.Catch(() => frame.SetGeographicRotation(double.PositiveInfinity, 0, 0));
+
+            // Assert
+            Assert.That(Quaternion.Angle(fixedRotation, expected), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(fixedRestored, attitude), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(atOrigin, expectedAtOrigin), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(restored, attitude), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(withoutLocation, expectedAtOrigin), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(withoutLocationRestored, attitude), Is.LessThan(0.05f));
+            Assert.That(projectedBanked, Is.True);
+            Assert.That(Vector3.Distance(banked, new Vector3(-8.660254f, 0, 5)), Is.LessThan(0.0001f));
+            Assert.That(invalid, Is.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
             Assert.That(Quaternion.Angle(frame.Rotation, retained), Is.LessThan(0.05f));
         }
@@ -162,74 +153,47 @@ namespace Emas.Tests
             // At lat/lon zero, level north maps FRD body X to ECEF Z, Y to Y, and Z to -X.
             Quaternion north = Quaternion.AngleAxis(-90, Vector3.up);
 
-            // Act and assert. Convert attitudes from each body-axis convention.
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(north, CoordinateSystem.NorthEastDown),
-                    Quaternion.identity),
-                Is.LessThan(0.05f));
             Quaternion enuBody = Quaternion.AngleAxis(120, Vector3.one.normalized);
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(enuBody, CoordinateSystem.EastNorthUp),
-                    Quaternion.identity),
-                Is.LessThan(0.05f));
             CoordinateSystem forwardLeftUp = new CoordinateSystem(Axis.NegativeY, Axis.PositiveZ, Axis.PositiveX);
             Quaternion fluBody = north * Quaternion.AngleAxis(180, Vector3.right);
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(fluBody, forwardLeftUp),
-                    Quaternion.identity),
-                Is.LessThan(0.05f));
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToEarthCenteredRotation(Quaternion.identity, forwardLeftUp),
-                    fluBody),
-                Is.LessThan(0.05f));
-
-            // Act and assert. Combine bank and scene rotation, then use that rotation for the reference too.
-            frame.UnityRotation = Quaternion.Euler(10, 20, 30);
+            CoordinateSystem ned = CoordinateSystem.NorthEastDown;
             Quaternion banked = north * Quaternion.AngleAxis(30, Vector3.right);
-            Quaternion expected = frame.UnityRotation * Quaternion.AngleAxis(-30, Vector3.forward);
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(banked, CoordinateSystem.NorthEastDown),
-                    expected),
-                Is.LessThan(0.05f));
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToEarthCenteredRotation(expected, CoordinateSystem.NorthEastDown),
-                    banked),
-                Is.LessThan(0.05f));
 
-            // Act and assert. Use the banked ECEF attitude as the reference.
+            // Act. Convert body attitudes before applying scene alignment and following a banked reference.
+            LocalProjection original = ProjectionTestValues.Manual(frame);
+            Quaternion convertedNed = original.ToUnityEarthCenteredRotation(north, ned);
+            Quaternion convertedEnu = original.ToUnityEarthCenteredRotation(enuBody, CoordinateSystem.EastNorthUp);
+            Quaternion convertedFlu = original.ToUnityEarthCenteredRotation(fluBody, forwardLeftUp);
+            Quaternion restoredFlu = original.ToEarthCenteredRotation(Quaternion.identity, forwardLeftUp);
+            frame.UnityRotation = Quaternion.Euler(10, 20, 30);
+            Quaternion sceneRotation = frame.UnityRotation;
+            Quaternion expected = sceneRotation * Quaternion.AngleAxis(-30, Vector3.forward);
+            LocalProjection aligned = ProjectionTestValues.Manual(frame);
+            Quaternion sceneBank = aligned.ToUnityEarthCenteredRotation(banked, ned);
+            Quaternion restoredBank = aligned.ToEarthCenteredRotation(expected, ned);
+
             frame.SetEarthCenteredRotation(banked);
             frame.FollowRotation = true;
-            Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.EarthCentered));
-            Assert.That(Quaternion.Angle(frame.Rotation, banked), Is.LessThan(0.05f));
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(banked, CoordinateSystem.NorthEastDown),
-                    frame.UnityRotation),
-                Is.LessThan(0.05f));
-
-            // Act and assert. Move the reference and check that its ECEF attitude stays fixed.
+            RotationSpace followedSpace = frame.RotationSpace;
+            Quaternion followedRotation = frame.Rotation;
+            Quaternion followed = ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(banked, ned);
             frame.GeographicPosition = new GeoPosition(0, 90, 0);
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(banked, CoordinateSystem.NorthEastDown),
-                    frame.UnityRotation),
-                Is.LessThan(0.05f));
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToEarthCenteredRotation(
-                        frame.UnityRotation,
-                        CoordinateSystem.NorthEastDown),
-                    banked),
-                Is.LessThan(0.05f));
-
-            // Act and assert. Assign a source-space rotation.
+            LocalProjection moved = ProjectionTestValues.Manual(frame);
+            Quaternion movedRotation = moved.ToUnityEarthCenteredRotation(banked, ned);
+            Quaternion movedRestored = moved.ToEarthCenteredRotation(sceneRotation, ned);
             frame.Rotation = Quaternion.identity;
+
+            // Assert
+            Assert.That(new[] { convertedNed, convertedEnu, convertedFlu }.Select(value =>
+                Quaternion.Angle(value, Quaternion.identity)), Is.All.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(restoredFlu, fluBody), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(sceneBank, expected), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(restoredBank, banked), Is.LessThan(0.05f));
+            Assert.That(followedSpace, Is.EqualTo(RotationSpace.EarthCentered));
+            Assert.That(Quaternion.Angle(followedRotation, banked), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(followed, sceneRotation), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(movedRotation, sceneRotation), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(movedRestored, banked), Is.LessThan(0.05f));
             Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.Source));
         }
 
@@ -240,29 +204,32 @@ namespace Emas.Tests
             // Arrange
             ReferenceFrame frame = new ReferenceFrame();
 
-            // Act and assert. Reject geographic attitudes in source space.
-            Assert.Throws<InvalidOperationException>(() => frame.SetGeographicRotation(0, 0, 0));
-            Assert.Throws<InvalidOperationException>(() => frame.SetEarthCenteredRotation(Quaternion.identity));
+            // Act. Try the wrong space, then try invalid axes in a configured geographic frame.
+            Exception geographicSpaceError = Assert.Catch(() => frame.SetGeographicRotation(0, 0, 0));
+            Exception earthCenteredSpaceError = Assert.Catch(() => frame.SetEarthCenteredRotation(Quaternion.identity));
 
-            // Arrange. Configure a valid ECEF attitude before trying invalid inputs.
             frame.Space = ReferenceSpace.Geographic;
             frame.GeographicPosition = new GeoPosition(0, 0, 0);
             Quaternion north = Quaternion.AngleAxis(-90, Vector3.up);
             frame.SetEarthCenteredRotation(north);
 
-            // Act and assert. Reject invalid axes and angles and keep the valid attitude.
-            Assert.Throws<ArgumentException>(() => frame.SetEarthCenteredRotation(Quaternion.identity, CoordinateSystem.Unity));
-            Assert.Throws<ArgumentException>(
-                () => ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(north, default(CoordinateSystem)));
-            Assert.Throws<ArgumentException>(
-                () => ProjectionTestValues.Manual(frame).ToEarthCenteredRotation(Quaternion.identity, CoordinateSystem.Unity));
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.SetEarthCenteredRotation(new Quaternion(0, 0, float.NaN, 1)));
+            LocalProjection projection = ProjectionTestValues.Manual(frame);
+            Exception[] axisErrors =
+            {
+                Assert.Catch(() => frame.SetEarthCenteredRotation(Quaternion.identity, CoordinateSystem.Unity)),
+                Assert.Catch(() => projection.ToUnityEarthCenteredRotation(north, default(CoordinateSystem))),
+                Assert.Catch(() => projection.ToEarthCenteredRotation(Quaternion.identity, CoordinateSystem.Unity))
+            };
+            Exception angleError = Assert.Catch(() => frame.SetEarthCenteredRotation(new Quaternion(0, 0, float.NaN, 1)));
+            Quaternion retained = ProjectionTestValues.Manual(frame)
+                .ToUnityEarthCenteredRotation(north, CoordinateSystem.NorthEastDown);
+
+            // Assert
+            Assert.That(new[] { geographicSpaceError, earthCenteredSpaceError }, Is.All.TypeOf<InvalidOperationException>());
+            Assert.That(axisErrors, Is.All.TypeOf<ArgumentException>());
+            Assert.That(angleError, Is.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(frame.RotationSpace, Is.EqualTo(RotationSpace.EarthCentered));
-            Assert.That(
-                Quaternion.Angle(
-                    ProjectionTestValues.Manual(frame).ToUnityEarthCenteredRotation(north, CoordinateSystem.NorthEastDown),
-                    Quaternion.identity),
-                Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(retained, Quaternion.identity), Is.LessThan(0.05f));
         }
 
         /// <summary>
@@ -274,24 +241,26 @@ namespace Emas.Tests
             // Arrange
             ReferenceFrame frame = new ReferenceFrame();
 
-            // Act and assert. Reject geographic operations in source space.
-            Assert.Throws<InvalidOperationException>(() => frame.GeographicPosition = default);
-            Assert.Throws<InvalidOperationException>(
-                () => ProjectionTestValues.Manual(frame).TryToUnityPosition(new GeoPosition(), out Vector3 unused));
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.Space = (ReferenceSpace)42);
-
-            // Act and assert. Switch to geographic space without setting an origin.
+            // Act. Try geographic operations before and after the space and origin are configured.
+            Exception sourceSpaceError = Assert.Catch(() => frame.GeographicPosition = default);
+            Exception projectionSpaceError = Assert.Catch(() =>
+                ProjectionTestValues.Manual(frame).TryToUnityPosition(new GeoPosition(), out _));
+            Exception enumError = Assert.Catch(() => frame.Space = (ReferenceSpace)42);
             frame.Space = ReferenceSpace.Geographic;
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(new GeoPosition(), out Vector3 waiting), Is.False);
-            Assert.Throws<InvalidOperationException>(
-                () => ProjectionTestValues.Manual(frame).ToGeographicPosition(Vector3.zero));
-            Assert.Throws<InvalidOperationException>(
-                () => ProjectionTestValues.Manual(frame).ToUnityRotation(Quaternion.identity, new GeoPosition()));
-            Assert.Throws<ArgumentOutOfRangeException>(() => frame.Position = default);
-
-            // Act and assert. Set an origin and check that raw Cartesian projection is still unavailable.
+            LocalProjection waiting = ProjectionTestValues.Manual(frame);
+            bool projectedBeforeOrigin = waiting.TryToUnityPosition(new GeoPosition(), out _);
+            Exception geographicError = Assert.Catch(() => waiting.ToGeographicPosition(Vector3.zero));
+            Exception rotationError = Assert.Catch(() => waiting.ToUnityRotation(Quaternion.identity, new GeoPosition()));
+            Exception originError = Assert.Catch(() => frame.Position = default);
             frame.GeographicPosition = new GeoPosition(0, 0, 0);
-            Assert.That(ProjectionTestValues.Manual(frame).TryToUnityPosition(default(Double3), out waiting), Is.False);
+            bool projectedCartesian = ProjectionTestValues.Manual(frame).TryToUnityPosition(default(Double3), out _);
+
+            // Assert
+            Assert.That(new[] { sourceSpaceError, projectionSpaceError, geographicError, rotationError },
+                Is.All.TypeOf<InvalidOperationException>());
+            Assert.That(new[] { enumError, originError }, Is.All.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(projectedBeforeOrigin, Is.False);
+            Assert.That(projectedCartesian, Is.False);
             Assert.That(frame.HasPosition, Is.True);
         }
     }

@@ -45,20 +45,23 @@ namespace Emas.Editor.Tests
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
 
-            // Act and assert. Reject the duplicated source axis.
-            Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                Does.Contain("each source axis"));
-            Assert.That(setup.Realm, Is.Null);
-
-            // Act and assert. Correct the axis and verify position and rotation after startup.
+            // Act. Try the duplicated axis, then correct it and start the Realm.
+            Exception error = Assert.Catch(() => setup.StartRealm());
+            Realm invalidRealm = setup.Realm;
             coordinates.FindPropertyRelative("_up").intValue = (int)Axis.NegativeZ;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
-            ReferenceFrame frame = setup.Realm.ReferenceFrame;
-            Assert.That(FrameProjection(setup.Realm).TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position), Is.True);
+            LocalProjection projection = FrameProjection(setup.Realm);
+            bool projected = projection.TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position);
+            Quaternion rotation = projection.ToUnityRotation(Quaternion.AngleAxis(90, Vector3.forward));
+
+            // Assert
+            Assert.That(error, Is.TypeOf<InvalidOperationException>());
+            Assert.That(error.Message, Does.Contain("each source axis"));
+            Assert.That(invalidRealm, Is.Null);
+            Assert.That(projected, Is.True);
             Assert.That(position, Is.EqualTo(new Vector3(3, -5, 2)));
-            Assert.That(Quaternion.Angle(FrameProjection(setup.Realm).ToUnityRotation(Quaternion.AngleAxis(90, Vector3.forward)),
-                Quaternion.AngleAxis(90, Vector3.up)), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(rotation, Quaternion.AngleAxis(90, Vector3.up)), Is.LessThan(0.05f));
         }
 
         /// <summary>
@@ -79,19 +82,21 @@ namespace Emas.Editor.Tests
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
 
-            // Act and assert. Reject the out-of-range latitude.
-            Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message, Does.Contain("latitude"));
-            Assert.That(setup.Realm, Is.Null);
-
-            // Act and assert. Correct the latitude and verify the Unity placement.
+            // Act. Try the invalid latitude, then correct it and project a point above the origin.
+            Exception error = Assert.Catch(() => setup.StartRealm());
+            Realm invalidRealm = setup.Realm;
             geographic.FindPropertyRelative("_latitudeDegrees").doubleValue = 0;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
             ReferenceFrame frame = setup.Realm.ReferenceFrame;
+            bool projected = FrameProjection(setup.Realm).TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position);
+
+            // Assert
+            Assert.That(error, Is.TypeOf<InvalidOperationException>());
+            Assert.That(error.Message, Does.Contain("latitude"));
+            Assert.That(invalidRealm, Is.Null);
             Assert.That(frame.Space, Is.EqualTo(ReferenceSpace.Geographic));
-            Assert.That(
-                FrameProjection(setup.Realm).TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position),
-                Is.True);
+            Assert.That(projected, Is.True);
             Assert.That(Vector3.Distance(position, new Vector3(3, 6, 5)), Is.LessThan(0.0001f));
         }
 
@@ -114,31 +119,29 @@ namespace Emas.Editor.Tests
             serialized.FindProperty("_referenceEntityId").stringValue = "ego";
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
-            // Act
+            // Act. Start and restart with the same authored target.
             setup.gameObject.SetActive(true);
             setup.StartRealm();
             UseSynchronousProcessing(setup.Realm);
             setup.Realm.Update();
-
-            // Assert. Check the configured source and projected ghost positions.
-            IGhost ego;
-            IGhost traffic;
-            Assert.That(setup.Realm.TryGetGhost(new Key("world", TestKind, "ego"), out ego), Is.True);
-            Assert.That(setup.Realm.TryGetGhost(new Key("world", TestKind, "traffic"), out traffic), Is.True);
-            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, ego.Key)));
-            Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
-            Assert.That(((Ghost)ego).transform.position.sqrMagnitude, Is.LessThan(0.000001f));
-            Assert.That(((Ghost)traffic).transform.position.x, Is.EqualTo(20.25f).Within(0.0001f));
-
-            // Act and assert. Restart and resolve the target in the new Realm.
+            Key egoKey = new Key("world", TestKind, "ego");
+            setup.Realm.TryGetGhost(egoKey, out IGhost ego);
+            setup.Realm.TryGetGhost(new Key("world", TestKind, "traffic"), out IGhost traffic);
+            Vector3 egoPosition = ((Ghost)ego).transform.position;
+            Vector3 trafficPosition = ((Ghost)traffic).transform.position;
             ISpatialSource firstSource = setup.Realm.ReferenceFrame.Source;
+            ISpatialSource expectedFirst = SpatialSetup.Source(setup.Realm, egoKey);
             setup.StopRealm();
             setup.StartRealm();
             UseSynchronousProcessing(setup.Realm);
             setup.Realm.Update();
+
+            // Assert
+            Assert.That(firstSource, Is.SameAs(expectedFirst));
+            Assert.That(egoPosition.sqrMagnitude, Is.LessThan(0.000001f));
+            Assert.That(trafficPosition.x, Is.EqualTo(20.25f).Within(0.0001f));
             Assert.That(setup.Realm.ReferenceFrame.Source, Is.Not.SameAs(firstSource));
-            Assert.That(setup.Realm.ReferenceFrame.Source,
-                Is.SameAs(SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "ego"))));
+            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, egoKey)));
             Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
         }
 
@@ -168,63 +171,59 @@ namespace Emas.Editor.Tests
             coordinates.FindPropertyRelative("_forward").intValue = (int)Axis.PositiveY;
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
-            // Act
             setup.gameObject.SetActive(true);
             setup.StartRealm();
             Realm realm = setup.Realm;
             UseSynchronousProcessing(realm);
             realm.Update();
 
-            // Assert. Check that the reference and views wait for a target.
+            // Act. Observe the waiting frame, select a target and replace its Realm.
             ReferenceFrame frame = realm.ReferenceFrame;
-            Assert.That(frame.Source, Is.Null);
-            Assert.That(frame.HasPosition, Is.False);
-            Assert.That(FrameSource(realm).IsAvailable, Is.False);
-            Assert.That(realm.Query().Count, Is.EqualTo(2));
-            Assert.That(realm.TryGetGhost(new Key("world", TestKind, "ego"), out IGhost ego), Is.True);
-            Assert.That(realm.TryGetGhost(new Key("world", TestKind, "traffic"), out IGhost traffic), Is.True);
+            bool hadNoTarget = frame.Source == null && !frame.HasPosition && !FrameSource(realm).IsAvailable;
+            realm.TryGetGhost(new Key("world", TestKind, "ego"), out IGhost ego);
+            realm.TryGetGhost(new Key("world", TestKind, "traffic"), out IGhost traffic);
             Ghost trafficRoot = (Ghost)traffic;
-            Assert.That(trafficRoot.GetComponent<Spatial>().IsInRange, Is.False);
-            Assert.That(trafficRoot.GetComponentInChildren<View>(true), Is.Null);
+            bool trafficWasInRange = trafficRoot.GetComponent<Spatial>().IsInRange;
+            View initialView = trafficRoot.GetComponentInChildren<View>(true);
 
-            // Act and assert. Select a target and check position, view, axes, and range.
             frame.Source = SpatialSetup.Source(realm, ego.Key);
             realm.Update();
-            Assert.That(FrameSource(realm).IsAvailable, Is.True);
-            Assert.That(Vector3.Distance(trafficRoot.transform.position, new Vector3(5, 6, -13.25f)), Is.LessThan(0.0001f));
+            Vector3 positionRelativeToEgo = trafficRoot.transform.position;
             View view = trafficRoot.GetComponentInChildren<View>(true);
-            Assert.That(view, Is.Not.Null);
-            Assert.That(
-                FrameProjection(setup.Realm).TryToUnityPosition(
-                    FrameSource(realm).Position + new Double3(0, 0, 1),
-                    out Vector3 up),
-                Is.True);
-            Assert.That(Vector3.Distance(up, new Vector3(5, 7, 7)), Is.LessThan(0.0001f));
-            Assert.That(
-                FrameProjection(setup.Realm).TryToUnityPosition(
-                    FrameSource(realm).Position + new Double3(101, 0, 0),
-                    out Vector3 outside),
-                Is.False);
+            LocalProjection projection = FrameProjection(realm);
+            Double3 origin = FrameSource(realm).Position;
+            bool projectsUp = projection.TryToUnityPosition(origin + new Double3(0, 0, 1), out Vector3 up);
+            bool projectsOutside = projection.TryToUnityPosition(origin + new Double3(101, 0, 0), out _);
 
-            // Act and assert. Switch targets and keep the frame placement and view.
             frame.Source = SpatialSetup.Source(realm, traffic.Key);
             realm.Update();
-            Assert.That(realm.ReferenceFrame, Is.SameAs(frame));
-            Assert.That(Vector3.Distance(trafficRoot.transform.position, frame.UnityPosition), Is.LessThan(0.0001f));
-            Assert.That(trafficRoot.GetComponentInChildren<View>(true), Is.SameAs(view));
+            Vector3 positionAtTarget = trafficRoot.transform.position;
+            Vector3 placement = frame.UnityPosition;
+            View viewAtTarget = trafficRoot.GetComponentInChildren<View>(true);
 
-            // Act and assert. Restart and retain the runtime override until it is replaced.
             ISpatialSource runtimeOverride = frame.Source;
             setup.StopRealm();
             setup.StartRealm();
             UseSynchronousProcessing(setup.Realm);
             setup.Realm.Update();
-            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(runtimeOverride));
-            Assert.That(setup.Realm.ReferenceFrame.HasPosition, Is.False);
+            ISpatialSource restartedSource = setup.Realm.ReferenceFrame.Source;
+            bool restartedWithPosition = setup.Realm.ReferenceFrame.HasPosition;
 
-            // Act and assert. Select a source from the replacement Realm.
             frame.Source = SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "traffic"));
             setup.Realm.Update();
+
+            // Assert
+            Assert.That(hadNoTarget, Is.True);
+            Assert.That(trafficWasInRange, Is.False);
+            Assert.That(ReferenceEquals(initialView, null), Is.True);
+            Assert.That(Vector3.Distance(positionRelativeToEgo, new Vector3(5, 6, -13.25f)), Is.LessThan(0.0001f));
+            Assert.That(projectsUp, Is.True);
+            Assert.That(Vector3.Distance(up, new Vector3(5, 7, 7)), Is.LessThan(0.0001f));
+            Assert.That(projectsOutside, Is.False);
+            Assert.That(Vector3.Distance(positionAtTarget, placement), Is.LessThan(0.0001f));
+            Assert.That(viewAtTarget, Is.SameAs(view).And.Not.Null);
+            Assert.That(restartedSource, Is.SameAs(runtimeOverride));
+            Assert.That(restartedWithPosition, Is.False);
             Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
         }
 
@@ -243,20 +242,54 @@ namespace Emas.Editor.Tests
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
 
-            // Act and assert. Reject the incomplete target identity.
-            Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                Does.Contain("Anchor, Kind and entity identity"));
-            Assert.That(setup.Realm, Is.Null);
-
-            // Act and assert. Complete the target identity and wait for its position.
+            // Act. Try the incomplete target and retry with a complete key.
+            Exception error = Assert.Catch(() => setup.StartRealm());
+            Realm invalidRealm = setup.Realm;
             serialized.FindProperty("_referenceAnchorId").stringValue = "world";
             serialized.FindProperty("_referenceKind._id").stringValue = TestKind.Id;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
+
+            // Assert
+            Assert.That(error, Is.TypeOf<InvalidOperationException>());
+            Assert.That(error.Message, Does.Contain("Anchor, Kind and entity identity"));
+            Assert.That(invalidRealm, Is.Null);
             Assert.That(
                 setup.Realm.ReferenceFrame.Source,
                 Is.SameAs(SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "ego"))));
             Assert.That(setup.Realm.ReferenceFrame.HasPosition, Is.False);
+        }
+
+        /// <summary>A frame keeps a runtime range override until the authored range changes.</summary>
+        /// <returns>An iterator that allows Unity to apply the live edits.</returns>
+        [UnityTest]
+        public IEnumerator SerializedRange_LiveEditReplacesRuntimeOverride()
+        {
+            // Arrange
+            yield return new EnterPlayMode();
+            RealmSetup setup = CreateRealm();
+            using (SerializedObject settings = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>()))
+            {
+                settings.FindProperty("_limitDistance").boolValue = true;
+                settings.FindProperty("_maxDistance").doubleValue = 2000;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                setup.gameObject.SetActive(true);
+                setup.StartRealm();
+                ReferenceFrame frame = setup.Realm.ReferenceFrame;
+
+                // Act. Change the range in code, then edit its serialized value.
+                frame.MaxDistance = 400;
+                yield return null;
+                double? runtimeOverride = frame.MaxDistance;
+                settings.Update();
+                settings.FindProperty("_maxDistance").doubleValue = 500;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                yield return null;
+
+                // Assert
+                Assert.That(runtimeOverride, Is.EqualTo(400));
+                Assert.That(frame.MaxDistance, Is.EqualTo(500));
+            }
         }
 
         /// <summary>Colocated Realm and Anchor frames select distinct hosts and release only their own registrations.</summary>
@@ -280,12 +313,9 @@ namespace Emas.Editor.Tests
                 ReferenceFrameSetup local = setup.gameObject.AddComponent<ReferenceFrameSetup>();
                 setup.gameObject.SetActive(true);
 
-                // Act and assert. Reject the pair of automatic targets on the same Realm.
-                Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
-                    Does.Contain("one enabled ReferenceFrameSetup"));
-                Assert.That(setup.Realm, Is.Null);
-
-                // Act and assert. Give the second frame an explicit Anchor target.
+                // Act. Resolve conflicting targets and observe each frame through disable and restart.
+                Exception error = Assert.Catch(() => setup.StartRealm());
+                Realm invalidRealm = setup.Realm;
                 using (SerializedObject settings = new SerializedObject(local))
                 {
                     settings.FindProperty("_target").intValue = (int)ReferenceFrameTarget.Anchor;
@@ -293,25 +323,28 @@ namespace Emas.Editor.Tests
                 }
                 setup.StartRealm();
                 setup.Realm.Update();
-                Assert.That(setup.Realm.ReferenceFrame, Is.SameAs(outer.Frame));
-                Assert.That(anchor.Anchor.ReferenceFrame, Is.SameAs(local.Frame));
+                ReferenceFrame firstOuter = setup.Realm.ReferenceFrame;
+                ReferenceFrame firstLocal = anchor.Anchor.ReferenceFrame;
 
-                // Act and assert. Disable the Anchor frame without changing the Realm frame.
                 local.enabled = false;
-                Assert.That(anchor.Anchor.ReferenceFrame, Is.Null);
-                Assert.That(setup.Realm.ReferenceFrame, Is.SameAs(outer.Frame));
+                ReferenceFrame disabledLocal = anchor.Anchor.ReferenceFrame;
+                ReferenceFrame outerWithoutLocal = setup.Realm.ReferenceFrame;
 
-                // Act and assert. Enable the Anchor frame and disable the Realm frame.
                 local.enabled = true;
                 outer.enabled = false;
-                Assert.That(setup.Realm.ReferenceFrame, Is.Null);
-                Assert.That(anchor.Anchor.ReferenceFrame, Is.SameAs(local.Frame));
+                ReferenceFrame disabledOuter = setup.Realm.ReferenceFrame;
+                ReferenceFrame localWithoutOuter = anchor.Anchor.ReferenceFrame;
 
-                // Act and assert. Restart and preserve ownership of the remaining frame.
                 setup.StopRealm();
                 setup.StartRealm();
-                Assert.That(setup.Realm.ReferenceFrame, Is.Null);
-                Assert.That(anchor.Anchor.ReferenceFrame, Is.SameAs(local.Frame));
+
+                // Assert
+                Assert.That(error, Is.TypeOf<InvalidOperationException>());
+                Assert.That(error.Message, Does.Contain("one enabled ReferenceFrameSetup"));
+                Assert.That(invalidRealm, Is.Null);
+                Assert.That(new[] { firstOuter, outerWithoutLocal }, Is.All.SameAs(outer.Frame));
+                Assert.That(new[] { firstLocal, localWithoutOuter, anchor.Anchor.ReferenceFrame }, Is.All.SameAs(local.Frame));
+                Assert.That(new[] { disabledLocal, disabledOuter, setup.Realm.ReferenceFrame }, Is.All.Null);
             }
         }
 

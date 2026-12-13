@@ -50,23 +50,35 @@ namespace Emas.Tests.Samples
             Double3 previousPosition = reference.Position;
             Quaternion firstRotation = reference.Rotation;
             float maximumTurn = 0;
+            double speedError = 0;
+            double wingmanSpeedError = 0;
+            double separationError = 0;
+            float referenceDrift = 0;
+            float referenceRotation = 0;
+            float projectionError = 0;
+            float smallestForwardPosition = float.PositiveInfinity;
+            bool cameraStayedFixed = true;
+            bool capturesAligned = true;
+            bool angularMotionPresent = true;
+            string[] wingmen = { "left", "right" };
 
-            // Act and assert. Advance the source at varying steps and check the formation after each update.
+            // Act. Measure formation errors across the full maneuver.
             for (int index = 0; index < 540; index++)
             {
                 double step = steps[index % steps.Length];
                 source.Advance(step);
                 realm.Update();
                 double measuredSpeed = Double3.Distance(reference.Position, previousPosition) / step;
-                Assert.That(measuredSpeed, Is.EqualTo(343).Within(0.02));
+                speedError = Math.Max(speedError, Math.Abs(measuredSpeed - 343));
                 previousPosition = reference.Position;
                 maximumTurn = Mathf.Max(maximumTurn, Quaternion.Angle(firstRotation, reference.Rotation));
                 Ghost referenceGhost = Aircraft(realm, "reference");
-                Assert.That(referenceGhost.transform.position.magnitude, Is.LessThan(0.001f));
-                Assert.That(Quaternion.Angle(referenceGhost.transform.rotation, Quaternion.identity), Is.LessThan(0.02f));
-                Assert.That(camera.transform.position, Is.EqualTo(Vector3.zero));
-                Assert.That(camera.transform.rotation, Is.EqualTo(Quaternion.identity));
-                foreach (string id in new[] { "left", "right" })
+                referenceDrift = Mathf.Max(referenceDrift, referenceGhost.transform.position.magnitude);
+                referenceRotation = Mathf.Max(referenceRotation, Quaternion.Angle(referenceGhost.transform.rotation,
+                    Quaternion.identity));
+                cameraStayedFixed &= camera.transform.position.Equals(Vector3.zero)
+                    && camera.transform.rotation.Equals(Quaternion.identity);
+                foreach (string id in wingmen)
                 {
                     // Check that following the reference rotates the target offset without changing its length or moving the
                     // camera.
@@ -74,20 +86,29 @@ namespace Emas.Tests.Samples
                     Spatial spatial = wingman.GetRequired<Spatial>();
                     Vector3 offset = new Vector3(id == "left" ? -70 : 70, id == "left" ? 20 : -20, 350);
                     Double3 separation = spatial.Position - reference.Position;
-                    Assert.That(Double3.Distance(separation, new Double3(offset.x, offset.y, offset.z)), Is.LessThan(0.00001));
+                    separationError = Math.Max(separationError,
+                        Double3.Distance(separation, new Double3(offset.x, offset.y, offset.z)));
                     Vector3 expected = Quaternion.Inverse(reference.Rotation) * offset;
-                    Assert.That(Vector3.Distance(wingman.transform.position, expected), Is.LessThan(0.002f));
-                    Assert.That(wingman.transform.position.z, Is.GreaterThan(200));
-                    Assert.That(spatial.PositionTime, Is.EqualTo(reference.PositionTime));
-                    Extrapolation extrapolation = wingman.GetRequired<Extrapolation>();
-                    Assert.That(
-                        Double3.Distance(default(Double3), extrapolation.GetComponent<Spatial>().Velocity),
-                        Is.EqualTo(343).Within(0.00001));
-                    Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.True);
+                    projectionError = Mathf.Max(projectionError, Vector3.Distance(wingman.transform.position, expected));
+                    smallestForwardPosition = Mathf.Min(smallestForwardPosition, wingman.transform.position.z);
+                    capturesAligned &= Nullable.Equals(spatial.PositionTime, reference.PositionTime);
+                    wingmanSpeedError = Math.Max(wingmanSpeedError,
+                        Math.Abs(Double3.Distance(default, spatial.Velocity) - 343));
+                    angularMotionPresent &= spatial.HasAngularVelocity;
                 }
             }
 
-            // Assert. Verify that the recorded maneuver covered a combined turn.
+            // Assert
+            Assert.That(speedError, Is.LessThanOrEqualTo(0.02));
+            Assert.That(wingmanSpeedError, Is.LessThanOrEqualTo(0.00001));
+            Assert.That(separationError, Is.LessThan(0.00001));
+            Assert.That(referenceDrift, Is.LessThan(0.001f));
+            Assert.That(referenceRotation, Is.LessThan(0.02f));
+            Assert.That(cameraStayedFixed, Is.True);
+            Assert.That(projectionError, Is.LessThan(0.002f));
+            Assert.That(smallestForwardPosition, Is.GreaterThan(200));
+            Assert.That(capturesAligned, Is.True);
+            Assert.That(angularMotionPresent, Is.True);
             Assert.That(maximumTurn, Is.GreaterThan(35), "The scenario must actually exercise combined angular motion.");
         }
 
@@ -118,10 +139,16 @@ namespace Emas.Tests.Samples
             double maximumAge = 0;
             Quaternion initial = FrameSource(realm).Rotation;
             float maximumTurn = 0;
+            float maximumReferenceDrift = 0;
+            float minimumForward = float.PositiveInfinity;
+            float minimumDistance = float.PositiveInfinity;
+            float maximumDistance = 0;
+            bool viewsStayedVisible = true;
+            bool samplesStayedMonotonic = true;
             double deadline = Time.realtimeSinceStartupAsDouble + 7;
             int frames = 0;
 
-            // Act and assert. Record flight observations at varying intervals and check each stream.
+            // Act. Measure flight observations at varying frame intervals.
             do
             {
                 yield return new WaitForSecondsRealtime(frames % 3 == 0 ? 0.031f : frames % 3 == 1 ? 0.005f : 0.017f);
@@ -131,11 +158,10 @@ namespace Emas.Tests.Samples
                 {
                     Ghost ghost = Aircraft(realm, ids[index]);
                     Spatial spatial = ghost.GetRequired<Spatial>();
-                    Assert.That(spatial.IsInRange, Is.True);
-                    Assert.That(ghost.GetComponentInChildren<View>(), Is.Not.Null);
+                    viewsStayedVisible &= spatial.IsInRange && ghost.GetComponentInChildren<View>() != null;
                     Timestamp sample = spatial.PositionTime.Value;
                     // Check timestamps separately from displayed motion so a held sample is not counted as a new packet.
-                    Assert.That(sample.CompareTo(previous[index]), Is.GreaterThanOrEqualTo(0));
+                    samplesStayedMonotonic &= sample.CompareTo(previous[index]) >= 0;
                     if (sample.CompareTo(previous[index]) > 0)
                     {
                         fresh[index]++;
@@ -146,7 +172,7 @@ namespace Emas.Tests.Samples
                     maximumAge = Math.Max(maximumAge, age);
                     if (index == 0)
                     {
-                        Assert.That(ghost.transform.position.magnitude, Is.LessThan(0.001f));
+                        maximumReferenceDrift = Mathf.Max(maximumReferenceDrift, ghost.transform.position.magnitude);
                         continue;
                     }
                     independentCaptures |= sample.CompareTo(previous[0]) != 0;
@@ -154,8 +180,10 @@ namespace Emas.Tests.Samples
                     Vector3 offset = new Vector3(index == 1 ? -70 : 70, index == 1 ? 20 : -20, 350);
                     Vector3 expected = Quaternion.Inverse(FrameSource(realm).Rotation) * offset;
                     maximumBearingError = Mathf.Max(maximumBearingError, Vector3.Angle(expected, ghost.transform.position));
-                    Assert.That(ghost.transform.position.z, Is.GreaterThan(200));
-                    Assert.That(ghost.transform.position.magnitude, Is.InRange(290, 430));
+                    minimumForward = Mathf.Min(minimumForward, ghost.transform.position.z);
+                    float distance = ghost.transform.position.magnitude;
+                    minimumDistance = Mathf.Min(minimumDistance, distance);
+                    maximumDistance = Mathf.Max(maximumDistance, distance);
                 }
             }
             while (Time.realtimeSinceStartupAsDouble < deadline);
@@ -163,6 +191,12 @@ namespace Emas.Tests.Samples
                 + " deg; capture ages=" + minimumAge + ".." + maximumAge + " s; max turn=" + maximumTurn + " deg");
 
             // Assert
+            Assert.That(viewsStayedVisible, Is.True);
+            Assert.That(samplesStayedMonotonic, Is.True);
+            Assert.That(maximumReferenceDrift, Is.LessThan(0.001f));
+            Assert.That(minimumForward, Is.GreaterThan(200));
+            Assert.That(minimumDistance, Is.GreaterThanOrEqualTo(290));
+            Assert.That(maximumDistance, Is.LessThanOrEqualTo(430));
             Assert.That(fresh, Has.All.GreaterThan(25));
             Assert.That(independentCaptures, Is.True);
             Assert.That(maximumAge - minimumAge, Is.GreaterThan(0.02), "Transport age must vary across streams and frames.");

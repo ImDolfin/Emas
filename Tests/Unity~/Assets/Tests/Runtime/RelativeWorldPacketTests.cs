@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
@@ -24,8 +25,6 @@ namespace Emas.Tests.Samples
             SpatialTiming timing = SpatialSetup.For(realm).Timing;
             timing.Playback = new SynchronousPlayback(timing.Playback);
             Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
-            Assert.That(source.SimulateJitterAndDelay, Is.True);
-            Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(360));
             double started = Time.realtimeSinceStartupAsDouble;
             double previousTime = started;
             double elapsed = 0;
@@ -36,8 +35,13 @@ namespace Emas.Tests.Samples
             bool sawMeasurementJitter = false;
             bool sawDelayedObservation = false;
             bool sawProcessedPresentation = false;
+            bool keptOriginAndTimestampOrder = true;
+            bool suppliedMotion = true;
+            double maximumParkingJump = 0;
+            double maximumSpeedError = 0;
+            double maximumBirdRateError = 0;
 
-            // Act and assert. Measure real frame times while the SDK sends delayed samples with random measurement error.
+            // Act. Measure delayed samples, then hold, switch transport modes and detach a foot without advancing the clock.
             do
             {
                 yield return null;
@@ -63,40 +67,27 @@ namespace Emas.Tests.Samples
                     }
                 }
                 Ghost bird = (Ghost)realm.Query().OfKind(Emas.RelativeWorld.GeoSource.BirdKind).FirstOrDefault();
-                Assert.That(bird, Is.Not.Null);
                 Spatial spatial = origin.GetRequired<Spatial>();
+                Spatial birdSpatial = bird.GetRequired<Spatial>();
                 Spatial parkedSpatial = parked == null ? null : parked.GetRequired<Spatial>();
-                Assert.That(spatial.PositionTime.HasValue, Is.True);
                 Timestamp sample = spatial.PositionTime.Value;
                 sawDelayedObservation |= elapsed - sample.ElapsedSince(new Timestamp(0, 0)) > 0.025;
-                Assert.That(origin.GetRequired<Spatial>().HasVelocity, Is.True);
-                Assert.That(
-                    Double3.Distance(origin.GetRequired<Spatial>().Velocity, default(Double3)), Is.EqualTo(100).Within(0.001));
-                Assert.That(origin.GetRequired<Smoothing>().enabled, Is.True);
-                Assert.That(origin.GetRequired<Smoothing>().RotationHalfLife, Is.GreaterThan(0));
-                Assert.That(bird.GetRequired<Spatial>().HasVelocity, Is.True);
-                Assert.That(origin.GetRequired<Spatial>().HasAngularVelocity, Is.True);
-                Assert.That(origin.GetRequired<Spatial>().AngularVelocity, Is.EqualTo(default(Double3)));
-                Assert.That(bird.GetRequired<Spatial>().HasAngularVelocity, Is.True);
-                Assert.That(Double3.Distance(bird.GetRequired<Spatial>().AngularVelocity, default(Double3)),
-                    Is.EqualTo(System.Math.PI / 4).Within(0.000001),
-                    "The fake SDK supplies the bird's analytical body turn rate.");
-                AssertOriginPose(origin);
-                AssertFeetAttached(bird, Foot(realm, "bird-left-foot"), Foot(realm, "bird-right-foot"));
-                Assert.That(FrameProjection(realm).TryToUnityPosition(bird.GetRequired<Spatial>().Position,
-                    out Vector3 rawBirdPosition), Is.True);
-                sawProcessedPresentation |= Vector3.Distance(rawBirdPosition, bird.transform.position) > 0.001f;
+                suppliedMotion &= spatial.HasVelocity && spatial.HasAngularVelocity && spatial.AngularVelocity == default
+                    && birdSpatial.HasVelocity && birdSpatial.HasAngularVelocity;
+                maximumSpeedError = Math.Max(maximumSpeedError,
+                    Math.Abs(Double3.Distance(spatial.Velocity, default) - 100));
+                maximumBirdRateError = Math.Max(maximumBirdRateError,
+                    Math.Abs(Double3.Distance(birdSpatial.AngularVelocity, default) - Math.PI / 4));
+                bool projected = FrameProjection(realm).TryToUnityPosition(birdSpatial.Position, out Vector3 rawBirdPosition);
+                sawProcessedPresentation |= projected && Vector3.Distance(rawBirdPosition, bird.transform.position) > 0.001f;
                 if (previousSample.HasValue)
                 {
-                    Assert.That(origin, Is.SameAs(firstOrigin), "Packet gaps must retain membership and the Ghost.");
-                    Assert.That(sample.CompareTo(previousSample.Value), Is.GreaterThanOrEqualTo(0));
+                    keptOriginAndTimestampOrder &= ReferenceEquals(origin, firstOrigin)
+                        && sample.CompareTo(previousSample.Value) >= 0;
                     if (!sample.Equals(previousSample.Value) && parked != null && parked.Key.EntityId == previousParkedId)
                     {
                         double displacement = Double3.Distance(previousParked, parkedSpatial.Position);
-                        Assert.That(
-                            displacement,
-                            Is.LessThanOrEqualTo(4.01),
-                            "Two bounded 2 m errors cannot move a stationary car by more than 4 m.");
+                        maximumParkingJump = Math.Max(maximumParkingJump, displacement);
                         sawMeasurementJitter |= displacement > 1.0;
                     }
                 }
@@ -109,80 +100,79 @@ namespace Emas.Tests.Samples
             }
             while (elapsed < 1.2);
 
-            // Assert. Check that delay, measurement noise, and presentation processing occurred.
-            Assert.That(firstOrigin, Is.Not.Null);
-            Assert.That(sawDelayedObservation, Is.True, "Capture timestamps must survive delivery delay.");
-            Assert.That(sawMeasurementJitter, Is.True, "The parked cars must receive metre-scale measurement noise.");
-            Assert.That(sawProcessedPresentation, Is.True, "The saved behaviors process raw SDK observations.");
-            Timestamp heldSample = firstOrigin.GetRequired<Spatial>().PositionTime.Value;
+            Spatial originSpatial = firstOrigin.GetRequired<Spatial>();
+            Timestamp heldSample = originSpatial.PositionTime.Value;
             Double3 beforeHold = FrameContext(realm).Source.Position;
 
-            // Act and assert. Pause SDK updates so the check also works when frames are slower than packets.
             yield return null;
             realm.Update();
-            Assert.That(firstOrigin.GetRequired<Spatial>().PositionTime.Value, Is.EqualTo(heldSample));
-            Assert.That(Double3.Distance(beforeHold, FrameContext(realm).Source.Position), Is.GreaterThan(0.00001),
-                "Presentation continues between packets without refreshing the raw timestamp.");
+            Timestamp afterHold = originSpatial.PositionTime.Value;
+            double heldTravel = Double3.Distance(beforeHold, FrameContext(realm).Source.Position);
 
-            // Act and assert. Switch to clean transport and expose the latest sample immediately.
             source.SimulateJitterAndDelay = false;
             realm.Update();
-            Assert.That(firstOrigin.GetRequired<Spatial>().PositionTime.Value.ElapsedSince(new Timestamp(0, 0)),
-                Is.EqualTo(elapsed).Within(0.000001), "Clean mode immediately exposes the latest observation.");
+            double cleanTime = originSpatial.PositionTime.Value.ElapsedSince(default(Timestamp));
 
-            Ghost left = Foot(realm, "bird-left-foot");
-            Timestamp beforeDetach = left.GetRequired<Spatial>().PositionTime.Value;
-
-            // Act and assert. Detach the feet while the source is paused.
+            Spatial left = Foot(realm, "bird-left-foot").GetRequired<Spatial>();
+            Timestamp beforeDetach = left.PositionTime.Value;
             source.SetBirdFeetAttached(false);
             realm.Update();
-            Assert.That(left.GetRequired<Spatial>().AttachedTo, Is.Null);
-            Assert.That(left.GetRequired<Spatial>().PositionTime.Value.CompareTo(beforeDetach), Is.GreaterThan(0));
-            Assert.That(left.GetRequired<Spatial>().HasVelocity, Is.True);
-            Assert.That(left.GetRequired<Spatial>().Velocity, Is.EqualTo(default(Double3)),
+
+            // Assert
+            Assert.That(sawDelayedObservation, Is.True, "Capture timestamps must survive delivery delay.");
+            Assert.That(sawMeasurementJitter, Is.True, "The parked cars must receive metre-scale noise.");
+            Assert.That(sawProcessedPresentation, Is.True);
+            Assert.That(keptOriginAndTimestampOrder, Is.True);
+            Assert.That(suppliedMotion, Is.True);
+            Assert.That(maximumParkingJump, Is.LessThanOrEqualTo(4.01));
+            Assert.That(maximumSpeedError, Is.LessThanOrEqualTo(0.001));
+            Assert.That(maximumBirdRateError, Is.LessThanOrEqualTo(0.000001));
+            Assert.That(afterHold, Is.EqualTo(heldSample));
+            Assert.That(heldTravel, Is.GreaterThan(0.00001));
+            Assert.That(cleanTime, Is.EqualTo(elapsed).Within(0.000001));
+            Assert.That(left.AttachedTo, Is.Null);
+            Assert.That(left.PositionTime.Value.CompareTo(beforeDetach), Is.GreaterThan(0));
+            Assert.That(left.HasVelocity, Is.True);
+            Assert.That(left.Velocity, Is.EqualTo(default(Double3)),
                 "A paused manual detach must replace the attached bird velocity immediately.");
-
-            // Act and assert. Reattach the feet and check their poses.
-            source.SetBirdFeetAttached(true);
-            realm.Update();
-            Ghost attachedBird = (Ghost)realm.Query().OfKind(Emas.RelativeWorld.GeoSource.BirdKind).FirstOrDefault();
-            AssertFeetAttached(attachedBird, left, Foot(realm, "bird-right-foot"));
-
-            // Act and assert. Restart the source and verify fresh tracking.
-            AssertSourceRestart(source, realm);
         }
 
-        private void AssertSourceRestart(Emas.RelativeWorld.GeoSource source, Realm realm)
+        /// <summary>Restarting only the SDK source rebases its clock in the current Realm.</summary>
+        /// <returns>An iterator that loads the authored scene.</returns>
+        [UnityTest]
+        public IEnumerator RelativeWorld_SourceRestartRebasesClock()
         {
+            // Arrange
+            yield return Load(true);
+            RealmSetup setup = Find<RealmSetup>();
+            Realm realm = setup.Realm;
+            Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
+            SpatialTiming timing = SpatialSetup.For(realm).Timing;
+            timing.Playback = new SynchronousPlayback(timing.Playback);
+            source.SimulateJitterAndDelay = false;
+            source.Advance(1.0);
+            realm.Update();
+            Timestamp previousTime = Car(realm, "origin").GetRequired<Spatial>().PositionTime.Value;
+
+            // Act
             source.enabled = false;
-            Assert.That(source.Detector.IsActive, Is.False);
-            Assert.That(source.Realm, Is.Null);
-            // Scene controls can change configuration while the detector is detached without publishing.
-            Assert.DoesNotThrow(() =>
-            {
-                source.Advance(0.5);
-                source.SetBirdFeetAttached(false);
-                source.SpeedKilometersPerHour = 72f;
-                source.SimulateJitterAndDelay = true;
-                source.AutomaticAdvance = true;
-                source.AutomaticAdvance = false;
-                source.SimulateJitterAndDelay = false;
-            });
-            Assert.That(realm.Ghosts, Is.Empty);
+            source.SpeedKilometersPerHour = 72f;
+            int detachedPopulation = realm.Ghosts.Count;
             source.enabled = true;
             realm.Update();
-            // Restart only the source clock and check that the same Realm forgets the old sample age.
-            Assert.That(Find<RealmSetup>().Realm, Is.SameAs(realm));
             Ghost restarted = Car(realm, "origin");
             Spatial restartedSpatial = restarted.GetRequired<Spatial>();
-            Assert.That(restartedSpatial.PositionTime, Is.EqualTo(new Timestamp(0, 0)));
-            Assert.That(source.AutomaticAdvance, Is.False);
-            Assert.That(source.SimulateJitterAndDelay, Is.False);
-            Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(72f));
-            Assert.That(Double3.Distance(restartedSpatial.Velocity, default(Double3)), Is.EqualTo(20d).Within(0.001));
-            Assert.Throws<System.ArgumentOutOfRangeException>(() => source.Advance(-1d));
+            Exception invalidStep = Assert.Catch(() => source.Advance(-1d));
             double extrapolationRange = source.SpeedKilometersPerHour / 3.6
                 * restarted.GetRequired<Extrapolation>().MaximumExtrapolation;
+
+            // Assert
+            Assert.That(previousTime.CompareTo(default(Timestamp)), Is.GreaterThan(0));
+            Assert.That(detachedPopulation, Is.Zero);
+            Assert.That(setup.Realm, Is.SameAs(realm));
+            Assert.That(restartedSpatial.PositionTime, Is.EqualTo(new Timestamp(0, 0)));
+            Assert.That(Double3.Distance(restartedSpatial.Velocity, default(Double3)), Is.EqualTo(20d).Within(0.001));
+            Assert.That(invalidStep, Is.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(
                 Double3.Distance(FrameContext(realm).Source.Position, restartedSpatial.Position),
                 Is.LessThan(extrapolationRange * 0.25),

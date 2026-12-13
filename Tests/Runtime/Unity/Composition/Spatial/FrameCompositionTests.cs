@@ -37,31 +37,37 @@ namespace Emas.Tests
             SetPose(localB, new Double3(5, 0, 0), Quaternion.identity);
             SetPose(shared, origin + new Double3(7, 0, 0), heading);
 
-            // Act
+            // Act. Move one local frame, then move the shared frame.
+            Realm.Update();
+            Vector3 firstPosition = localA.transform.position;
+            Vector3 firstGroup = a.Transform.position;
+            Vector3 secondPosition = localB.transform.position;
+            Vector3 sharedPosition = shared.transform.position;
+            Quaternion firstRotation = localA.transform.rotation;
+            Quaternion sharedRotation = shared.transform.rotation;
+
+            b.ReferenceFrame.Position = origin + new Double3(110, 0, 0);
+            Realm.Update();
+            Vector3 firstAfterLocalMove = localA.transform.position;
+            Vector3 secondAfterLocalMove = localB.transform.position;
+
+            Realm.ReferenceFrame.Position = origin + new Double3(1, 0, 0);
             Realm.Update();
 
             // Assert
-            AssertPosition(localA.transform, new Vector3(2.25f, 3, 4), 0.002f);
-            AssertRotation(localA.transform, Quaternion.AngleAxis(20, Vector3.right));
-            AssertPosition(a.Transform, Vector3.zero, 0.002f);
-            AssertPosition(localB.transform, Quaternion.Inverse(heading) * new Vector3(105, 0, 0), 0.002f);
-            AssertPosition(shared.transform, Quaternion.Inverse(heading) * new Vector3(7, 0, 0), 0.002f);
-            AssertRotation(shared.transform, Quaternion.identity);
+            Vector3 offset = new Vector3(2.25f, 3, 4);
+            Quaternion inverseHeading = Quaternion.Inverse(heading);
+            Assert.That(Vector3.Distance(firstPosition, offset), Is.LessThan(0.002f));
+            Assert.That(Vector3.Distance(firstAfterLocalMove, firstPosition), Is.LessThan(0.002f));
+            Assert.That(firstGroup.magnitude, Is.LessThan(0.002f));
+            Assert.That(Vector3.Distance(secondPosition, inverseHeading * new Vector3(105, 0, 0)), Is.LessThan(0.002f));
+            Assert.That(Vector3.Distance(secondAfterLocalMove, inverseHeading * new Vector3(115, 0, 0)), Is.LessThan(0.002f));
+            Assert.That(Vector3.Distance(sharedPosition, inverseHeading * new Vector3(7, 0, 0)), Is.LessThan(0.002f));
+            Assert.That(Quaternion.Angle(firstRotation, Quaternion.AngleAxis(20, Vector3.right)), Is.LessThan(0.04f));
+            Assert.That(Quaternion.Angle(sharedRotation, Quaternion.identity), Is.LessThan(0.04f));
             Assert.That(localA.transform.parent, Is.SameAs(a.Transform));
-
-            // Act and assert. Moving one group's frame only shifts that group's presented pose.
-            b.ReferenceFrame.Position = origin + new Double3(110, 0, 0);
-            Realm.Update();
-            AssertPosition(localB.transform, Quaternion.Inverse(heading) * new Vector3(115, 0, 0), 0.002f);
-            AssertPosition(localA.transform, new Vector3(2.25f, 3, 4), 0.002f);
-
-            // Act and assert. Move the outer frame and retain the original local observation.
-            Realm.ReferenceFrame.Position = origin + new Double3(1, 0, 0);
-            Realm.Update();
-            AssertPosition(localA.transform, new Vector3(2.25f, 3, 4) - Quaternion.Inverse(heading) * Vector3.right, 0.002f);
+            AssertPosition(localA.transform, offset - inverseHeading * Vector3.right, 0.002f);
             Assert.That(localA.GetComponent<Spatial>().Position, Is.EqualTo(new Double3(2.25, 3, 4)));
-
-            AssertSiblingsSurviveCompositionOverflow(a, b, localA, localB, shared);
         }
 
         /// <summary>
@@ -83,60 +89,66 @@ namespace Emas.Tests
             Ghost a = grouped.Arrive("a");
             SetPose(a, new Double3(2, 0, 0), Quaternion.identity);
 
-            // Act
+            // Act. Publish and replace the origin, then publish an observation in the new space.
             Realm.Update();
+            bool availableWithoutOrigin = a.IsAvailable;
+            bool inRangeWithoutOrigin = a.GetComponent<Spatial>().IsInRange;
 
-            // Assert
-            Assert.That(a.IsAvailable, Is.True);
-            Assert.That(a.GetComponent<Spatial>().IsInRange, Is.False);
-
-            // Act and assert. Publish the missing origin and project the retained local offset.
             Ghost origin = sources.Arrive("origin");
             SetPose(origin, new Double3(10, 0, 0), Quaternion.identity);
             Realm.Update();
-            AssertPosition(a.transform, new Vector3(12, 0, 0));
+            Vector3 firstPosition = a.transform.position;
 
-            // Act and assert. Remove the origin and hold its last position.
             sources.Leave("origin");
             Realm.Update();
-            AssertPosition(a.transform, new Vector3(12, 0, 0));
-            ProjectionContext held;
-            Assert.That(SpatialSetup.For(Realm).TryGetFrameContext(frame, out held), Is.True);
-            Assert.That(held.Source.IsAvailable, Is.False);
+            Vector3 heldPosition = a.transform.position;
+            SpatialRuntime runtime = SpatialSetup.For(Realm);
+            bool hasHeldContext = runtime.TryGetFrameContext(frame, out ProjectionContext held);
 
-            // Act and assert. Replace the missing source with a manual origin.
             frame.Source = null;
             frame.Position = new Double3(20, 0, 0);
             Realm.Update();
-            AssertPosition(a.transform, new Vector3(22, 0, 0));
+            Vector3 manualPosition = a.transform.position;
 
-            // Act and assert. An incompatible attitude cannot relabel a Cartesian source or stop its SDK attachment.
+            // Keep the source attached while its attitude is incompatible with its position.
             origin = sources.Arrive("origin");
             SetPose(origin, new Double3(30, 0, 0), Quaternion.identity);
             frame.Source = SpatialSetup.Source(Realm, origin.Key);
             Realm.Update();
-            AssertPosition(a.transform, new Vector3(32, 0, 0));
+            Vector3 replacementPosition = a.transform.position;
             origin.GetComponent<Spatial>().SetGeographicRotation(0, 0, 0);
             Realm.Update();
-            Assert.That(origin.IsAvailable, Is.True);
-            Assert.That(SpatialSetup.For(Realm).TryGetFrameContext(frame, out held), Is.True);
-            Assert.That(held.Source.IsAvailable, Is.False);
-            AssertPosition(a.transform, new Vector3(32, 0, 0));
+            bool originStayedAttached = origin.IsAvailable;
+            bool hasIncompatibleContext = runtime.TryGetFrameContext(frame, out ProjectionContext incompatible);
+            Vector3 incompatiblePosition = a.transform.position;
 
-            // Act and assert. Restore the compatible attitude.
             origin.GetComponent<Spatial>().SetSourceRotation(Quaternion.identity);
             Realm.Update();
-            Assert.That(SpatialSetup.For(Realm).TryGetFrameContext(frame, out held), Is.True);
-            Assert.That(held.Source.IsAvailable, Is.True);
+            bool hasRecoveredContext = runtime.TryGetFrameContext(frame, out ProjectionContext recovered);
 
-            // Act and assert. Remove the frame and wait for an observation in the new space.
             local.ReferenceFrame = null;
             Realm.Update();
-            Assert.That(a.GetComponent<Spatial>().IsInRange, Is.False);
+            bool inRangeWithoutRoute = a.GetComponent<Spatial>().IsInRange;
 
-            // Act and assert. Publish in the new space and resume projection.
             SetPose(a, new Double3(32, 0, 0), Quaternion.identity);
             Realm.Update();
+
+            // Assert
+            Assert.That(availableWithoutOrigin, Is.True);
+            Assert.That(inRangeWithoutOrigin, Is.False);
+            Assert.That(Vector3.Distance(firstPosition, new Vector3(12, 0, 0)), Is.LessThan(0.001f));
+            Assert.That(Vector3.Distance(heldPosition, firstPosition), Is.LessThan(0.001f));
+            Assert.That(hasHeldContext, Is.True);
+            Assert.That(held.Source.IsAvailable, Is.False);
+            Assert.That(Vector3.Distance(manualPosition, new Vector3(22, 0, 0)), Is.LessThan(0.001f));
+            Assert.That(originStayedAttached, Is.True);
+            Assert.That(hasIncompatibleContext, Is.True);
+            Assert.That(incompatible.Source.IsAvailable, Is.False);
+            Assert.That(Vector3.Distance(replacementPosition, new Vector3(32, 0, 0)), Is.LessThan(0.001f));
+            Assert.That(Vector3.Distance(incompatiblePosition, replacementPosition), Is.LessThan(0.001f));
+            Assert.That(hasRecoveredContext, Is.True);
+            Assert.That(recovered.Source.IsAvailable, Is.True);
+            Assert.That(inRangeWithoutRoute, Is.False);
             AssertPosition(a.transform, new Vector3(32, 0, 0));
             Assert.That(a.GetComponent<Spatial>().IsInRange, Is.True);
         }
@@ -192,23 +204,56 @@ namespace Emas.Tests
             SetPose(child, new Double3(7, 0, 0), Quaternion.identity);
             Spatial spatial = child.GetComponent<Spatial>();
 
-            // Act. Attach across frames.
+            // Act. Attach across frames, then detach back to the original route.
             spatial.Attach(parent.Key, Vector3.forward);
+            Realm.Update();
+            Vector3 attached = child.transform.position;
+            Quaternion attachedRotation = child.transform.rotation;
+
+            spatial.Detach();
             Realm.Update();
 
             // Assert
             AssertPosition(parent.transform, new Vector3(102, 0, 0));
-            AssertPosition(child.transform, new Vector3(103, 0, 0));
-            AssertRotation(child.transform, parent.transform.rotation);
+            Assert.That(Vector3.Distance(attached, new Vector3(103, 0, 0)), Is.LessThan(0.001f));
+            Assert.That(Quaternion.Angle(attachedRotation, parent.transform.rotation), Is.LessThan(0.04f));
             Assert.That(child.transform.parent, Is.SameAs(b.Transform));
             AssertPosition(b.Transform, new Vector3(400, 0, 0));
 
-            // Act and assert. Detach and project the child's retained local pose.
-            spatial.Detach();
-            Realm.Update();
             AssertPosition(child.transform, new Vector3(407, 0, 0));
             AssertRotation(child.transform, Quaternion.identity);
             Assert.That(spatial.Position, Is.EqualTo(new Double3(7, 0, 0)));
+        }
+
+        /// <summary>A group with a nonfinite composed position leaves neighboring groups and direct inputs usable.</summary>
+        [Test]
+        public void CompositionOverflow_LeavesOtherInputsUsable()
+        {
+            // Arrange. Finite inputs can overflow when the frame origin and local offset are added.
+            Double3 extreme = new Double3(1e308, 0, 0);
+            Realm.ReferenceFrame = new ReferenceFrame { Position = extreme };
+            Source first = new Source();
+            Source second = new Source();
+            Source direct = new Source();
+            Realm.GetOrCreateAnchor("a", first).ReferenceFrame = new ReferenceFrame { Position = extreme };
+            Realm.GetOrCreateAnchor("b", second).ReferenceFrame = new ReferenceFrame { Position = extreme };
+            Realm.GetOrCreateAnchor("direct", direct);
+            Ghost localA = first.Arrive("local");
+            Ghost localB = second.Arrive("local");
+            Ghost shared = direct.Arrive("shared");
+            SetPose(localA, extreme, Quaternion.identity);
+            SetPose(localB, default(Double3), Quaternion.identity);
+            SetPose(shared, extreme, Quaternion.identity);
+
+            // Act
+            Realm.Update();
+
+            // Assert
+            Assert.That(localA.IsAvailable, Is.True);
+            Assert.That(localA.GetComponent<Spatial>().IsInRange, Is.False);
+            Assert.That(localB.GetComponent<Spatial>().IsInRange, Is.True);
+            AssertPosition(localB.transform, Vector3.zero);
+            AssertPosition(shared.transform, Vector3.zero);
         }
 
         /// <summary>Releases the scene parent after the realm destroys its tracked roots.</summary>
@@ -219,25 +264,6 @@ namespace Emas.Tests
                 UnityEngine.Object.DestroyImmediate(_sceneParent);
                 _sceneParent = null;
             }
-        }
-
-        private void AssertSiblingsSurviveCompositionOverflow(Anchor a, Anchor b, Ghost localA, Ghost localB, Ghost shared)
-        {
-            // Finite inputs can overflow when the frame origin and local offset are added.
-            Double3 extreme = new Double3(1e308, 0, 0);
-            Realm.ReferenceFrame = new ReferenceFrame { Position = extreme };
-            a.ReferenceFrame.Position = extreme;
-            a.ReferenceFrame.Rotation = Quaternion.identity;
-            b.ReferenceFrame.Position = extreme;
-            SetPose(localA, extreme, Quaternion.identity);
-            SetPose(localB, default(Double3), Quaternion.identity);
-            SetPose(shared, extreme, Quaternion.identity);
-            Realm.Update();
-            Assert.That(localA.IsAvailable, Is.True);
-            Assert.That(localA.GetComponent<Spatial>().IsInRange, Is.False);
-            Assert.That(localB.GetComponent<Spatial>().IsInRange, Is.True);
-            AssertPosition(localB.transform, Vector3.zero);
-            AssertPosition(shared.transform, Vector3.zero);
         }
 
         private static void AssertRotation(Transform transform, Quaternion expected)

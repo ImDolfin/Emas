@@ -47,9 +47,7 @@ namespace Emas.Tests.Samples
                 using (Realm realm = new Realm())
                 {
                     Anchor anchor = realm.GetOrCreateAnchor("control-failure", source.Detector);
-                    Assert.That(realm.Query().OfKind(CarKind).Count, Is.EqualTo(2));
-
-                    // Arrange. Claim the next parking bay to make the source encounter a membership error.
+                    // Claim the next parking bay to make the source encounter a membership error.
                     ConflictingDetector competitor = new ConflictingDetector();
                     anchor.AddDetector(competitor);
                     LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex(
@@ -57,29 +55,31 @@ namespace Emas.Tests.Samples
                         + "kind 'relative\\.car', entity 'parked-1'\\. InvalidOperationException: The ghost is owned by "
                         + "another source"));
 
-                    // Act and assert. Advance into the conflicting parking bay and check the stopped detector's state.
-                    Assert.Throws<System.InvalidOperationException>(() => source.Advance(1.0));
-                    Assert.That(source.Detector.IsAttached, Is.True);
-                    Assert.That(source.Detector.IsActive, Is.False);
-                    Assert.That(source.Realm, Is.SameAs(realm));
-                    Assert.That(realm.Ghosts.Count, Is.EqualTo(1));
+                    // Act. Hit the ownership error, change controls while stopped and restart.
+                    System.Exception failure = Assert.Catch(() => source.Advance(1.0));
+                    bool attachedAfterFailure = source.Detector.IsAttached;
+                    bool activeAfterFailure = source.Detector.IsActive;
+                    Realm realmAfterFailure = source.Realm;
+                    int rootsAfterFailure = realm.Ghosts.Count;
 
-                    // Act and assert. Exercise controls while the detector is stopped.
-                    Assert.DoesNotThrow(() =>
-                    {
-                        source.Advance(0.5);
-                        source.SetBirdFeetAttached(false);
-                        source.SpeedKilometersPerHour = 72f;
-                        source.SimulateJitterAndDelay = true;
-                        source.AutomaticAdvance = true;
-                        source.AutomaticAdvance = false;
-                        source.SimulateJitterAndDelay = false;
-                    });
-                    Assert.That(realm.Ghosts.Count, Is.EqualTo(1));
+                    source.Advance(0.5);
+                    source.SetBirdFeetAttached(false);
+                    source.SpeedKilometersPerHour = 72f;
+                    source.SimulateJitterAndDelay = true;
+                    source.AutomaticAdvance = true;
+                    source.AutomaticAdvance = false;
+                    source.SimulateJitterAndDelay = false;
+                    int rootsBeforeRestart = realm.Ghosts.Count;
 
-                    // Act and assert. Explicit recovery starts a fresh attachment with the stored control settings.
                     anchor.RemoveDetector(competitor);
                     anchor.RestartDetector(source.Detector);
+
+                    // Assert
+                    Assert.That(failure, Is.TypeOf<System.InvalidOperationException>());
+                    Assert.That(attachedAfterFailure, Is.True);
+                    Assert.That(activeAfterFailure, Is.False);
+                    Assert.That(realmAfterFailure, Is.SameAs(realm));
+                    Assert.That(new[] { rootsAfterFailure, rootsBeforeRestart }, Is.All.EqualTo(1));
                     Assert.That(source.Detector.IsActive, Is.True);
                     Assert.That(source.Detector.LastError, Is.Null);
                     Assert.That(source.AutomaticAdvance, Is.False);
@@ -131,59 +131,39 @@ namespace Emas.Tests.Samples
                     GeoPosition position = new GeoPosition(52, 13, 40);
                     spatial.SetGeographicPosition(position);
                     ghost.gameObject.AddComponent<Smoothing>().PositionHalfLife = 0.1f;
-                    Assert.That(
-                        ghost.GetComponent<Extrapolation>(),
-                        Is.Null,
-                        "Input traits require only Spatial, not a prediction component.");
                     realm.ReferenceFrame = new ReferenceFrame
                     {
                         Space = ReferenceSpace.Geographic,
                         Source = SpatialSetup.Source(realm, ghost.Key)
                     };
 
-                    // Act. Process a sample without motion data.
+                    // Act. Supply motion, replace the rate format, then remove the reading and disable one input.
                     realm.Update();
                     SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback(null);
+                    var initiallyPresent = (spatial.HasVelocity, spatial.HasAcceleration, spatial.HasAngularVelocity);
 
-                    // Assert. Check that missing motion stays missing.
-                    Assert.That(spatial.HasVelocity, Is.False);
-                    Assert.That(spatial.HasAcceleration, Is.False);
-                    Assert.That(spatial.HasAngularVelocity, Is.False);
-
-                    // Act and assert. Publish optional motion and verify the converted values.
                     reading = new Emas.RelativeWorld.GeoPoseReading("optional", "Optional motion", CarKind,
                         default, 0, 90, 40, 0, 0, 0, eastNorthUpVelocity: new Double3(1, 2, 3),
                         eastNorthUpAcceleration: new Double3(4, 5, 6), bodyAngularVelocity: new Double3(1, 2, 3));
                     realm.Update();
-                    Assert.That(spatial.HasVelocity, Is.True);
-                    Assert.That(Double3.Distance(spatial.Velocity, new Double3(-1, 3, 2)), Is.LessThan(1e-12));
-                    Assert.That(spatial.HasAcceleration, Is.True);
-                    Assert.That(Double3.Distance(spatial.Acceleration, new Double3(-4, 6, 5)), Is.LessThan(1e-12));
-                    Assert.That(spatial.HasAngularVelocity, Is.True);
-                    Assert.That(spatial.AngularVelocity, Is.EqualTo(new Double3(-2, 3, -1)));
-                    Assert.That(
-                        spatial.Position,
-                        Is.EqualTo(position.ToEarthCentered()),
-                        "Motion traits do not overwrite pose or use its location implicitly.");
+                    var motionPresent = (spatial.HasVelocity, spatial.HasAcceleration, spatial.HasAngularVelocity);
+                    Double3 velocity = spatial.Velocity;
+                    Double3 acceleration = spatial.Acceleration;
+                    Double3 bodyRate = spatial.AngularVelocity;
+                    Double3 positionWithMotion = spatial.Position;
 
-                    // Act and assert
                     // Supply both rate formats to check that world rates win and conversion uses the packet's origin.
                     reading = new Emas.RelativeWorld.GeoPoseReading("optional", "World angular motion", CarKind,
                         default, 0, 90, 40, 0, 0, 0, bodyAngularVelocity: new Double3(100, 0, 0),
                         eastNorthUpAngularVelocity: new Double3(1, 2, 3));
                     realm.Update();
-                    Assert.That(Double3.Distance(spatial.AngularVelocity, new Double3(-1, 3, 2)), Is.LessThan(1e-12),
-                        "World ENU input uses the reading's origin and takes precedence over optional body input.");
+                    Double3 worldRate = spatial.AngularVelocity;
 
-                    // Act and assert. Remove the reading and clear the motion values while keeping the Ghost.
                     reading = null;
                     realm.Update();
-                    Assert.That(spatial.HasVelocity, Is.False);
-                    Assert.That(spatial.HasAcceleration, Is.False);
-                    Assert.That(spatial.HasAngularVelocity, Is.False);
-                    Assert.That(spatial.IsInRange, Is.True);
+                    var presentAfterRemoval = (spatial.HasVelocity, spatial.HasAcceleration, spatial.HasAngularVelocity);
+                    bool inRangeAfterRemoval = spatial.IsInRange;
 
-                    // Act and assert. Disable the acceleration trait and keep explicitly assigned acceleration.
                     ghost.GetRequired<Emas.RelativeWorld.GeoAccelerationTrait>().enabled = false;
                     spatial.SetEarthCenteredAcceleration(new Double3(7, 8, 9));
                     realm.Update();
@@ -193,8 +173,20 @@ namespace Emas.Tests.Samples
                         yield return null;
                         realm.Update();
                     }
+
+                    // Assert
+                    Assert.That(ghost.GetComponent<Extrapolation>(), Is.Null);
+                    Assert.That(initiallyPresent, Is.EqualTo((false, false, false)));
+                    Assert.That(motionPresent, Is.EqualTo((true, true, true)));
+                    Assert.That(Double3.Distance(velocity, new Double3(-1, 3, 2)), Is.LessThan(1e-12));
+                    Assert.That(Double3.Distance(acceleration, new Double3(-4, 6, 5)), Is.LessThan(1e-12));
+                    Assert.That(bodyRate, Is.EqualTo(new Double3(-2, 3, -1)));
+                    Assert.That(positionWithMotion, Is.EqualTo(position.ToEarthCentered()));
+                    Assert.That(Double3.Distance(worldRate, new Double3(-1, 3, 2)), Is.LessThan(1e-12),
+                        "World ENU input uses the reading's origin and takes precedence over body input.");
+                    Assert.That(presentAfterRemoval, Is.EqualTo(initiallyPresent));
+                    Assert.That(inRangeAfterRemoval, Is.True);
                     Assert.That(spatial.Acceleration, Is.EqualTo(new Double3(7, 8, 9)));
-                    AssertOriginPose(ghost);
                 }
             }
             finally

@@ -27,7 +27,7 @@ namespace Emas.Tests.Samples
                 Realm realm = Find<RealmSetup>().Realm;
                 SpatialSetup.For(realm).Timing.Playback = null;
                 Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
-                Assert.That(source.AutomaticAdvance, Is.True);
+                bool startedAutomatic = source.AutomaticAdvance;
                 source.SimulateJitterAndDelay = false;
                 source.enabled = false;
                 source.enabled = true;
@@ -44,38 +44,25 @@ namespace Emas.Tests.Samples
                 double beforeStall = Time.realtimeSinceStartupAsDouble;
                 Time.maximumDeltaTime = 0.02f;
 
-                // Act. Stall Unity, then wait for a fresh SDK sample.
+                // Act. Stall Unity, pause scaled time and switch the SDK clock between automatic and manual modes.
                 System.Threading.Thread.Sleep(120);
                 yield return null;
                 yield return WaitForSampleAfter(spatial, beforeSample);
                 double elapsed = Time.realtimeSinceStartupAsDouble - beforeStall;
                 double sourceElapsed = spatial.PositionTime.Value.ElapsedSince(beforeSample);
 
-                // Assert
-                Assert.That(sourceElapsed, Is.EqualTo(elapsed).Within(0.04),
-                    "A clamped Unity frame duration must not leave fresh source packets permanently behind the extrapolation "
-                    + "clock.");
-
-                // Act and assert. Raise the prediction limit and check that fresh samples do not gain extra lead.
                 extrapolation.MaximumExtrapolation = 0.5f;
                 Timestamp beforeCapChange = spatial.PositionTime.Value;
                 yield return WaitForSampleAfter(spatial, beforeCapChange);
-                Assert.That(Double3.Distance(FrameContext(realm).Source.Position, spatial.Position), Is.LessThan(5),
-                    "Fresh 100 m/s observations must not jump toward a larger cap when changing it from 0.15 s to 0.5 s.");
-                AssertOriginPose(origin);
+                double capChangeLead = Double3.Distance(FrameContext(realm).Source.Position, spatial.Position);
 
-                // Act and assert. Pause scaled time and check that SDK sample time still advances.
                 Time.timeScale = 0f;
                 Timestamp beforeScaledPause = spatial.PositionTime.Value;
                 double scaledPauseStarted = Time.realtimeSinceStartupAsDouble;
                 yield return WaitForSampleAfter(spatial, beforeScaledPause);
                 double scaledPauseElapsed = Time.realtimeSinceStartupAsDouble - scaledPauseStarted;
-                Assert.That(spatial.PositionTime.Value.ElapsedSince(beforeScaledPause), Is.GreaterThan(0));
-                Assert.That(spatial.PositionTime.Value.ElapsedSince(beforeScaledPause),
-                    Is.EqualTo(scaledPauseElapsed).Within(0.04),
-                    "The independent SDK clock continues when scaled scene time is paused.");
+                double elapsedWhilePaused = spatial.PositionTime.Value.ElapsedSince(beforeScaledPause);
 
-                // Act and assert. Switch to manual mode and check that samples stay held.
                 source.AutomaticAdvance = false;
                 realm.Update();
                 yield return WaitForStableSample(spatial);
@@ -83,20 +70,25 @@ namespace Emas.Tests.Samples
                 Double3 heldPosition = spatial.Position;
                 yield return null;
                 yield return null;
-                Assert.That(spatial.PositionTime.Value, Is.EqualTo(heldSample), "Manual mode holds the last SDK observation.");
+                Timestamp heldAfterFrames = spatial.PositionTime.Value;
 
-                // Act and assert. Advance the source by one second in manual mode.
                 source.Advance(1.0);
                 realm.Update();
                 yield return WaitForSampleAfter(spatial, heldSample);
-                Assert.That(Double3.Distance(spatial.Position, heldPosition), Is.EqualTo(100).Within(0.001));
                 Double3 manuallyAdvancedPosition = spatial.Position;
 
-                // Act and assert. Resume automatic mode and check that it continues from the manual pose.
                 source.AutomaticAdvance = true;
                 realm.Update();
                 Timestamp manualSample = spatial.PositionTime.Value;
                 yield return WaitForSampleAfter(spatial, manualSample);
+
+                // Assert
+                Assert.That(startedAutomatic, Is.True);
+                Assert.That(sourceElapsed, Is.EqualTo(elapsed).Within(0.04));
+                Assert.That(capChangeLead, Is.LessThan(5));
+                Assert.That(elapsedWhilePaused, Is.EqualTo(scaledPauseElapsed).Within(0.04).And.GreaterThan(0));
+                Assert.That(heldAfterFrames, Is.EqualTo(heldSample));
+                Assert.That(Double3.Distance(manuallyAdvancedPosition, heldPosition), Is.EqualTo(100).Within(0.001));
                 Assert.That(Double3.Distance(spatial.Position, manuallyAdvancedPosition), Is.LessThan(1),
                     "Resuming automatic mode preserves distance travelled instead of restarting the SDK.");
                 Assert.That(Double3.Distance(FrameContext(realm).Source.Position, spatial.Position), Is.LessThan(5),

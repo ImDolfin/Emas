@@ -44,9 +44,9 @@ namespace Emas.Tests
         public void GeographicMotion_ReusesStorageForFreshAndHeldObservations()
         {
             // Arrange. Check that the allocation recorder can distinguish an allocation from an empty call.
-            Assert.That(CountAllocations(() => { }), Is.Zero);
+            long emptyAllocations = CountAllocations(() => { });
             byte[] probe = null;
-            Assert.That(CountAllocations(() => probe = new byte[4096]), Is.GreaterThan(0));
+            long probeAllocations = CountAllocations(() => probe = new byte[4096]);
             GC.KeepAlive(probe);
 
             Clock clock = new Clock();
@@ -111,14 +111,20 @@ namespace Emas.Tests
                     fresh();
                 }
 
-                // Act and assert. Measure fresh and held allocations repeatedly.
-                for (int index = 0; index < 8; index++)
+                // Act. Measure both warmed paths repeatedly.
+                long[] freshAllocations = new long[8];
+                long[] heldAllocations = new long[8];
+                for (int index = 0; index < freshAllocations.Length; index++)
                 {
-                    Assert.That(CountAllocations(fresh), Is.Zero, "Fresh source updates must reuse warmed storage.");
-                    Assert.That(CountAllocations(held), Is.Zero, "Held source updates must reuse warmed storage.");
+                    freshAllocations[index] = CountAllocations(fresh);
+                    heldAllocations[index] = CountAllocations(held);
                 }
 
-                // Assert. Check that all sources remained usable.
+                // Assert
+                Assert.That(emptyAllocations, Is.Zero);
+                Assert.That(probeAllocations, Is.GreaterThan(0));
+                Assert.That(freshAllocations, Is.All.Zero);
+                Assert.That(heldAllocations, Is.All.Zero);
                 Assert.That(realm.Query().Count, Is.EqualTo(8));
                 Assert.That(source.LastError, Is.Null);
             }
@@ -131,7 +137,11 @@ namespace Emas.Tests
             {
                 operation();
                 recorder.Stop();
-                Assert.That(recorder.Valid, Is.True, "This contract requires the GC.Alloc profiler counter.");
+                if (!recorder.Valid)
+                {
+                    throw new InvalidOperationException("This contract requires the GC.Alloc profiler counter.");
+                }
+
                 return recorder.Count == 0 ? 0 : recorder.GetSample(0).Count;
             }
         }

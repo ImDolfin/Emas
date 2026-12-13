@@ -49,47 +49,46 @@ namespace Emas.Tests
             Ghost root = source.Arrive();
             root.gameObject.AddComponent<Spatial>().SetCartesianPosition(new Double3(105, 0, 0));
 
-            // Act
             first.Update();
+            float initialPosition = root.transform.position.x;
 
-            // Assert
-            Assert.That(root.transform.position.x, Is.EqualTo(5).Within(0.001));
-
-            // Act and assert. Disable the frame and project directly.
+            // Act. Change the frame component's lifetime across two Realms.
             component.enabled = false;
-            Assert.That(first.ReferenceFrame, Is.Null);
+            ReferenceFrame disabledFrame = first.ReferenceFrame;
             first.Update();
-            Assert.That(root.transform.position.x, Is.EqualTo(105).Within(0.001));
+            float disabledPosition = root.transform.position.x;
 
-            // Act and assert. Re-enable the frame and recover its edited origin.
             component.enabled = true;
-            Assert.That(first.ReferenceFrame, Is.SameAs(frame));
-            Assert.That(frame.Position, Is.EqualTo(new Double3(100, 0, 0)));
+            ReferenceFrame enabledFrame = first.ReferenceFrame;
             first.Update();
-            Assert.That(root.transform.position.x, Is.EqualTo(5).Within(0.001));
+            float enabledPosition = root.transform.position.x;
 
-            // Act and assert. Stop the Realm and verify disposal.
             setup.StopRealm();
-            Assert.Throws<ObjectDisposedException>(() => SpatialSetup.For(first));
-            Assert.Throws<ObjectDisposedException>(firstRuntime.Update);
-
-            // Act and assert. Restart the Realm and project with the same edited origin.
+            Exception oldRealmError = Assert.Catch(() => SpatialSetup.For(first));
+            Exception oldRuntimeError = Assert.Catch(firstRuntime.Update);
             setup.StartRealm();
-            Assert.That(setup.Realm, Is.Not.SameAs(first));
             SpatialSetup.For(setup.Realm).Timing.Playback = new SynchronousPlayback();
-            Assert.That(setup.Realm.ReferenceFrame, Is.SameAs(frame));
-            Assert.That(frame.Position, Is.EqualTo(new Double3(100, 0, 0)));
+            ReferenceFrame restartedFrame = setup.Realm.ReferenceFrame;
             Source replacement = new Source();
             setup.Realm.GetOrCreateAnchor("source", replacement);
             Ghost next = replacement.Arrive();
             next.gameObject.AddComponent<Spatial>().SetCartesianPosition(new Double3(107, 0, 0));
             setup.Realm.Update();
-            Assert.That(next.transform.position.x, Is.EqualTo(7).Within(0.001));
+            float restartedPosition = next.transform.position.x;
 
-            // Act and assert. Destroy the frame component and project directly again.
             UnityEngine.Object.DestroyImmediate(component);
-            Assert.That(setup.Realm.ReferenceFrame, Is.Null);
             setup.Realm.Update();
+
+            // Assert
+            Assert.That(new[] { initialPosition, enabledPosition }, Is.All.EqualTo(5).Within(0.001));
+            Assert.That(disabledFrame, Is.Null);
+            Assert.That(disabledPosition, Is.EqualTo(105).Within(0.001));
+            Assert.That(oldRealmError, Is.TypeOf<ObjectDisposedException>());
+            Assert.That(oldRuntimeError, Is.TypeOf<ObjectDisposedException>());
+            Assert.That(setup.Realm, Is.Not.SameAs(first));
+            Assert.That(new[] { enabledFrame, restartedFrame }, Is.All.SameAs(frame));
+            Assert.That(restartedPosition, Is.EqualTo(7).Within(0.001));
+            Assert.That(setup.Realm.ReferenceFrame, Is.Null);
             Assert.That(next.transform.position.x, Is.EqualTo(107).Within(0.001));
         }
     }
