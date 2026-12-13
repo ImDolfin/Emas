@@ -1,0 +1,268 @@
+using System;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace Emas.Tests
+{
+    /// <summary>Checks the full-pose prediction contract and the history supplied to custom strategies.</summary>
+    public sealed class ExtrapolationStrategyContractTests : SpatialTestFixture
+    {
+        private sealed class VelocityHeadingExtrapolation : IExtrapolationStrategy
+        {
+            private readonly ConstantAccelerationExtrapolation _linear = new ConstantAccelerationExtrapolation();
+
+            /// <summary>Combines built-in linear prediction with an application-specific heading.</summary>
+            /// <param name="request">Both pose channels and their independent prediction durations.</param>
+            /// <returns>A complete pose oriented along velocity when available.</returns>
+            public Prediction Predict(PredictionRequest request)
+            {
+                Prediction linear = _linear.Predict(request);
+                ExtrapolationContext context = request.RotationContext;
+                if (request.RotationSeconds <= 0 || !context.Velocity.HasValue || !context.Rotation.HasValue)
+                {
+                    return linear;
+                }
+
+                Double3 velocity = context.Velocity.Value;
+                Quaternion heading = Quaternion.LookRotation(
+                    new Vector3((float)velocity.X, (float)velocity.Y, (float)velocity.Z));
+                return new Prediction(linear.Position, heading, linear.Velocity);
+            }
+        }
+
+        /// <summary>Application strategies receive estimated rates unless the source supplies explicit motion.</summary>
+        [Test]
+        public void ExtrapolationStrategies_UseEstimatedRatesUntilTheSourceSuppliesMotion()
+        {
+            ReplaceRealmWithSimulatedClock();
+
+            // Use two timestamped poses to estimate motion. Check the application strategy at the prediction limit.
+            TestGhost ghost = _source.Publish("estimated-strategy");
+            Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
+            Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
+            ExtrapolationContext linear = default(ExtrapolationContext);
+            ExtrapolationContext angular = default(ExtrapolationContext);
+            extrapolation.Strategy = new HalfSpeedExtrapolation
+            {
+                PositionObserved = context => linear = context,
+                RotationObserved = context => angular = context
+            };
+            extrapolation.MaximumExtrapolation = 0.1f;
+            spatial.SetCartesianPosition(default(Double3), new Timestamp(1000, 0));
+            spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1000, 0));
+            _realm.Update();
+            spatial.SetCartesianPosition(new Double3(8, 0, 0), new Timestamp(1001, 0));
+            spatial.SetSourceRotation(Quaternion.Euler(0, 90, 0), new Timestamp(1001, 0));
+            Spatial clock = _source.Publish("estimated-clock").gameObject.AddComponent<Spatial>();
+            clock.SetCartesianPosition(default(Double3), new Timestamp(1002, 0));
+            _realm.Update();
+            AssertPosition(ghost.transform.position, new Vector3(8.4f, 0, 0), 0.001f);
+            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 94.5f, 0));
+            Assert.That(linear.VelocityIsEstimated, Is.True);
+            Assert.That(linear.Velocity, Is.EqualTo(new Double3(8, 0, 0)));
+            Assert.That(angular.AngularVelocityIsEstimated, Is.True);
+            Assert.That(angular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
+            Assert.That(linear.Acceleration, Is.Null);
+
+            // Supplied zero rates override estimates. Clearing them restores estimates from the stored poses.
+            extrapolation.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), new Timestamp(1001, 0));
+            extrapolation.GetComponent<Spatial>()
+                .SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, new Timestamp(1001, 0));
+            _realm.Update();
+            Assert.That(linear.VelocityIsEstimated, Is.False);
+            Assert.That(linear.Velocity, Is.EqualTo(default(Double3)));
+            Assert.That(angular.AngularVelocityIsEstimated, Is.False);
+            Assert.That(angular.AngularVelocity, Is.EqualTo(default(Double3)));
+            extrapolation.GetComponent<Spatial>().ClearVelocity();
+            extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
+            _realm.Update();
+            Assert.That(linear.VelocityIsEstimated, Is.True);
+            Assert.That(angular.AngularVelocityIsEstimated, Is.True);
+        }
+
+        /// <summary>
+        /// One full-pose strategy call supplies prediction, packet correction, smoothing and live tuning for each eligible
+        /// Ghost.
+        /// </summary>
+        [Test]
+        public void ExtrapolationStrategies_RunOncePerGhostPerProjection()
+        {
+            Spatial spatial = _source.Publish("single prediction").gameObject.AddComponent<Spatial>();
+            Extrapolation extrapolation = spatial.gameObject.AddComponent<Extrapolation>();
+            Smoothing smoothing = spatial.gameObject.AddComponent<Smoothing>();
+            smoothing.PositionHalfLife = 0.2f;
+            smoothing.RotationHalfLife = 0.2f;
+            DistanceExtrapolation model = new DistanceExtrapolation();
+            spatial.gameObject.AddComponent<PacketCorrection>().Duration = 0.25f;
+            extrapolation.Strategy = model;
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.2f;
+            extrapolation.MaximumExtrapolation = 1;
+            Timestamp positionTime = new Timestamp(1000, 0);
+            Timestamp rotationTime = new Timestamp(1000, 100000000);
+            spatial.SetCartesianPosition(new Double3(10, 0, 0), positionTime);
+            spatial.SetSourceRotation(Quaternion.identity, rotationTime);
+            spatial.SetCartesianVelocity(new Double3(5, 0, 0), positionTime);
+            spatial.SetBodyAngularVelocity(new Double3(0, 1, 0), CoordinateSystem.Unity, positionTime);
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                model.Calls = 0;
+                _realm.Update();
+                Assert.That(model.Calls, Is.EqualTo(1), "Both pose channels and both filters must share one strategy result.");
+                Assert.That(model.Request.PositionContext.ObservationTime, Is.EqualTo(positionTime));
+                Assert.That(model.Request.RotationContext.ObservationTime, Is.EqualTo(rotationTime));
+                Assert.That(model.Request.PositionSeconds, Is.InRange(0.2d, (double)extrapolation.MaximumExtrapolation));
+                Assert.That(model.Request.RotationSeconds, Is.InRange(0.2d, (double)extrapolation.MaximumExtrapolation));
+                Assert.That(model.Result.Position.X, Is.EqualTo(10 + 5 * model.Request.PositionSeconds).Within(0.0001d));
+                Assert.That(model.Result.Velocity, Is.EqualTo(new Double3(5, 0, 0)));
+                Assert.That(model.Result.AngularVelocity.Y, Is.EqualTo(1).Within(0.0001d));
+                // Editing these settings used to invoke old-settings and tangent previews as well.
+                extrapolation.MaximumExtrapolation = 0.8f - pass * 0.1f;
+                smoothing.PositionHalfLife += 0.1f;
+            }
+
+            DistanceExtrapolation replacement = new DistanceExtrapolation();
+            extrapolation.Strategy = replacement;
+            model.Calls = 0;
+            _realm.Update();
+            Assert.That(model.Calls, Is.Zero, "Live tuning must not call the old strategy again.");
+            Assert.That(replacement.Calls, Is.EqualTo(1));
+
+            // Following must reuse the reference prediction when placing that same root.
+            _realm.ReferenceFrame = new ReferenceFrame
+            {
+                Source = SpatialSetup.Source(_realm, spatial.GetComponent<TestGhost>().Key)
+            };
+            SpatialSetup.For(_realm).Timing.ClockReference = _realm.ReferenceFrame.Source;
+            Spatial peer = _source.Publish("single prediction peer").gameObject.AddComponent<Spatial>();
+            peer.SetCartesianPosition(new Double3(40, 0, 0), positionTime);
+            DistanceExtrapolation peerModel = new DistanceExtrapolation();
+            peer.gameObject.AddComponent<Extrapolation>().Strategy = peerModel;
+            replacement.Calls = 0;
+            _realm.Update();
+            Assert.That(replacement.Calls, Is.EqualTo(1), "Reference capture and root placement must reuse one result.");
+            Assert.That(peerModel.Calls, Is.EqualTo(1), "Peers get their own single result on the shared timeline.");
+            Assert.That(replacement.Request.PositionSeconds - replacement.Request.RotationSeconds,
+                Is.EqualTo(0.1d).Within(0.00001d), "Independent sample times must reach the same reference target.");
+
+            replacement.Calls = 0;
+            extrapolation.enabled = false;
+            _realm.Update();
+            Assert.That(replacement.Calls, Is.Zero);
+        }
+
+        /// <summary>
+        /// Both channel contexts are captured before the single strategy call; new input is observed on the next projection.
+        /// </summary>
+        [Test]
+        public void ExtrapolationStrategies_CaptureBothChannelsBeforeCallingTheModel()
+        {
+            TestGhost ghost = _source.Publish("changing-strategy");
+            Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
+            Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
+            Timestamp time = new Timestamp(1000, 0);
+            spatial.SetCartesianPosition(default(Double3), time);
+            spatial.SetSourceRotation(Quaternion.identity, time);
+            extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(10, 0, 0), time);
+            extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(0, 1, 0), CoordinateSystem.Unity, time);
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
+            bool changed = false;
+            ExtrapolationContext angular = default(ExtrapolationContext);
+            extrapolation.Strategy = new HalfSpeedExtrapolation
+            {
+                PositionObserved = context =>
+                {
+                    if (!changed)
+                    {
+                        changed = true;
+                        // Replace timed motion from inside application model code.
+                        extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
+                        extrapolation.GetComponent<Spatial>()
+                            .SetBodyAngularVelocity(new Double3(0, 0.5, 0), CoordinateSystem.Unity, time);
+                    }
+                },
+                RotationObserved = context => angular = context
+            };
+
+            _realm.Update();
+            Assert.That(changed, Is.True);
+            Assert.That(angular.AngularVelocity, Is.EqualTo(new Double3(0, 1, 0)));
+            _realm.Update();
+            Assert.That(angular.AngularVelocity, Is.EqualTo(new Double3(0, 0.5, 0)));
+        }
+
+        /// <summary>
+        /// Application models receive the full pose and independently timed motion sampled at the channel being extrapolated,
+        /// including unavailable future acceleration and coordinate metadata.
+        /// </summary>
+        [Test]
+        public void ExtrapolationContext_AlignsAllMotionToEachPoseChannel()
+        {
+            // Give position and rotation different times, with motion samples before and after each.
+            _realm.ReferenceFrame = new ReferenceFrame { Coordinates = CoordinateSystem.NorthEastDown };
+            TestGhost ghost = _source.Publish("context");
+            Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
+            Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
+            ExtrapolationContext linear = default(ExtrapolationContext);
+            ExtrapolationContext angular = default(ExtrapolationContext);
+            extrapolation.Strategy = new HalfSpeedExtrapolation
+            {
+                PositionObserved = context => linear = context,
+                RotationObserved = context => angular = context
+            };
+            Timestamp positionTime = new Timestamp(1002, 0);
+            Timestamp rotationTime = new Timestamp(1001, 0);
+            Double3 position = new Double3(100, 20, 30);
+            Quaternion rotation = Quaternion.Euler(5, 30, 20);
+            spatial.SetCartesianPosition(position, positionTime);
+            spatial.SetSourceRotation(rotation, rotationTime);
+            extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(8, 0, 0), new Timestamp(1000, 0));
+            extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(12, 0, 0), positionTime);
+            extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(4, 0, 0), positionTime);
+            extrapolation.GetComponent<Spatial>()
+                .SetBodyAngularVelocity(new Double3(0, Math.PI / 2, 0), CoordinateSystem.Unity, rotationTime);
+            extrapolation.GetComponent<Spatial>()
+                .SetBodyAngularVelocity(new Double3(0, Math.PI, 0), CoordinateSystem.Unity, new Timestamp(1003, 0));
+            _source.Publish("context-clock").gameObject.AddComponent<Spatial>()
+                .SetCartesianPosition(default(Double3), new Timestamp(1005, 0));
+            _realm.Update();
+
+            foreach (ExtrapolationContext context in new[] { linear, angular })
+            {
+                Assert.That(context.Position, Is.EqualTo(position));
+                AssertRotation(context.Rotation.Value, rotation);
+                Assert.That(context.PositionTime, Is.EqualTo(positionTime));
+                Assert.That(context.RotationTime, Is.EqualTo(rotationTime));
+                Assert.That(context.LatestVelocityTime, Is.EqualTo(positionTime));
+                Assert.That(context.LatestAccelerationTime, Is.EqualTo(positionTime));
+                Assert.That(context.LatestAngularVelocityTime, Is.EqualTo(new Timestamp(1003, 0)));
+                Assert.That(context.VelocityIsEstimated, Is.False);
+                Assert.That(context.AngularVelocityIsEstimated, Is.False);
+                Assert.That(context.AngularVelocityIsWorld, Is.False);
+                Assert.That(context.RotationSpace, Is.EqualTo(RotationSpace.Source));
+                Assert.That(context.Space, Is.EqualTo(ReferenceSpace.Cartesian));
+                Assert.That(context.SourceCoordinates, Is.EqualTo(CoordinateSystem.NorthEastDown));
+                Assert.That(context.EarthCenteredBodyAxes, Is.Null);
+            }
+
+            Assert.That(linear.ObservationTime, Is.EqualTo(positionTime));
+            Assert.That(linear.Velocity, Is.EqualTo(new Double3(12, 0, 0)));
+            Assert.That(linear.Acceleration, Is.EqualTo(new Double3(4, 0, 0)));
+            Assert.That(linear.AngularVelocity.Value.Y, Is.EqualTo(Math.PI * 0.75).Within(0.00001));
+            Assert.That(angular.ObservationTime, Is.EqualTo(rotationTime));
+            Assert.That(angular.Velocity, Is.EqualTo(new Double3(10, 0, 0)));
+            Assert.That(angular.Acceleration, Is.Null, "Later acceleration must not describe an older attitude.");
+            Assert.That(angular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
+
+            extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
+            extrapolation.Strategy = new VelocityHeadingExtrapolation();
+            _realm.ReferenceFrame = null;
+            spatial.ResetPresentation();
+            _realm.Update();
+            AssertRotation(ghost.transform.rotation, Quaternion.LookRotation(Vector3.right));
+            Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.False,
+                "A model can use linear motion and raw attitude to predict orientation without a supplied or estimated "
+                + "angular rate.");
+        }
+    }
+}
