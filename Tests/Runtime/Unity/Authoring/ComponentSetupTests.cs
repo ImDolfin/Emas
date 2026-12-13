@@ -158,8 +158,17 @@ namespace Emas.Tests
         /// <summary>
         /// Local mapping sees bound context before availability and keeps the same root when the source changes.
         /// </summary>
-        [Test]
-        public void Initializer_BindsAuthoredTraitsAndRebindsSource()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("InitializerHasContext")]
+        [TestCase("AvailabilitySeesMappedValue")]
+        [TestCase("TraitReadsAfterUpdate")]
+        [TestCase("InitializerRunsOnce")]
+        [TestCase("PresenceReused")]
+        [TestCase("TraitReused")]
+        [TestCase("ReplacementValue")]
+        [TestCase("InitializerRunsAgain")]
+        [TestCase("SourceReplaced")]
+        public void Initializer_BindsAuthoredTraitsAndRebindsSource(string check)
         {
             // Arrange
             string observed = null;
@@ -175,10 +184,30 @@ namespace Emas.Tests
             Presence presence = _source.Current;
             TextTrait trait = presence.Root.GetComponent<TextTrait>();
 
+            switch (check)
+            {
+                case "InitializerHasContext":
+                    Assert.That(hadInitializerContext, Is.True);
+                    return;
+                case "AvailabilitySeesMappedValue":
+                    Assert.That(observed, Is.EqualTo("first"));
+                    return;
+            }
+
             _source.BeforeRead = () => _source.Source.Value = "updated";
             _setup.Realm.Update();
             string valueAfterUpdate = trait.Value;
             int callsBeforeReplacement = _initializer.Calls;
+
+            switch (check)
+            {
+                case "TraitReadsAfterUpdate":
+                    Assert.That(valueAfterUpdate, Is.EqualTo("updated"));
+                    return;
+                case "InitializerRunsOnce":
+                    Assert.That(callsBeforeReplacement, Is.EqualTo(1));
+                    return;
+            }
 
             _source.BeforeRead = null;
             _source.Source = new Reading { Value = "replacement" };
@@ -186,20 +215,37 @@ namespace Emas.Tests
             _setup.Realm.Update();
 
             // Assert
-            Assert.That(hadInitializerContext, Is.True);
-            Assert.That(observed, Is.EqualTo("first"));
-            Assert.That(valueAfterUpdate, Is.EqualTo("updated"));
-            Assert.That(callsBeforeReplacement, Is.EqualTo(1));
-            Assert.That(_source.Current, Is.SameAs(presence));
-            Assert.That(_source.Current.Root.GetComponent<TextTrait>(), Is.SameAs(trait));
-            Assert.That(trait.Value, Is.EqualTo("replacement"));
-            Assert.That(_initializer.Calls, Is.EqualTo(2));
-            Assert.That(presence.Source, Is.SameAs(_source.Source));
+            switch (check)
+            {
+                case "PresenceReused":
+                    Assert.That(_source.Current, Is.SameAs(presence));
+                    break;
+                case "TraitReused":
+                    Assert.That(_source.Current.Root.GetComponent<TextTrait>(), Is.SameAs(trait));
+                    break;
+                case "ReplacementValue":
+                    Assert.That(trait.Value, Is.EqualTo("replacement"));
+                    break;
+                case "InitializerRunsAgain":
+                    Assert.That(_initializer.Calls, Is.EqualTo(2));
+                    break;
+                case "SourceReplaced":
+                    Assert.That(presence.Source, Is.SameAs(_source.Source));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>A local initializer overrides only its Anchor; plain detectors retain the Realm fallback.</summary>
-        [Test]
-        public void LocalMapping_DoesNotReplaceRealmRegistration()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("CodeUsesRealmMapping")]
+        [TestCase("AuthoredAnchorUsesLocalMapping")]
+        [TestCase("DisabledInitializerFallsBack")]
+        [TestCase("DisabledInitializerNotCalled")]
+        [TestCase("DisabledInitializerHasNoAnchor")]
+        [TestCase("DisabledInitializerHasNoRealm")]
+        public void LocalMapping_DoesNotReplaceRealmRegistration(string check)
         {
             // Arrange
             _setup.Realm.RegisterPresenceInitializer<TextGhost>(TestKind,
@@ -210,24 +256,54 @@ namespace Emas.Tests
             _setup.Realm.GetOrCreateAnchor("code").AddDetector(new CodeDetector());
             Ghost code = (Ghost)_setup.Realm.Query().InAnchor("code").Single();
             string local = _source.Current.Root.GetComponent<TextTrait>().Value;
+
+            switch (check)
+            {
+                case "CodeUsesRealmMapping":
+                    Assert.That(code.GetComponent<TextTrait>().Value, Is.EqualTo("realm mapping"));
+                    return;
+                case "AuthoredAnchorUsesLocalMapping":
+                    Assert.That(local, Is.EqualTo("first"));
+                    return;
+            }
             _source.gameObject.SetActive(false);
             _initializer.enabled = false;
             _source.gameObject.SetActive(true);
 
             // Assert
-            Assert.That(code.GetComponent<TextTrait>().Value, Is.EqualTo("realm mapping"));
-            Assert.That(local, Is.EqualTo("first"));
-            Assert.That(_source.Current.Root.GetComponent<TextTrait>().Value, Is.EqualTo("realm mapping"));
-            Assert.That(_initializer.Calls, Is.EqualTo(1));
-            Assert.That(_initializer.Anchor, Is.Null);
-            Assert.That(_initializer.Realm, Is.Null);
+            switch (check)
+            {
+                case "DisabledInitializerFallsBack":
+                    Assert.That(_source.Current.Root.GetComponent<TextTrait>().Value, Is.EqualTo("realm mapping"));
+                    break;
+                case "DisabledInitializerNotCalled":
+                    Assert.That(_initializer.Calls, Is.EqualTo(1));
+                    break;
+                case "DisabledInitializerHasNoAnchor":
+                    Assert.That(_initializer.Anchor, Is.Null);
+                    break;
+                case "DisabledInitializerHasNoRealm":
+                    Assert.That(_initializer.Realm, Is.Null);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Restart retains bound context and identities and invalidates prior dispatchers.
         /// </summary>
-        [Test]
-        public void Restart_UsesTheExistingDetectorLifecycle()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("StaleDispatcherIgnored")]
+        [TestCase("PresenceRetained")]
+        [TestCase("StaleQueuedWorkIgnored")]
+        [TestCase("StartsAgain")]
+        [TestCase("StopsOnce")]
+        [TestCase("KeepsOneOwnedPresence")]
+        [TestCase("DetectorAnchorRetained")]
+        [TestCase("InitializerAnchorRetained")]
+        [TestCase("InitializerRealmRetained")]
+        public void Restart_UsesTheExistingDetectorLifecycle(string check)
         {
             // Arrange
             _source.gameObject.SetActive(true);
@@ -237,6 +313,31 @@ namespace Emas.Tests
             // Act. Restart must ignore old queued work and old saved dispatchers.
             _source.Queue(() => _source.Source.Value = "stale queued work");
             _source.GetComponent<AnchorSetup>().Anchor.RestartDetector(_source.Detector);
+
+            switch (check)
+            {
+                case "PresenceRetained":
+                    Assert.That(_source.Current, Is.SameAs(original));
+                    return;
+                case "StartsAgain":
+                    Assert.That(_source.Starts, Is.EqualTo(2));
+                    return;
+                case "StopsOnce":
+                    Assert.That(_source.Stops, Is.EqualTo(1));
+                    return;
+                case "KeepsOneOwnedPresence":
+                    Assert.That(_source.OwnedCount, Is.EqualTo(1));
+                    return;
+                case "DetectorAnchorRetained":
+                    Assert.That(_source.Anchor, Is.SameAs(_source.GetComponent<AnchorSetup>().Anchor));
+                    return;
+                case "InitializerAnchorRetained":
+                    Assert.That(_initializer.Anchor, Is.SameAs(_source.Anchor));
+                    return;
+                case "InitializerRealmRetained":
+                    Assert.That(_initializer.Realm, Is.SameAs(_setup.Realm));
+                    return;
+            }
             int called = 0;
             stale(() => called++);
             _source.Captured(() => called++);
@@ -244,20 +345,24 @@ namespace Emas.Tests
             _setup.Realm.Update();
 
             // Assert
-            Assert.That(called, Is.EqualTo(2));
-            Assert.That(_source.Current, Is.SameAs(original));
-            Assert.That(_source.Current.Root.GetComponent<TextTrait>().Value, Is.EqualTo("first"));
-            Assert.That(_source.Starts, Is.EqualTo(2));
-            Assert.That(_source.Stops, Is.EqualTo(1));
-            Assert.That(_source.OwnedCount, Is.EqualTo(1));
-            Assert.That(_source.Anchor, Is.SameAs(_source.GetComponent<AnchorSetup>().Anchor));
-            Assert.That(_initializer.Anchor, Is.SameAs(_source.Anchor));
-            Assert.That(_initializer.Realm, Is.SameAs(_setup.Realm));
+            switch (check)
+            {
+                case "StaleDispatcherIgnored":
+                    Assert.That(called, Is.EqualTo(2));
+                    break;
+                case "StaleQueuedWorkIgnored":
+                    Assert.That(_source.Current.Root.GetComponent<TextTrait>().Value, Is.EqualTo("first"));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>Disposing the runtime Anchor releases both authored components' bound context.</summary>
-        [Test]
-        public void DisposeAnchor_ReleasesDetectorAndInitializerContext()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("AnchorContextCleared")]
+        [TestCase("RealmContextCleared")]
+        public void DisposeAnchor_ReleasesDetectorAndInitializerContext(string check)
         {
             // Arrange
             _source.gameObject.SetActive(true);
@@ -266,13 +371,30 @@ namespace Emas.Tests
             _source.Anchor.Dispose();
 
             // Assert
-            Assert.That(new[] { _source.Anchor, _initializer.Anchor }, Is.All.Null);
-            Assert.That(new[] { _source.Realm, _initializer.Realm }, Is.All.Null);
+            switch (check)
+            {
+                case "AnchorContextCleared":
+                    Assert.That(new[] { _source.Anchor, _initializer.Anchor }, Is.All.Null);
+                    break;
+                case "RealmContextCleared":
+                    Assert.That(new[] { _source.Realm, _initializer.Realm }, Is.All.Null);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>Enabling, disabling and destroying a detector component governs its Anchor attachment.</summary>
-        [Test]
-        public void ComponentActivation_StartsAndReleasesItsAnchor()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("InitiallyDetached")]
+        [TestCase("EnablePublishes")]
+        [TestCase("StartHasOwnership")]
+        [TestCase("DisableDetachesAnchor")]
+        [TestCase("DisableStopsOnce")]
+        [TestCase("StopHasOwnership")]
+        [TestCase("DestroyDetachesDetector")]
+        [TestCase("DestroyClearsPopulation")]
+        public void ComponentActivation_StartsAndReleasesItsAnchor(string check)
         {
             // Arrange
             _setup.StopRealm();
@@ -284,31 +406,68 @@ namespace Emas.Tests
 
             // Act. Enable, disable and destroy the detector component.
             int initiallyAttached = _setup.Realm.Anchors.Count;
+
+            if (check == "InitiallyDetached")
+            {
+                Assert.That(initiallyAttached, Is.Zero);
+                return;
+            }
             _source.enabled = true;
             int enabledPopulation = _setup.Realm.Query().Count;
             bool hadOwnershipOnStart = _source.HadOwnershipOnStart;
+
+            switch (check)
+            {
+                case "EnablePublishes":
+                    Assert.That(enabledPopulation, Is.EqualTo(1));
+                    return;
+                case "StartHasOwnership":
+                    Assert.That(hadOwnershipOnStart, Is.True);
+                    return;
+            }
             _source.enabled = false;
             int disabledAnchors = _setup.Realm.Anchors.Count;
             int disabledStops = _source.Stops;
             bool hadOwnershipOnStop = _source.HadOwnershipOnStop;
+
+            switch (check)
+            {
+                case "DisableDetachesAnchor":
+                    Assert.That(disabledAnchors, Is.Zero);
+                    return;
+                case "DisableStopsOnce":
+                    Assert.That(disabledStops, Is.EqualTo(1));
+                    return;
+                case "StopHasOwnership":
+                    Assert.That(hadOwnershipOnStop, Is.True);
+                    return;
+            }
             _source.enabled = true;
             PresenceDetector detector = _source.Detector;
             UnityEngine.Object.DestroyImmediate(_source);
 
             // Assert
-            Assert.That(initiallyAttached, Is.Zero);
-            Assert.That(enabledPopulation, Is.EqualTo(1));
-            Assert.That(hadOwnershipOnStart, Is.True);
-            Assert.That(disabledAnchors, Is.Zero);
-            Assert.That(disabledStops, Is.EqualTo(1));
-            Assert.That(hadOwnershipOnStop, Is.True);
-            Assert.That(detector.IsAttached, Is.False);
-            Assert.That(_setup.Realm.Query().Count, Is.Zero);
+            switch (check)
+            {
+                case "DestroyDetachesDetector":
+                    Assert.That(detector.IsAttached, Is.False);
+                    break;
+                case "DestroyClearsPopulation":
+                    Assert.That(_setup.Realm.Query().Count, Is.Zero);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>Grace configuration on the underlying detector retains a disappearing entity until it returns.</summary>
-        [Test]
-        public void Disappear_UsesConfiguredGraceAndRebindsOnReturn()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("RemovalClearsPopulation")]
+        [TestCase("RemovalClearsSource")]
+        [TestCase("ReturnReusesPresence")]
+        [TestCase("ReturnRestoresAvailability")]
+        [TestCase("ReturnRebindsInitializer")]
+        public void Disappear_UsesConfiguredGraceAndRebindsOnReturn(string check)
         {
             // Arrange
             _source.Detector.DisappearanceGracePeriod = TimeSpan.FromMinutes(1);
@@ -319,20 +478,45 @@ namespace Emas.Tests
             _source.Remove();
             int absentPopulation = _setup.Realm.Query().Count;
             object absentSource = original.Source;
+
+            switch (check)
+            {
+                case "RemovalClearsPopulation":
+                    Assert.That(absentPopulation, Is.Zero);
+                    return;
+                case "RemovalClearsSource":
+                    Assert.That(absentSource, Is.Null);
+                    return;
+            }
             _source.Publish();
             _setup.Realm.Update();
 
             // Assert
-            Assert.That(absentPopulation, Is.Zero);
-            Assert.That(absentSource, Is.Null);
-            Assert.That(_source.Current, Is.SameAs(original));
-            Assert.That(_source.Current.IsAvailable, Is.True);
-            Assert.That(_initializer.Calls, Is.EqualTo(2));
+            switch (check)
+            {
+                case "ReturnReusesPresence":
+                    Assert.That(_source.Current, Is.SameAs(original));
+                    break;
+                case "ReturnRestoresAvailability":
+                    Assert.That(_source.Current.IsAvailable, Is.True);
+                    break;
+                case "ReturnRebindsInitializer":
+                    Assert.That(_initializer.Calls, Is.EqualTo(2));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>Component update failures stop their registration and release its population once.</summary>
-        [Test]
-        public void UpdateFailure_StopsAndCanRestart()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("StopsDetector")]
+        [TestCase("ExposesFailure")]
+        [TestCase("ClearsPopulation")]
+        [TestCase("StopsOnce")]
+        [TestCase("RestartClearsError")]
+        [TestCase("RestartRestoresPopulation")]
+        public void UpdateFailure_StopsAndCanRestart(string check)
         {
             // Arrange
             _source.gameObject.SetActive(true);
@@ -345,24 +529,55 @@ namespace Emas.Tests
             Exception error = _source.Detector.LastError;
             int populationAfterError = _setup.Realm.Query().Count;
             int stopsAfterError = _source.Stops;
+
+            switch (check)
+            {
+                case "StopsDetector":
+                    Assert.That(activeAfterError, Is.False);
+                    return;
+                case "ExposesFailure":
+                    Assert.That(error, Is.TypeOf<InvalidOperationException>());
+                    return;
+                case "ClearsPopulation":
+                    Assert.That(populationAfterError, Is.Zero);
+                    return;
+                case "StopsOnce":
+                    Assert.That(stopsAfterError, Is.EqualTo(1));
+                    return;
+            }
             _source.BeforeRead = null;
             _source.GetComponent<AnchorSetup>().Anchor.RestartDetector(_source.Detector);
 
             // Assert
-            Assert.That(activeAfterError, Is.False);
-            Assert.That(error, Is.TypeOf<InvalidOperationException>());
-            Assert.That(populationAfterError, Is.Zero);
-            Assert.That(stopsAfterError, Is.EqualTo(1));
-            Assert.That(_source.Detector.LastError, Is.Null);
-            Assert.That(_setup.Realm.Query().Count, Is.EqualTo(1));
+            switch (check)
+            {
+                case "RestartClearsError":
+                    Assert.That(_source.Detector.LastError, Is.Null);
+                    break;
+                case "RestartRestoresPopulation":
+                    Assert.That(_setup.Realm.Query().Count, Is.EqualTo(1));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// An authored initializer failure retains its diagnostics and identity; a new attachment rebuilds bindings after the
         /// cause is corrected.
         /// </summary>
-        [Test]
-        public void InitializerFailure_RetainsDiagnosticsUntilNewAttachment()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("DetectorStaysActive")]
+        [TestCase("DetectorHasNoError")]
+        [TestCase("FailedPresenceRetained")]
+        [TestCase("InitializerErrorContext")]
+        [TestCase("UnavailableDuringFailure")]
+        [TestCase("RecoveredPresenceRetained")]
+        [TestCase("RecoveredAvailability")]
+        [TestCase("RecoveredTraitReading")]
+        [TestCase("RecoveredErrorCleared")]
+        [TestCase("RecoveredErrorContextCleared")]
+        public void InitializerFailure_RetainsDiagnosticsUntilNewAttachment(string check)
         {
             // Arrange
             _source.gameObject.SetActive(true);
@@ -378,21 +593,50 @@ namespace Emas.Tests
             Presence failedPresence = _source.Current;
             string failedContext = original.LastErrorContext;
             int failedPopulation = _setup.Realm.Query().Count;
+
+            switch (check)
+            {
+                case "DetectorStaysActive":
+                    Assert.That(stayedActive, Is.True);
+                    return;
+                case "DetectorHasNoError":
+                    Assert.That(detectorError, Is.Null);
+                    return;
+                case "FailedPresenceRetained":
+                    Assert.That(failedPresence, Is.SameAs(original));
+                    return;
+                case "InitializerErrorContext":
+                    Assert.That(failedContext, Does.Contain("Initialize Ghost"));
+                    return;
+                case "UnavailableDuringFailure":
+                    Assert.That(failedPopulation, Is.Zero);
+                    return;
+            }
             _initializer.Fail = false;
             anchor.RestartDetector(_source.Detector);
             _setup.Realm.Update();
 
             // Assert
-            Assert.That(stayedActive, Is.True);
-            Assert.That(detectorError, Is.Null);
-            Assert.That(failedPresence, Is.SameAs(original));
-            Assert.That(failedContext, Does.Contain("Initialize Ghost"));
-            Assert.That(failedPopulation, Is.Zero);
-            Assert.That(_source.Current, Is.SameAs(original));
-            Assert.That(original.IsAvailable, Is.True);
-            Assert.That(original.Root.GetComponent<TextTrait>().Value, Is.EqualTo("first"));
-            Assert.That(original.LastError, Is.Null);
-            Assert.That(original.LastErrorContext, Is.Null);
+            switch (check)
+            {
+                case "RecoveredPresenceRetained":
+                    Assert.That(_source.Current, Is.SameAs(original));
+                    break;
+                case "RecoveredAvailability":
+                    Assert.That(original.IsAvailable, Is.True);
+                    break;
+                case "RecoveredTraitReading":
+                    Assert.That(original.Root.GetComponent<TextTrait>().Value, Is.EqualTo("first"));
+                    break;
+                case "RecoveredErrorCleared":
+                    Assert.That(original.LastError, Is.Null);
+                    break;
+                case "RecoveredErrorContextCleared":
+                    Assert.That(original.LastErrorContext, Is.Null);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
     }
 }

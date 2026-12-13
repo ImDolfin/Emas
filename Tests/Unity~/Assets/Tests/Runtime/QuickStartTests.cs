@@ -1,5 +1,7 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -12,6 +14,38 @@ namespace Emas.Tests.Samples
     /// </summary>
     public sealed class QuickStartTests
     {
+        private static readonly string[] SourceReplacementPreservesConsumerContractsChecks =
+        {
+            "PopulationCount",
+            "StatusAvailableCount",
+            "SmallCarCount",
+            "SmallCarIdentity",
+            "SmallCarVariant",
+            "CarRootsReused",
+            "PositionTraitsBound",
+            "SteeringTraitsBound",
+            "RootPositionsPresented",
+            "ViewsCreated",
+            "ViewsBindToRoots",
+            "ViewSteeringPresented"
+        };
+
+        private static readonly string[] QueryConsumerResubscribesOnEnableChecks =
+        {
+            "DisableClearsAvailableCount",
+            "DisableClearsSmallCarCount",
+            "DisableClearsMatch",
+            "ReenableRestoresAvailableCount",
+            "ReenableRestoresMatch"
+        };
+
+        private static readonly string[] RestartRestoresDefaultSourceChecks =
+        {
+            "ReplacementUsesSecondSdk",
+            "RestartRestoresFirstSdk",
+            "RestartRepublishesCars"
+        };
+
         private Scene _scene;
         private float _timeScale;
 
@@ -64,9 +98,11 @@ namespace Emas.Tests.Samples
         /// <summary>
         /// Switching the example's SDK source preserves the rendered cars and the filtered query result.
         /// </summary>
+        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator Example_SourceReplacementPreservesConsumerContracts()
+        public IEnumerator Example_SourceReplacementPreservesConsumerContracts(
+            [ValueSource(nameof(SourceReplacementPreservesConsumerContractsChecks))] string check)
         {
             // Arrange
             yield return Load("Assets/Samples/Example/Scenes/Example.unity");
@@ -88,22 +124,59 @@ namespace Emas.Tests.Samples
             yield return null;
 
             // Assert
-            Assert.That(cars.Count, Is.EqualTo(3));
-            Assert.That(status.AvailableCarCount, Is.EqualTo(roots.Count));
-            Assert.That(status.SmallCarCount, Is.EqualTo(1));
-            Assert.That(status.FirstSmallCar, Is.SameAs(smallCar).And.Not.Null);
-            Assert.That(status.FirstSmallCar.Variant, Is.EqualTo(Emas.Sample.CarVariants.SmallCar));
-            foreach (IGhost ghost in cars)
+            switch (check)
             {
-                Assert.That(ghost, Is.SameAs(roots[ghost.Key]));
-                AssertCarView(ghost);
+                case "PopulationCount":
+                    Assert.That(cars.Count, Is.EqualTo(3));
+                    break;
+                case "StatusAvailableCount":
+                    Assert.That(status.AvailableCarCount, Is.EqualTo(roots.Count));
+                    break;
+                case "SmallCarCount":
+                    Assert.That(status.SmallCarCount, Is.EqualTo(1));
+                    break;
+                case "SmallCarIdentity":
+                    Assert.That(status.FirstSmallCar, Is.SameAs(smallCar).And.Not.Null);
+                    break;
+                case "SmallCarVariant":
+                    Assert.That(status.FirstSmallCar.Variant, Is.EqualTo(Emas.Sample.CarVariants.SmallCar));
+                    break;
+                case "CarRootsReused":
+                    Assert.That(cars.Select(ghost => roots.TryGetValue(ghost.Key, out IGhost old)
+                        && ReferenceEquals(old, ghost)),
+                        Is.All.True);
+                    break;
+                case "PositionTraitsBound":
+                    Assert.That(cars.Select(ghost => ghost.TryGet(out Emas.Sample.I3DPosition _)), Is.All.True);
+                    break;
+                case "SteeringTraitsBound":
+                    Assert.That(cars.Select(ghost => ghost.TryGet(out Emas.Sample.IArticulate _)), Is.All.True);
+                    break;
+                case "RootPositionsPresented":
+                    Assert.That(cars.Select(HasPresentedCarPosition), Is.All.True);
+                    break;
+                case "ViewsCreated":
+                    Assert.That(cars.Cast<Ghost>().Select(root => root.GetComponentInChildren<View>()), Is.All.Not.Null);
+                    break;
+                case "ViewsBindToRoots":
+                    Assert.That(cars.Cast<Ghost>().Select(root =>
+                         ReferenceEquals(root.GetComponentInChildren<View>()?.Ghost, root)),
+                        Is.All.True);
+                    break;
+                case "ViewSteeringPresented":
+                    Assert.That(cars.Select(CarSteeringError), Is.All.LessThan(0.01f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
             }
         }
 
         /// <summary>The sample's query consumer releases its matches when disabled and restores them on re-enable.</summary>
+        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator Example_QueryConsumerResubscribesOnEnable()
+        public IEnumerator Example_QueryConsumerResubscribesOnEnable(
+            [ValueSource(nameof(QueryConsumerResubscribesOnEnableChecks))] string check)
         {
             // Arrange
             yield return Load("Assets/Samples/Example/Scenes/Example.unity");
@@ -116,21 +189,42 @@ namespace Emas.Tests.Samples
             int disabledCount = status.AvailableCarCount;
             int disabledSmallCount = status.SmallCarCount;
             IGhost disabledMatch = status.FirstSmallCar;
+
+            switch (check)
+            {
+                case "DisableClearsAvailableCount":
+                    Assert.That(disabledCount, Is.Zero);
+                    yield break;
+                case "DisableClearsSmallCarCount":
+                    Assert.That(disabledSmallCount, Is.Zero);
+                    yield break;
+                case "DisableClearsMatch":
+                    Assert.That(disabledMatch, Is.Null);
+                    yield break;
+            }
             status.enabled = true;
             yield return null;
 
             // Assert
-            Assert.That(disabledCount, Is.Zero);
-            Assert.That(disabledSmallCount, Is.Zero);
-            Assert.That(disabledMatch, Is.Null);
-            Assert.That(status.AvailableCarCount, Is.EqualTo(initialCount).And.Positive);
-            Assert.That(status.FirstSmallCar, Is.SameAs(initialMatch).And.Not.Null);
+            switch (check)
+            {
+                case "ReenableRestoresAvailableCount":
+                    Assert.That(status.AvailableCarCount, Is.EqualTo(initialCount).And.Positive);
+                    break;
+                case "ReenableRestoresMatch":
+                    Assert.That(status.FirstSmallCar, Is.SameAs(initialMatch).And.Not.Null);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>Restart replaces the example's active SDK source and restores the default SDK.</summary>
+        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator Example_RestartRestoresDefaultSource()
+        public IEnumerator Example_RestartRestoresDefaultSource(
+            [ValueSource(nameof(RestartRestoresDefaultSourceChecks))] string check)
         {
             // Arrange
             yield return Load("Assets/Samples/Example/Scenes/Example.unity");
@@ -140,6 +234,12 @@ namespace Emas.Tests.Samples
             yield return null;
             bool usedSecondSdk = source.IsUsingSecondSdk;
 
+            if (check == "ReplacementUsesSecondSdk")
+            {
+                Assert.That(usedSecondSdk, Is.True);
+                yield break;
+            }
+
             // Act
             setup.gameObject.SetActive(false);
             setup.gameObject.SetActive(true);
@@ -147,32 +247,44 @@ namespace Emas.Tests.Samples
             yield return null;
 
             // Assert
-            Assert.That(usedSecondSdk, Is.True);
-            Assert.That(source.IsUsingSecondSdk, Is.False);
-            Assert.That(setup.Realm.Query().InAnchor("cars").Count, Is.Positive);
+            switch (check)
+            {
+                case "RestartRestoresFirstSdk":
+                    Assert.That(source.IsUsingSecondSdk, Is.False);
+                    break;
+                case "RestartRepublishesCars":
+                    Assert.That(setup.Realm.Query().InAnchor("cars").Count, Is.Positive);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
-        private static void AssertCarView(IGhost ghost)
+        private static bool HasPresentedCarPosition(IGhost ghost)
         {
-            // Check that roots provide position and articulation data with either SDK.
-            Emas.Sample.I3DPosition position;
-            Emas.Sample.IArticulate articulation;
-            Assert.That(ghost.TryGet(out position), Is.True);
-            Assert.That(ghost.TryGet(out articulation), Is.True);
-            Ghost root = (Ghost)ghost;
-            Assert.That(root.transform.localPosition, Is.EqualTo(position.Position));
-            View view = root.GetComponentInChildren<View>();
-            Assert.That(view, Is.Not.Null);
-            Assert.That(view.Ghost, Is.SameAs(ghost));
-            Assert.That(Quaternion.Angle(view.transform.localRotation,
-                Quaternion.Euler(0f, articulation.Steering * 12f, 0f)), Is.LessThan(0.01f));
+            return ghost.TryGet(out Emas.Sample.I3DPosition position)
+                && ((Ghost)ghost).transform.localPosition.Equals(position.Position);
+        }
+
+        private static float CarSteeringError(IGhost ghost)
+        {
+            View view = ((Ghost)ghost).GetComponentInChildren<View>();
+            if (view == null || !ghost.TryGet(out Emas.Sample.IArticulate articulation))
+            {
+                return float.PositiveInfinity;
+            }
+
+            return Quaternion.Angle(view.transform.localRotation, Quaternion.Euler(0, articulation.Steering * 12f, 0));
         }
 
         private IEnumerator Load(string path)
         {
             yield return SceneManager.LoadSceneAsync(path, LoadSceneMode.Additive);
             _scene = SceneManager.GetSceneByPath(path);
-            Assert.That(_scene.IsValid(), Is.True, path);
+            if (!_scene.IsValid())
+            {
+                throw new InvalidOperationException("The sample scene did not load: " + path);
+            }
             yield return null;
             yield return null;
         }
@@ -188,8 +300,7 @@ namespace Emas.Tests.Samples
                 }
             }
 
-            Assert.Fail("Missing sample component: " + typeof(T).Name);
-            return null;
+            throw new InvalidOperationException("Missing sample component: " + typeof(T).Name);
         }
     }
 }

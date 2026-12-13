@@ -59,16 +59,110 @@ namespace Emas.Tests.Samples
         private const string MarkerId = "marker-1";
         private static readonly Kind MarkerKind = new Kind("test.marker");
 
+        private static readonly string[] MarkerChecks = { "Available", "Position", "Heading" };
+
         /// <summary>Registers the geographic initializer before the detector publishes its first marker.</summary>
+        /// <param name="check">The marker property to verify.</param>
         /// <returns>Unity frames while the geographic pose is processed.</returns>
         [UnityTest]
-        public IEnumerator Build_PublishesGeographicMarkerThroughNormalTracking()
+        public IEnumerator Build_PublishesGeographicMarker([ValueSource(nameof(MarkerChecks))] string check)
         {
             // Arrange
             GeographicDetector detector = new GeographicDetector();
+            using (Realm realm = BuildGeographicRealm(detector))
+            {
+                // Act
+                Presence marker = detector.Marker;
+                yield return ProcessMarker(realm, marker);
 
-            // Act. Build the Realm, then remove the marker after its first processed pose.
-            using (Realm realm = new TestRealmBuilder()
+                // Assert
+                switch (check)
+                {
+                    case "Available":
+                        Assert.That(marker.IsAvailable, Is.True, marker.LastError?.ToString());
+                        break;
+                    case "Position":
+                        Assert.That(Vector3.Distance(marker.Root.transform.position, Vector3.up * 10), Is.LessThan(0.001f));
+                        break;
+                    case "Heading":
+                        Assert.That(Vector3.Angle(marker.Root.transform.forward, Vector3.right), Is.LessThan(0.01f));
+                        break;
+                    default:
+                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+                }
+            }
+        }
+
+        /// <summary>The test detector removes its marker through normal tracking.</summary>
+        /// <returns>Unity frames while the initial marker is processed.</returns>
+        [UnityTest]
+        public IEnumerator Remove_WithdrawsPublishedMarker()
+        {
+            // Arrange
+            GeographicDetector detector = new GeographicDetector();
+            using (Realm realm = BuildGeographicRealm(detector))
+            {
+                yield return ProcessMarker(realm, detector.Marker);
+
+                // Act
+                detector.Remove(MarkerKind, MarkerId);
+                realm.Update();
+
+                // Assert
+                Assert.That(realm.Query().OfKind(MarkerKind).Count, Is.Zero);
+            }
+        }
+
+        /// <summary>Build propagates the failure from detector startup.</summary>
+        [Test]
+        public void Build_PropagatesDetectorStartupFailure()
+        {
+            FailingDetector failing = new FailingDetector();
+            TestRealmBuilder builder = FailingBuilder(new TestDetector(), failing, _ => { });
+
+            Exception error = TryBuild(builder);
+
+            Assert.That(error, Is.SameAs(failing.Failure));
+        }
+
+        /// <summary>Failed builds release both attempted and completed detector attachments.</summary>
+        /// <param name="failed">Whether to observe the failing detector.</param>
+        [TestCase(false, TestName = "BuildFailure_DetachesEarlierDetector")]
+        [TestCase(true, TestName = "BuildFailure_DetachesFailingDetector")]
+        public void BuildFailure_DetachesDetector(bool failed)
+        {
+            TestDetector first = new TestDetector();
+            FailingDetector failing = new FailingDetector();
+            TestRealmBuilder builder = FailingBuilder(first, failing, _ => { });
+
+            Exception error = TryBuild(builder);
+            if (error == null)
+            {
+                throw new InvalidOperationException("The failing detector did not reject startup.");
+            }
+
+            Assert.That((failed ? failing : first).IsAttached, Is.False);
+        }
+
+        /// <summary>Failed builds dispose the partially configured Realm.</summary>
+        [Test]
+        public void BuildFailure_DisposesPartialRealm()
+        {
+            Realm partial = null;
+            TestRealmBuilder builder = FailingBuilder(new TestDetector(), new FailingDetector(), realm => partial = realm);
+
+            Exception error = TryBuild(builder);
+            if (error == null || partial == null)
+            {
+                throw new InvalidOperationException("The build did not fail after configuring the Realm.");
+            }
+
+            Assert.Throws<ObjectDisposedException>(() => partial.GetOrCreateAnchor("late"));
+        }
+
+        private static Realm BuildGeographicRealm(GeographicDetector detector)
+        {
+            return new TestRealmBuilder()
                 .AddAnchor("test", detector)
                 .AddInitializer(MarkerKind, new GeographicInitializer())
                 .ConfigureRealm(value => value.ReferenceFrame = new ReferenceFrame
@@ -76,53 +170,39 @@ namespace Emas.Tests.Samples
                     Space = ReferenceSpace.Geographic,
                     GeographicPosition = new GeoPosition(52.52, 13.405, 45)
                 })
-                .Build())
+                .Build();
+        }
+
+        private static IEnumerator ProcessMarker(Realm realm, Presence marker)
+        {
+            for (int frame = 0; frame < 60 && !marker.IsAvailable && marker.LastError == null; frame++)
             {
-                Presence marker = detector.Marker;
-                for (int frame = 0; frame < 60 && !marker.IsAvailable && marker.LastError == null; frame++)
-                {
-                    realm.Update();
-                    yield return null;
-                }
-
-                bool available = marker.IsAvailable;
-                string error = marker.LastError?.ToString();
-                Transform root = marker.Root.transform;
-                Vector3 position = root.position;
-                Vector3 direction = root.forward;
-                detector.Remove(MarkerKind, MarkerId);
                 realm.Update();
-
-                // Assert
-                Assert.That(available, Is.True, error);
-                Assert.That(Vector3.Distance(position, Vector3.up * 10), Is.LessThan(0.001f));
-                Assert.That(Vector3.Angle(direction, Vector3.right), Is.LessThan(0.01f));
-                Assert.That(realm.Query().OfKind(MarkerKind).Count, Is.Zero);
+                yield return null;
             }
         }
 
-        /// <summary>Releases earlier Anchor attachments when a later detector rejects startup.</summary>
-        [Test]
-        public void Build_FailedDetectorStartupDisposesPartialRealm()
+        private static TestRealmBuilder FailingBuilder(TestDetector first, FailingDetector failing, Action<Realm> configure)
         {
-            // Arrange
-            TestDetector detector = new TestDetector();
-            FailingDetector failing = new FailingDetector();
-            Realm partial = null;
-            TestRealmBuilder builder = new TestRealmBuilder()
-                .ConfigureRealm(realm => partial = realm)
-                .AddAnchor("first", detector)
+            return new TestRealmBuilder()
+                .ConfigureRealm(configure)
+                .AddAnchor("first", first)
                 .AddAnchor("second", failing);
+        }
 
-            // Act. Try the failing build and attempt to attach to the released Realm.
-            Exception startup = Assert.Catch(() => builder.Build());
-            Exception disposed = Assert.Catch(() => partial.GetOrCreateAnchor("late"));
-
-            // Assert
-            Assert.That(startup, Is.SameAs(failing.Failure));
-            Assert.That(detector.IsAttached, Is.False);
-            Assert.That(failing.IsAttached, Is.False);
-            Assert.That(disposed, Is.TypeOf<ObjectDisposedException>());
+        private static Exception TryBuild(TestRealmBuilder builder)
+        {
+            try
+            {
+                using (builder.Build())
+                {
+                    return null;
+                }
+            }
+            catch (Exception error)
+            {
+                return error;
+            }
         }
     }
 }

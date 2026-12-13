@@ -18,6 +18,23 @@ namespace Emas.Tests
         }
 
         private GameObject _host;
+        private RealmSetup _setup;
+        private ReferenceFrameSetup _component;
+        private ReferenceFrame _frame;
+
+        /// <summary>Starts a Realm with an authored reference and a live origin edit.</summary>
+        [SetUp]
+        public void SetUp()
+        {
+            _host = new GameObject("framed realm");
+            _host.SetActive(false);
+            _setup = _host.AddComponent<RealmSetup>();
+            _component = _host.AddComponent<ReferenceFrameSetup>();
+            _host.SetActive(true);
+            _setup.StartRealm();
+            _frame = _component.Frame;
+            _frame.Position = new Double3(100, 0, 0);
+        }
 
         /// <summary>Releases the setup and all tracking it owns.</summary>
         [TearDown]
@@ -26,70 +43,151 @@ namespace Emas.Tests
             UnityEngine.Object.DestroyImmediate(_host);
         }
 
-        /// <summary>
-        /// Enabling, disabling, restarting and destroying the adapter changes only its own optional frame slot.
-        /// </summary>
-        [Test]
-        public void ComponentLifetime_RebindsFramesAndPreservesLiveOriginEdits()
+        /// <summary>A live origin edit affects presented positions before and after the component is re-enabled.</summary>
+        /// <param name="reenable">Whether to disable and re-enable the component before updating.</param>
+        [TestCase(false, TestName = "AuthoredFrame_UsesLiveOriginEdit")]
+        [TestCase(true, TestName = "ReenabledFrame_RetainsLiveOriginEdit")]
+        public void AuthoredFrame_PresentsRelativePosition(bool reenable)
         {
-            // Arrange
-            _host = new GameObject("framed realm");
-            _host.SetActive(false);
-            RealmSetup setup = _host.AddComponent<RealmSetup>();
-            ReferenceFrameSetup component = _host.AddComponent<ReferenceFrameSetup>();
-            _host.SetActive(true);
-            setup.StartRealm();
-            ReferenceFrame frame = component.Frame;
-            frame.Position = new Double3(100, 0, 0);
-            Realm first = setup.Realm;
-            SpatialRuntime firstRuntime = SpatialSetup.For(first);
-            firstRuntime.Timing.Playback = new SynchronousPlayback();
+            Realm realm = _setup.Realm;
+            Ghost entity = Publish(realm, 105);
+            if (reenable)
+            {
+                _component.enabled = false;
+                _component.enabled = true;
+            }
+
+            realm.Update();
+
+            Assert.That(entity.transform.position.x, Is.EqualTo(5).Within(0.001));
+        }
+
+        /// <summary>Disabling the frame component releases the Realm frame slot.</summary>
+        [Test]
+        public void Disable_ClearsFrameSlot()
+        {
+            _component.enabled = false;
+
+            Assert.That(_setup.Realm.ReferenceFrame, Is.Null);
+        }
+
+        /// <summary>Disabling the frame restores frame-free presentation.</summary>
+        [Test]
+        public void Disable_PresentsAbsolutePosition()
+        {
+            Realm realm = _setup.Realm;
+            Ghost entity = Publish(realm, 105);
+            realm.Update();
+
+            _component.enabled = false;
+            realm.Update();
+
+            Assert.That(entity.transform.position.x, Is.EqualTo(105).Within(0.001));
+        }
+
+        /// <summary>Re-enabling the frame component reinstalls the authored frame.</summary>
+        [Test]
+        public void Reenable_ReinstallsAuthoredFrame()
+        {
+            _component.enabled = false;
+
+            _component.enabled = true;
+
+            Assert.That(_setup.Realm.ReferenceFrame, Is.SameAs(_frame));
+        }
+
+        /// <summary>Stopping the setup disposes its Realm.</summary>
+        [Test]
+        public void Stop_DisposesRealm()
+        {
+            Realm old = _setup.Realm;
+
+            _setup.StopRealm();
+
+            Assert.Throws<ObjectDisposedException>(() => SpatialSetup.For(old));
+        }
+
+        /// <summary>Stopping the setup disposes the Realm's spatial runtime.</summary>
+        [Test]
+        public void Stop_DisposesSpatialRuntime()
+        {
+            SpatialRuntime old = SpatialSetup.For(_setup.Realm);
+
+            _setup.StopRealm();
+
+            Assert.Throws<ObjectDisposedException>(old.Update);
+        }
+
+        /// <summary>Restarting the setup creates a new Realm.</summary>
+        [Test]
+        public void Restart_CreatesNewRealm()
+        {
+            Realm old = _setup.Realm;
+
+            Restart();
+
+            Assert.That(_setup.Realm, Is.Not.SameAs(old));
+        }
+
+        /// <summary>Restarting the setup installs the same authored frame on the new Realm.</summary>
+        [Test]
+        public void Restart_ReinstallsAuthoredFrame()
+        {
+            Restart();
+
+            Assert.That(_setup.Realm.ReferenceFrame, Is.SameAs(_frame));
+        }
+
+        /// <summary>Restarting preserves the component's live origin edit.</summary>
+        [Test]
+        public void Restart_RetainsLiveOriginEdit()
+        {
+            Restart();
+            Realm realm = _setup.Realm;
+            Ghost entity = Publish(realm, 107);
+
+            realm.Update();
+
+            Assert.That(entity.transform.position.x, Is.EqualTo(7).Within(0.001));
+        }
+
+        /// <summary>Destroying the frame component releases its frame slot.</summary>
+        [Test]
+        public void Destroy_ClearsFrameSlot()
+        {
+            UnityEngine.Object.DestroyImmediate(_component);
+
+            Assert.That(_setup.Realm.ReferenceFrame, Is.Null);
+        }
+
+        /// <summary>Destroying the frame component restores frame-free presentation.</summary>
+        [Test]
+        public void Destroy_PresentsAbsolutePosition()
+        {
+            Realm realm = _setup.Realm;
+            Ghost entity = Publish(realm, 107);
+            realm.Update();
+
+            UnityEngine.Object.DestroyImmediate(_component);
+            realm.Update();
+
+            Assert.That(entity.transform.position.x, Is.EqualTo(107).Within(0.001));
+        }
+
+        private void Restart()
+        {
+            _setup.StopRealm();
+            _setup.StartRealm();
+        }
+
+        private static Ghost Publish(Realm realm, double x)
+        {
+            SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback();
             Source source = new Source();
-            first.GetOrCreateAnchor("source", source);
-            Ghost root = source.Arrive();
-            root.gameObject.AddComponent<Spatial>().SetCartesianPosition(new Double3(105, 0, 0));
-
-            first.Update();
-            float initialPosition = root.transform.position.x;
-
-            // Act. Change the frame component's lifetime across two Realms.
-            component.enabled = false;
-            ReferenceFrame disabledFrame = first.ReferenceFrame;
-            first.Update();
-            float disabledPosition = root.transform.position.x;
-
-            component.enabled = true;
-            ReferenceFrame enabledFrame = first.ReferenceFrame;
-            first.Update();
-            float enabledPosition = root.transform.position.x;
-
-            setup.StopRealm();
-            Exception oldRealmError = Assert.Catch(() => SpatialSetup.For(first));
-            Exception oldRuntimeError = Assert.Catch(firstRuntime.Update);
-            setup.StartRealm();
-            SpatialSetup.For(setup.Realm).Timing.Playback = new SynchronousPlayback();
-            ReferenceFrame restartedFrame = setup.Realm.ReferenceFrame;
-            Source replacement = new Source();
-            setup.Realm.GetOrCreateAnchor("source", replacement);
-            Ghost next = replacement.Arrive();
-            next.gameObject.AddComponent<Spatial>().SetCartesianPosition(new Double3(107, 0, 0));
-            setup.Realm.Update();
-            float restartedPosition = next.transform.position.x;
-
-            UnityEngine.Object.DestroyImmediate(component);
-            setup.Realm.Update();
-
-            // Assert
-            Assert.That(new[] { initialPosition, enabledPosition }, Is.All.EqualTo(5).Within(0.001));
-            Assert.That(disabledFrame, Is.Null);
-            Assert.That(disabledPosition, Is.EqualTo(105).Within(0.001));
-            Assert.That(oldRealmError, Is.TypeOf<ObjectDisposedException>());
-            Assert.That(oldRuntimeError, Is.TypeOf<ObjectDisposedException>());
-            Assert.That(setup.Realm, Is.Not.SameAs(first));
-            Assert.That(new[] { enabledFrame, restartedFrame }, Is.All.SameAs(frame));
-            Assert.That(restartedPosition, Is.EqualTo(7).Within(0.001));
-            Assert.That(setup.Realm.ReferenceFrame, Is.Null);
-            Assert.That(next.transform.position.x, Is.EqualTo(107).Within(0.001));
+            realm.GetOrCreateAnchor("source", source);
+            Ghost entity = source.Arrive();
+            entity.gameObject.AddComponent<Spatial>().SetCartesianPosition(new Double3(x, 0, 0));
+            return entity;
         }
     }
 }

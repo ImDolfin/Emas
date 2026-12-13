@@ -33,8 +33,15 @@ namespace Emas.Tests
         /// <summary>
         /// Runs source-space prediction with no outer manager and uses the injected clock for first and late data.
         /// </summary>
-        [Test]
-        public void NoOuterFrame_ProcessesLocalAndDirectInputsWithTheSameProvider()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("LocalPosition")]
+        [TestCase("DirectPosition")]
+        [TestCase("LateRootPosition")]
+        [TestCase("PredictionCalledOnce")]
+        [TestCase("FirstReceiptInterval")]
+        [TestCase("RawVelocity")]
+        [TestCase("ReceiptAgeIncludesLead")]
+        public void NoOuterFrame_ProcessesLocalAndDirectInputsWithTheSameProvider(string check)
         {
             // Arrange
             Source grouped = new Source();
@@ -61,6 +68,25 @@ namespace Emas.Tests
             double firstInterval = strategy.PositionSeconds;
             Double3? velocity = strategy.Velocity;
 
+            switch (check)
+            {
+                case "LocalPosition":
+                    Assert.That(Vector3.Distance(localPosition, new Vector3(52, 0, 0)), Is.LessThan(0.001f));
+                    return;
+                case "DirectPosition":
+                    Assert.That(Vector3.Distance(directPosition, new Vector3(11, 0, 0)), Is.LessThan(0.02f));
+                    return;
+                case "PredictionCalledOnce":
+                    Assert.That(calls, Is.EqualTo(1));
+                    return;
+                case "FirstReceiptInterval":
+                    Assert.That(firstInterval, Is.EqualTo(0.25).Within(0.005));
+                    return;
+                case "RawVelocity":
+                    Assert.That(velocity, Is.EqualTo(new Double3(4, 0, 0)));
+                    return;
+            }
+
             Ghost lateRoot = grouped.ArriveBare("late");
             Spatial late = lateRoot.gameObject.AddComponent<Spatial>();
             late.SetCartesianPosition(new Double3(3, 0, 0));
@@ -71,23 +97,39 @@ namespace Emas.Tests
             Realm.Update();
             Vector3 latePosition = lateRoot.transform.position;
 
+            if (check == "LateRootPosition")
+            {
+                Assert.That(Vector3.Distance(latePosition, new Vector3(53.5f, 0, 0)), Is.LessThan(0.02f));
+                return;
+            }
+
             SpatialSetup.For(Realm).Timing.PredictionTime = 0.2f;
             Realm.Update();
 
             // Assert
-            Assert.That(Vector3.Distance(localPosition, new Vector3(52, 0, 0)), Is.LessThan(0.001f));
-            Assert.That(Vector3.Distance(directPosition, new Vector3(11, 0, 0)), Is.LessThan(0.02f));
-            Assert.That(Vector3.Distance(latePosition, new Vector3(53.5f, 0, 0)), Is.LessThan(0.02f));
-            Assert.That(calls, Is.EqualTo(1));
-            Assert.That(firstInterval, Is.EqualTo(0.25).Within(0.005));
-            Assert.That(velocity, Is.EqualTo(new Double3(4, 0, 0)));
+            if (check != "ReceiptAgeIncludesLead")
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
+
             Assert.That(strategy.PositionSeconds, Is.EqualTo(0.7).Within(0.005),
                 "Untimed observations use receipt age plus shared explicit lead.");
         }
 
         /// <summary>Buffers reference and population at one target, even when the same source serves three roles.</summary>
-        [Test]
-        public void BufferedPlayback_SamplesEachSourceOnceAtOneCoherentTarget()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("SourceTime")]
+        [TestCase("PlaybackTime")]
+        [TestCase("FrameContextAvailable")]
+        [TestCase("InterpolatedOrigin")]
+        [TestCase("LocalRootPosition")]
+        [TestCase("DirectRootPosition")]
+        [TestCase("SamplesOnce")]
+        [TestCase("ObservedPoseAvailable")]
+        [TestCase("ObservedPosition")]
+        [TestCase("DiagnosticsDoNotSample")]
+        [TestCase("RawPosition")]
+        public void BufferedPlayback_SamplesEachSourceOnceAtOneCoherentTarget(string check)
         {
             // Arrange
             Source sources = new Source();
@@ -128,17 +170,44 @@ namespace Emas.Tests
             bool hasObservedPose = b.GetComponent<Spatial>().TryGetObservedUnityPose(out Pose observed);
 
             // Assert
-            Assert.That(runtime.Tick.SourceTime.Value.ElapsedSince(start), Is.EqualTo(1).Within(1e-8));
-            Assert.That(runtime.ProjectedTime.Value.ElapsedSince(start), Is.EqualTo(0.5).Within(1e-8));
-            Assert.That(hasFrameContext, Is.True);
-            Assert.That(context.Source.Position.X, Is.EqualTo(5).Within(1e-6));
-            AssertPosition(a.transform, new Vector3(3, 0, 0));
-            AssertPosition(b.transform, new Vector3(25, 0, 0));
-            Assert.That(evaluatedCalls, Is.EqualTo(1));
-            Assert.That(hasObservedPose, Is.True);
-            Assert.That(observed.position.x, Is.EqualTo(35).Within(0.001));
-            Assert.That(strategy.Calls, Is.EqualTo(evaluatedCalls), "Passive diagnostics must not advance strategies.");
-            Assert.That(a.GetComponent<Spatial>().Position.X, Is.EqualTo(4));
+            switch (check)
+            {
+                case "SourceTime":
+                    Assert.That(runtime.Tick.SourceTime.Value.ElapsedSince(start), Is.EqualTo(1).Within(1e-8));
+                    break;
+                case "PlaybackTime":
+                    Assert.That(runtime.ProjectedTime.Value.ElapsedSince(start), Is.EqualTo(0.5).Within(1e-8));
+                    break;
+                case "FrameContextAvailable":
+                    Assert.That(hasFrameContext, Is.True);
+                    break;
+                case "InterpolatedOrigin":
+                    Assert.That(context.Source.Position.X, Is.EqualTo(5).Within(1e-6));
+                    break;
+                case "LocalRootPosition":
+                    AssertPosition(a.transform, new Vector3(3, 0, 0));
+                    break;
+                case "DirectRootPosition":
+                    AssertPosition(b.transform, new Vector3(25, 0, 0));
+                    break;
+                case "SamplesOnce":
+                    Assert.That(evaluatedCalls, Is.EqualTo(1));
+                    break;
+                case "ObservedPoseAvailable":
+                    Assert.That(hasObservedPose, Is.True);
+                    break;
+                case "ObservedPosition":
+                    Assert.That(observed.position.x, Is.EqualTo(35).Within(0.001));
+                    break;
+                case "DiagnosticsDoNotSample":
+                    Assert.That(strategy.Calls, Is.EqualTo(evaluatedCalls), "Passive diagnostics must not advance strategies.");
+                    break;
+                case "RawPosition":
+                    Assert.That(a.GetComponent<Spatial>().Position.X, Is.EqualTo(4));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
     }
 }

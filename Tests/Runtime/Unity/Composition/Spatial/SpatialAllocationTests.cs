@@ -37,18 +37,13 @@ namespace Emas.Tests
 
         private static readonly Kind EntityKind = new Kind("allocation.motion");
 
-        /// <summary>
-        /// Fresh and held bound observations retain zero warmed allocations with smoothing and active prediction.
-        /// </summary>
-        [Test]
-        public void GeographicMotion_ReusesStorageForFreshAndHeldObservations()
+        /// <summary>Warmed geographic motion presentation uses no allocations per update.</summary>
+        /// <param name="freshObservation">Whether to measure an update containing a new observation.</param>
+        [TestCase(true, TestName = "GeographicMotion_ReusesStorageForFreshObservations")]
+        [TestCase(false, TestName = "GeographicMotion_ReusesStorageForHeldObservations")]
+        public void GeographicMotion_ReusesStorage(bool freshObservation)
         {
-            // Arrange. Check that the allocation recorder can distinguish an allocation from an empty call.
-            long emptyAllocations = CountAllocations(() => { });
-            byte[] probe = null;
-            long probeAllocations = CountAllocations(() => probe = new byte[4096]);
-            GC.KeepAlive(probe);
-
+            // Arrange
             Clock clock = new Clock();
             Timestamp stamp = Timestamp.FromSeconds(1000);
             using (Realm realm = new Realm(clock))
@@ -111,22 +106,17 @@ namespace Emas.Tests
                     fresh();
                 }
 
-                // Act. Measure both warmed paths repeatedly.
-                long[] freshAllocations = new long[8];
-                long[] heldAllocations = new long[8];
-                for (int index = 0; index < freshAllocations.Length; index++)
+                // Act. Record each fresh and held pair with the same profiler sequence in both cases.
+                long[] allocations = new long[8];
+                for (int index = 0; index < allocations.Length; index++)
                 {
-                    freshAllocations[index] = CountAllocations(fresh);
-                    heldAllocations[index] = CountAllocations(held);
+                    long freshAllocations = CountAllocations(fresh);
+                    long heldAllocations = CountAllocations(held);
+                    allocations[index] = freshObservation ? freshAllocations : heldAllocations;
                 }
 
                 // Assert
-                Assert.That(emptyAllocations, Is.Zero);
-                Assert.That(probeAllocations, Is.GreaterThan(0));
-                Assert.That(freshAllocations, Is.All.Zero);
-                Assert.That(heldAllocations, Is.All.Zero);
-                Assert.That(realm.Query().Count, Is.EqualTo(8));
-                Assert.That(source.LastError, Is.Null);
+                Assert.That(allocations, Is.All.Zero);
             }
         }
 

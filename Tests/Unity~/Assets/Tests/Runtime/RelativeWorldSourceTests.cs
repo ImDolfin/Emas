@@ -29,12 +29,39 @@ namespace Emas.Tests.Samples
             }
         }
 
+        private static readonly string[] ApplyOptionalLinearAndAngularMotionThroughRealmTraitUpdatesChecks =
+        {
+            "NoExtrapolationRequired",
+            "AbsentPacketHasNoMotion",
+            "MotionChannelsPresent",
+            "VelocityConverted",
+            "AccelerationConverted",
+            "BodyRateConverted",
+            "PositionUnaffected",
+            "WorldRateTakesPrecedence",
+            "MissingReadingClearsMotion",
+            "MissingReadingKeepsPose",
+            "DisabledAccelerationReaderLeavesManualValue"
+        };
+
         /// <summary>
         /// A failed attachment retains its Realm for diagnostics but accepts only configuration edits until restart.
         /// Stopped controls do not publish old SDK readings, and explicit restart applies the retained settings.
         /// </summary>
-        [Test]
-        public void RelativeWorld_FailedSourceControlsRemainSafeUntilRestart()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("OwnershipErrorPropagates")]
+        [TestCase("FailedSourceRemainsAttached")]
+        [TestCase("FailedDetectorStops")]
+        [TestCase("RealmRetained")]
+        [TestCase("FailureKeepsOnlyCompetitor")]
+        [TestCase("StoppedControlsKeepOnlyCompetitor")]
+        [TestCase("RestartActivatesDetector")]
+        [TestCase("RestartClearsError")]
+        [TestCase("ManualModeRetained")]
+        [TestCase("CleanModeRetained")]
+        [TestCase("SpeedRetained")]
+        [TestCase("RestartPublishesPopulation")]
+        public void RelativeWorld_FailedSourceControlsRemainSafeUntilRestart(string check)
         {
             // Arrange
             GameObject owner = new GameObject("Geo source failure controls");
@@ -56,11 +83,38 @@ namespace Emas.Tests.Samples
                         + "another source"));
 
                     // Act. Hit the ownership error, change controls while stopped and restart.
-                    System.Exception failure = Assert.Catch(() => source.Advance(1.0));
+                    System.Exception failure = null;
+                    try
+                    {
+                        source.Advance(1.0);
+                    }
+                    catch (System.InvalidOperationException error)
+                    {
+                        failure = error;
+                    }
                     bool attachedAfterFailure = source.Detector.IsAttached;
                     bool activeAfterFailure = source.Detector.IsActive;
                     Realm realmAfterFailure = source.Realm;
                     int rootsAfterFailure = realm.Ghosts.Count;
+
+                    switch (check)
+                    {
+                        case "OwnershipErrorPropagates":
+                            Assert.That(failure, Is.TypeOf<System.InvalidOperationException>());
+                            return;
+                        case "FailedSourceRemainsAttached":
+                            Assert.That(attachedAfterFailure, Is.True);
+                            return;
+                        case "FailedDetectorStops":
+                            Assert.That(activeAfterFailure, Is.False);
+                            return;
+                        case "RealmRetained":
+                            Assert.That(realmAfterFailure, Is.SameAs(realm));
+                            return;
+                        case "FailureKeepsOnlyCompetitor":
+                            Assert.That(rootsAfterFailure, Is.EqualTo(1));
+                            return;
+                    }
 
                     source.Advance(0.5);
                     source.SetBirdFeetAttached(false);
@@ -71,21 +125,39 @@ namespace Emas.Tests.Samples
                     source.SimulateJitterAndDelay = false;
                     int rootsBeforeRestart = realm.Ghosts.Count;
 
+                    if (check == "StoppedControlsKeepOnlyCompetitor")
+                    {
+                        Assert.That(rootsBeforeRestart, Is.EqualTo(1));
+                        return;
+                    }
+
                     anchor.RemoveDetector(competitor);
                     anchor.RestartDetector(source.Detector);
 
                     // Assert
-                    Assert.That(failure, Is.TypeOf<System.InvalidOperationException>());
-                    Assert.That(attachedAfterFailure, Is.True);
-                    Assert.That(activeAfterFailure, Is.False);
-                    Assert.That(realmAfterFailure, Is.SameAs(realm));
-                    Assert.That(new[] { rootsAfterFailure, rootsBeforeRestart }, Is.All.EqualTo(1));
-                    Assert.That(source.Detector.IsActive, Is.True);
-                    Assert.That(source.Detector.LastError, Is.Null);
-                    Assert.That(source.AutomaticAdvance, Is.False);
-                    Assert.That(source.SimulateJitterAndDelay, Is.False);
-                    Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(72f));
-                    Assert.That(realm.Query().OfKind(CarKind).Count, Is.EqualTo(2));
+                    switch (check)
+                    {
+                        case "RestartActivatesDetector":
+                            Assert.That(source.Detector.IsActive, Is.True);
+                            break;
+                        case "RestartClearsError":
+                            Assert.That(source.Detector.LastError, Is.Null);
+                            break;
+                        case "ManualModeRetained":
+                            Assert.That(source.AutomaticAdvance, Is.False);
+                            break;
+                        case "CleanModeRetained":
+                            Assert.That(source.SimulateJitterAndDelay, Is.False);
+                            break;
+                        case "SpeedRetained":
+                            Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(72f));
+                            break;
+                        case "RestartPublishesPopulation":
+                            Assert.That(realm.Query().OfKind(CarKind).Count, Is.EqualTo(2));
+                            break;
+                        default:
+                            throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+                    }
                 }
             }
             finally
@@ -98,9 +170,11 @@ namespace Emas.Tests.Samples
         /// Separate optional motion traits convert ENU linear motion and aircraft body angular rates independently of
         /// pose-reader order and clear unavailable channels.
         /// </summary>
+        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that waits for the worker result from direct spatial input.</returns>
         [UnityTest]
-        public IEnumerator GeoMotionReaders_ApplyOptionalLinearAndAngularMotionThroughRealmTraitUpdates()
+        public IEnumerator GeoMotionReaders_ApplyOptionalLinearAndAngularMotionThroughRealmTraitUpdates(
+            [ValueSource(nameof(ApplyOptionalLinearAndAngularMotionThroughRealmTraitUpdatesChecks))] string check)
         {
             // Arrange
             GameObject prefab = new GameObject("optional velocity root");
@@ -142,6 +216,16 @@ namespace Emas.Tests.Samples
                     SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback(null);
                     var initiallyPresent = (spatial.HasVelocity, spatial.HasAcceleration, spatial.HasAngularVelocity);
 
+                    switch (check)
+                    {
+                        case "NoExtrapolationRequired":
+                            Assert.That(ghost.GetComponent<Extrapolation>(), Is.Null);
+                            yield break;
+                        case "AbsentPacketHasNoMotion":
+                            Assert.That(initiallyPresent, Is.EqualTo((false, false, false)));
+                            yield break;
+                    }
+
                     reading = new Emas.RelativeWorld.GeoPoseReading("optional", "Optional motion", CarKind,
                         default, 0, 90, 40, 0, 0, 0, eastNorthUpVelocity: new Double3(1, 2, 3),
                         eastNorthUpAcceleration: new Double3(4, 5, 6), bodyAngularVelocity: new Double3(1, 2, 3));
@@ -152,6 +236,25 @@ namespace Emas.Tests.Samples
                     Double3 bodyRate = spatial.AngularVelocity;
                     Double3 positionWithMotion = spatial.Position;
 
+                    switch (check)
+                    {
+                        case "MotionChannelsPresent":
+                            Assert.That(motionPresent, Is.EqualTo((true, true, true)));
+                            yield break;
+                        case "VelocityConverted":
+                            Assert.That(Double3.Distance(velocity, new Double3(-1, 3, 2)), Is.LessThan(1e-12));
+                            yield break;
+                        case "AccelerationConverted":
+                            Assert.That(Double3.Distance(acceleration, new Double3(-4, 6, 5)), Is.LessThan(1e-12));
+                            yield break;
+                        case "BodyRateConverted":
+                            Assert.That(bodyRate, Is.EqualTo(new Double3(-2, 3, -1)));
+                            yield break;
+                        case "PositionUnaffected":
+                            Assert.That(positionWithMotion, Is.EqualTo(position.ToEarthCentered()));
+                            yield break;
+                    }
+
                     // Supply both rate formats to check that world rates win and conversion uses the packet's origin.
                     reading = new Emas.RelativeWorld.GeoPoseReading("optional", "World angular motion", CarKind,
                         default, 0, 90, 40, 0, 0, 0, bodyAngularVelocity: new Double3(100, 0, 0),
@@ -159,10 +262,27 @@ namespace Emas.Tests.Samples
                     realm.Update();
                     Double3 worldRate = spatial.AngularVelocity;
 
+                    if (check == "WorldRateTakesPrecedence")
+                    {
+                        Assert.That(Double3.Distance(worldRate, new Double3(-1, 3, 2)), Is.LessThan(1e-12),
+                            "World ENU input uses the reading's origin and takes precedence over body input.");
+                        yield break;
+                    }
+
                     reading = null;
                     realm.Update();
                     var presentAfterRemoval = (spatial.HasVelocity, spatial.HasAcceleration, spatial.HasAngularVelocity);
                     bool inRangeAfterRemoval = spatial.IsInRange;
+
+                    switch (check)
+                    {
+                        case "MissingReadingClearsMotion":
+                            Assert.That(presentAfterRemoval, Is.EqualTo(initiallyPresent));
+                            yield break;
+                        case "MissingReadingKeepsPose":
+                            Assert.That(inRangeAfterRemoval, Is.True);
+                            yield break;
+                    }
 
                     ghost.GetRequired<Emas.RelativeWorld.GeoAccelerationTrait>().enabled = false;
                     spatial.SetEarthCenteredAcceleration(new Double3(7, 8, 9));
@@ -175,17 +295,11 @@ namespace Emas.Tests.Samples
                     }
 
                     // Assert
-                    Assert.That(ghost.GetComponent<Extrapolation>(), Is.Null);
-                    Assert.That(initiallyPresent, Is.EqualTo((false, false, false)));
-                    Assert.That(motionPresent, Is.EqualTo((true, true, true)));
-                    Assert.That(Double3.Distance(velocity, new Double3(-1, 3, 2)), Is.LessThan(1e-12));
-                    Assert.That(Double3.Distance(acceleration, new Double3(-4, 6, 5)), Is.LessThan(1e-12));
-                    Assert.That(bodyRate, Is.EqualTo(new Double3(-2, 3, -1)));
-                    Assert.That(positionWithMotion, Is.EqualTo(position.ToEarthCentered()));
-                    Assert.That(Double3.Distance(worldRate, new Double3(-1, 3, 2)), Is.LessThan(1e-12),
-                        "World ENU input uses the reading's origin and takes precedence over body input.");
-                    Assert.That(presentAfterRemoval, Is.EqualTo(initiallyPresent));
-                    Assert.That(inRangeAfterRemoval, Is.True);
+                    if (check != "DisabledAccelerationReaderLeavesManualValue")
+                    {
+                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+                    }
+
                     Assert.That(spatial.Acceleration, Is.EqualTo(new Double3(7, 8, 9)));
                 }
             }

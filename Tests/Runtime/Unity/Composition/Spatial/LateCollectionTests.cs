@@ -115,16 +115,21 @@ namespace Emas.Tests
         }
 
         private static readonly Kind TestKind = new Kind("tests.spatial.late-collection");
+        private static readonly string[] CollectionChecks =
+        {
+            "TraitReadOnce", "GhostUpdatedOnce", "DetectorUpdatedOnce", "FreshOutput", "LatePoseWrite"
+        };
+
         private static PlayerLoopSystem _originalPlayerLoop;
         private static FrameDriver _activeDriver;
 
-        /// <summary>Completed worker output reaches the transform after Ghost hooks without repeating inputs.</summary>
+        /// <summary>Completed spatial work is collected after Ghost hooks without repeating work.</summary>
+        /// <param name="check">The collection property to verify.</param>
         /// <returns>The Unity frame observations.</returns>
         [UnityTest]
-        public IEnumerator LateCollection_AppliesCompletionWithoutRepeatingRealmWork()
+        public IEnumerator LateCollection_CollectsCompletedSpatialWork([ValueSource(nameof(CollectionChecks))] string check)
         {
-            // Observe normal late collection and check that Realm work runs once per update.
-            return ObserveLateCollection(false);
+            return ObserveLateCollection(false, check);
         }
 
         /// <summary>Changing prediction settings after input capture prevents an obsolete late pose write.</summary>
@@ -133,10 +138,10 @@ namespace Emas.Tests
         public IEnumerator LateCollection_RejectsReplacedPredictionSettings()
         {
             // Change prediction settings during the frame and check that the old pose is discarded.
-            return ObserveLateCollection(true);
+            return ObserveLateCollection(true, "RejectObsoletePose");
         }
 
-        private IEnumerator ObserveLateCollection(bool replaceSettings)
+        private IEnumerator ObserveLateCollection(bool replaceSettings, string check)
         {
             // Arrange
             SimulatedTimeSource time = new SimulatedTimeSource();
@@ -147,7 +152,10 @@ namespace Emas.Tests
             try
             {
                 PlayerLoopSystem playerLoop = _originalPlayerLoop;
-                Assert.That(AppendLateObserver(ref playerLoop), Is.True);
+                if (!AppendLateObserver(ref playerLoop))
+                {
+                    throw new InvalidOperationException("The Unity player loop has no late collection phase.");
+                }
                 PlayerLoop.SetPlayerLoop(playerLoop);
 
                 Detector detector = new Detector();
@@ -201,20 +209,34 @@ namespace Emas.Tests
                 }
                 driver.enabled = false;
 
-                // Assert. Check whether late collection applied the captured poses.
-                Assert.That(mismatchedReads, Is.Zero);
-                Assert.That(mismatchedGhostUpdates, Is.Zero);
-                Assert.That(mismatchedDetectorUpdates, Is.Zero);
-                Assert.That(driver.LateCount, Is.GreaterThanOrEqualTo(60));
-                if (replaceSettings)
+                if (driver.LateCount < 60)
                 {
-                    Assert.That(driver.LateWriteCount, Is.Zero, "Replaced settings invalidate the captured pose batch.");
+                    throw new InvalidOperationException("The late collection observer did not record 60 frames.");
                 }
-                else
+
+                // Assert
+                switch (check)
                 {
-                    Assert.That(driver.FreshCount, Is.GreaterThan(0));
-                    Assert.That(driver.LateWriteCount, Is.GreaterThan(0),
-                        "At least one completed worker result should be applied after its Ghost hook.");
+                    case "TraitReadOnce":
+                        Assert.That(mismatchedReads, Is.Zero);
+                        break;
+                    case "GhostUpdatedOnce":
+                        Assert.That(mismatchedGhostUpdates, Is.Zero);
+                        break;
+                    case "DetectorUpdatedOnce":
+                        Assert.That(mismatchedDetectorUpdates, Is.Zero);
+                        break;
+                    case "FreshOutput":
+                        Assert.That(driver.FreshCount, Is.GreaterThan(0));
+                        break;
+                    case "LatePoseWrite":
+                        Assert.That(driver.LateWriteCount, Is.GreaterThan(0));
+                        break;
+                    case "RejectObsoletePose":
+                        Assert.That(driver.LateWriteCount, Is.Zero);
+                        break;
+                    default:
+                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
                 }
             }
             finally

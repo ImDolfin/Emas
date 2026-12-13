@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
@@ -106,8 +107,7 @@ namespace Emas.Tests.Samples
                     return component;
                 }
             }
-            Assert.Fail("Missing authored sample component: " + typeof(T).Name);
-            return null;
+            throw new InvalidOperationException("Missing authored sample component: " + typeof(T).Name);
         }
 
         /// <summary>Finds a sample car by identifier.</summary>
@@ -116,7 +116,10 @@ namespace Emas.Tests.Samples
         /// <returns>The published Ghost.</returns>
         protected static Ghost Car(Realm realm, string id)
         {
-            Assert.That(realm.TryGetGhost(new Key("relative-world", CarKind, id), out IGhost ghost), Is.True, id);
+            if (!realm.TryGetGhost(new Key("relative-world", CarKind, id), out IGhost ghost))
+            {
+                throw new InvalidOperationException("Missing published car: " + id);
+            }
             return (Ghost)ghost;
         }
 
@@ -126,37 +129,12 @@ namespace Emas.Tests.Samples
         /// <returns>The published Ghost.</returns>
         protected static Ghost Foot(Realm realm, string id)
         {
-            Assert.That(realm.TryGetGhost(new Key("relative-world", Emas.RelativeWorld.GeoSource.BirdFootKind, id),
-                out IGhost ghost), Is.True, id);
-            return (Ghost)ghost;
-        }
-
-        /// <summary>Checks that both feet share the bird's frame and keep their authored offsets.</summary>
-        /// <param name="bird">The attachment parent.</param>
-        /// <param name="left">The left foot.</param>
-        /// <param name="right">The right foot.</param>
-        protected static void AssertFeetAttached(Ghost bird, Ghost left, Ghost right)
-        {
-            Ghost[] feet = { left, right };
-            for (int index = 0; index < feet.Length; index++)
+            Key key = new Key("relative-world", Emas.RelativeWorld.GeoSource.BirdFootKind, id);
+            if (!realm.TryGetGhost(key, out IGhost ghost))
             {
-                Ghost foot = feet[index];
-                Assert.That(foot.GetComponent<Spatial>().AttachedTo, Is.EqualTo(bird.Key));
-                Vector3 offset = Quaternion.Inverse(
-                    bird.transform.rotation) * (foot.transform.position - bird.transform.position);
-                Assert.That(Vector3.Distance(offset, new Vector3(index == 0 ? -0.085f : 0.085f, -0.09f, 0.02f)),
-                    Is.LessThan(0.0001f));
-                Assert.That(Quaternion.Angle(foot.transform.rotation, bird.transform.rotation), Is.LessThan(0.01f));
-                Assert.That(foot.transform.parent, Is.SameAs(bird.transform.parent));
+                throw new InvalidOperationException("Missing published foot: " + id);
             }
-        }
-
-        /// <summary>Checks that a followed Ghost stays at the Unity origin.</summary>
-        /// <param name="origin">The Ghost followed by the frame.</param>
-        protected static void AssertOriginPose(Ghost origin)
-        {
-            Assert.That(origin.transform.position.sqrMagnitude, Is.LessThan(0.000001f));
-            Assert.That(Quaternion.Angle(origin.transform.rotation, Quaternion.identity), Is.LessThan(0.01f));
+            return (Ghost)ghost;
         }
 
         /// <summary>Gets the projection context of the sample frame.</summary>
@@ -164,8 +142,10 @@ namespace Emas.Tests.Samples
         /// <returns>The available projection context.</returns>
         protected static ProjectionContext FrameContext(Realm realm)
         {
-            Assert.That(
-                SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context), Is.True);
+            if (!SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context))
+            {
+                throw new InvalidOperationException("The authored reference has no projection context.");
+            }
             return context;
         }
 
@@ -195,9 +175,10 @@ namespace Emas.Tests.Samples
                 yield return null;
             }
 
-            Assert.That(spatial.PositionTime.HasValue, Is.True);
-            Assert.That(spatial.PositionTime.Value.CompareTo(previous), Is.GreaterThan(0),
-                "The asynchronous spatial result must advance beyond the previous sample.");
+            if (!spatial.PositionTime.HasValue || spatial.PositionTime.Value.CompareTo(previous) <= 0)
+            {
+                throw new TimeoutException("The spatial result did not advance beyond the previous sample.");
+            }
         }
 
         /// <summary>Waits up to 120 frames for a stopped source timestamp to settle.</summary>
@@ -223,8 +204,10 @@ namespace Emas.Tests.Samples
                 previous = current;
             }
 
-            Assert.That(stableFrames, Is.EqualTo(3),
-                "The stopped SDK sample must remain stable for consecutive Unity frames.");
+            if (stableFrames != 3)
+            {
+                throw new TimeoutException("The stopped SDK sample did not remain stable for three frames.");
+            }
         }
     }
 }

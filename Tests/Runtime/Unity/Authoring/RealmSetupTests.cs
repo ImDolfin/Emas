@@ -110,6 +110,21 @@ namespace Emas.Tests
         }
 
         private static readonly Kind TestKind = new Kind("setup.entity");
+        private static readonly string[] AutomaticallyStartsUpdatesAndStopsChecks =
+        {
+            "PublishesAtStart",
+            "UpdatesOnNextFrame",
+            "DisableClearsRealm",
+            "DisableClearsAnchor",
+            "DisableClearsPopulation"
+        };
+
+        private static readonly string[] CancelsAutomaticStartChecks =
+        {
+            "AutomaticStartCanceled",
+            "ExplicitStartPublishes"
+        };
+
         private readonly List<UnityEngine.Object> _objects = new List<UnityEngine.Object>();
 
         /// <summary>
@@ -132,8 +147,14 @@ namespace Emas.Tests
         /// <summary>
         /// Nested prefab realms may reuse anchor IDs; stopping the parent realm leaves the child population usable.
         /// </summary>
-        [Test]
-        public void NestedRealms_OwnIndependentPopulations()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("DistinctRealms")]
+        [TestCase("OuterOwnsItsPopulation")]
+        [TestCase("GlobalQueryCombinesPopulations")]
+        [TestCase("StopClearsOuterRealm")]
+        [TestCase("InnerPopulationSurvives")]
+        [TestCase("GlobalQueryExcludesStoppedRealm")]
+        public void NestedRealms_OwnIndependentPopulations(string check)
         {
             // Arrange. Each setup owns its own tracked objects, even when the setups are nested in the scene.
             RealmSetup environment = CreateRealm("environment");
@@ -151,23 +172,47 @@ namespace Emas.Tests
             int outerPopulation = outer.Query().Count;
             int combinedPopulation = Query.All().OfKind(TestKind).Count;
 
+            switch (check)
+            {
+                case "DistinctRealms":
+                    Assert.That(outer, Is.Not.SameAs(inner).And.Not.SameAs(Realm.Default));
+                    return;
+                case "OuterOwnsItsPopulation":
+                    Assert.That(outerPopulation, Is.EqualTo(1));
+                    return;
+                case "GlobalQueryCombinesPopulations":
+                    Assert.That(combinedPopulation, Is.EqualTo(2));
+                    return;
+            }
+
             // Act
             environment.StopRealm();
 
             // Assert
-            Assert.That(outer, Is.Not.SameAs(inner).And.Not.SameAs(Realm.Default));
-            Assert.That(outerPopulation, Is.EqualTo(1));
-            Assert.That(combinedPopulation, Is.EqualTo(2));
-            Assert.That(environment.Realm, Is.Null);
-            Assert.That(inner.Query().Count, Is.EqualTo(1));
-            Assert.That(Query.All().OfKind(TestKind).Count, Is.EqualTo(1));
+            switch (check)
+            {
+                case "StopClearsOuterRealm":
+                    Assert.That(environment.Realm, Is.Null);
+                    break;
+                case "InnerPopulationSurvives":
+                    Assert.That(inner.Query().Count, Is.EqualTo(1));
+                    break;
+                case "GlobalQueryExcludesStoppedRealm":
+                    Assert.That(Query.All().OfKind(TestKind).Count, Is.EqualTo(1));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// An anchor enabled on demand configures its root and data trait before detection, once per realm lifetime.
         /// </summary>
-        [Test]
-        public void EnabledAnchor_ConfiguresPresenceOncePerRealmLifetime()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("ConfigurationCallsByLifecycle")]
+        [TestCase("ReattachedRootUsesConfiguration")]
+        [TestCase("ReplacementRealmUsesConfiguration")]
+        public void EnabledAnchor_ConfiguresPresenceOncePerRealmLifetime(string check)
         {
             // Arrange
             RealmSetup setup = CreateRealm("on-demand source");
@@ -188,22 +233,45 @@ namespace Emas.Tests
             int afterReattach = configurator.Calls;
             string reattachedValue = ReadConfiguredPresence(setup.Realm);
 
+            if (check == "ReattachedRootUsesConfiguration")
+            {
+                Assert.That(reattachedValue, Is.EqualTo("one"));
+                return;
+            }
+
             setup.StopRealm();
             setup.StartRealm();
 
             // Assert
-            Assert.That(new[] { beforeEnable, afterEnable, afterReattach, configurator.Calls },
-                Is.EqualTo(new[] { 0, 1, 1, 2 }));
-            Assert.That(reattachedValue, Is.EqualTo("one"));
-            Assert.That(ReadConfiguredPresence(setup.Realm), Is.EqualTo("one"));
+            switch (check)
+            {
+                case "ConfigurationCallsByLifecycle":
+                    Assert.That(new[] { beforeEnable, afterEnable, afterReattach, configurator.Calls },
+                        Is.EqualTo(new[] { 0, 1, 1, 2 }));
+                    break;
+                case "ReplacementRealmUsesConfiguration":
+                    Assert.That(ReadConfiguredPresence(setup.Realm), Is.EqualTo("one"));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Moving a live anchor preserves detector and initializer context until disabled; re-enabling binds both to the new
         /// realm.
         /// </summary>
-        [Test]
-        public void ReparentedAnchor_ReenableTransfersOwnership()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("MoveRetainsContext")]
+        [TestCase("OldOwnerRetainsPopulation")]
+        [TestCase("NewOwnerHasNoPopulationYet")]
+        [TestCase("DisableClearsContexts")]
+        [TestCase("DisableClearsOldPopulation")]
+        [TestCase("ReenableEstablishesNewOwner")]
+        [TestCase("InitializerUsesNewAnchor")]
+        [TestCase("DetectorUsesNewAnchor")]
+        [TestCase("ReenableRestoresPopulation")]
+        public void ReparentedAnchor_ReenableTransfersOwnership(string check)
         {
             // Arrange
             RealmSetup first = CreateRealm("original realm");
@@ -225,30 +293,65 @@ namespace Emas.Tests
             int oldPopulationAfterMove = first.Realm.Query().Count;
             int newPopulationAfterMove = second.Realm.Query().Count;
 
+            switch (check)
+            {
+                case "MoveRetainsContext":
+                    Assert.That(movedContexts, Is.All.SameAs(original));
+                    return;
+                case "OldOwnerRetainsPopulation":
+                    Assert.That(oldPopulationAfterMove, Is.EqualTo(1));
+                    return;
+                case "NewOwnerHasNoPopulationYet":
+                    Assert.That(newPopulationAfterMove, Is.Zero);
+                    return;
+            }
+
             anchorSetup.enabled = false;
             Anchor[] disabledContexts = { anchorSetup.Anchor, initializer.Anchor, originalDetector.Anchor };
             int oldPopulationAfterDisable = first.Realm.Query().Count;
+
+            switch (check)
+            {
+                case "DisableClearsContexts":
+                    Assert.That(disabledContexts, Is.All.Null);
+                    return;
+                case "DisableClearsOldPopulation":
+                    Assert.That(oldPopulationAfterDisable, Is.Zero);
+                    return;
+            }
 
             anchorSetup.enabled = true;
             first.StopRealm();
 
             // Assert
-            Assert.That(movedContexts, Is.All.SameAs(original));
-            Assert.That(oldPopulationAfterMove, Is.EqualTo(1));
-            Assert.That(newPopulationAfterMove, Is.Zero);
-            Assert.That(disabledContexts, Is.All.Null);
-            Assert.That(oldPopulationAfterDisable, Is.Zero);
-            Assert.That(anchorSetup.Anchor.Realm, Is.SameAs(second.Realm));
-            Assert.That(initializer.Anchor, Is.SameAs(anchorSetup.Anchor));
-            Assert.That(anchorSetup.Anchor.Detectors[0].Anchor, Is.SameAs(anchorSetup.Anchor));
-            Assert.That(second.Realm.Query().Count, Is.EqualTo(1));
+            switch (check)
+            {
+                case "ReenableEstablishesNewOwner":
+                    Assert.That(anchorSetup.Anchor.Realm, Is.SameAs(second.Realm));
+                    break;
+                case "InitializerUsesNewAnchor":
+                    Assert.That(initializer.Anchor, Is.SameAs(anchorSetup.Anchor));
+                    break;
+                case "DetectorUsesNewAnchor":
+                    Assert.That(anchorSetup.Anchor.Detectors[0].Anchor, Is.SameAs(anchorSetup.Anchor));
+                    break;
+                case "ReenableRestoresPopulation":
+                    Assert.That(second.Realm.Query().Count, Is.EqualTo(1));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// A failed provider startup releases its partial realm so applications can correct the source and retry.
         /// </summary>
-        [Test]
-        public void StartupFailure_ReleasesRealmAndAllowsRetry()
+        /// <param name="check">The observed result to verify.</param>
+        [TestCase("FailurePropagates")]
+        [TestCase("FailureClearsRealm")]
+        [TestCase("FailureClearsAnchor")]
+        [TestCase("RetryRestoresPopulation")]
+        public void StartupFailure_ReleasesRealmAndAllowsRetry(string check)
         {
             // Arrange
             RealmSetup setup = CreateRealm("retry");
@@ -258,25 +361,50 @@ namespace Emas.Tests
             setup.gameObject.SetActive(true);
 
             // Act. Attempt startup and retry with a working provider.
-            Exception error = Assert.Catch(() => setup.StartRealm());
+            Exception error = null;
+            try
+            {
+                setup.StartRealm();
+            }
+            catch (InvalidOperationException failure)
+            {
+                error = failure;
+            }
             Realm failedRealm = setup.Realm;
             Anchor failedAnchor = provider.GetComponent<AnchorSetup>().Anchor;
+
+            switch (check)
+            {
+                case "FailurePropagates":
+                    Assert.That(error, Is.TypeOf<InvalidOperationException>());
+                    return;
+                case "FailureClearsRealm":
+                    Assert.That(failedRealm, Is.Null);
+                    return;
+                case "FailureClearsAnchor":
+                    Assert.That(failedAnchor, Is.Null);
+                    return;
+            }
             fail = false;
             setup.StartRealm();
 
             // Assert
-            Assert.That(error, Is.TypeOf<InvalidOperationException>());
-            Assert.That(failedRealm, Is.Null);
-            Assert.That(failedAnchor, Is.Null);
+            if (check != "RetryRestoresPopulation")
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
+
             Assert.That(setup.Realm.Query().Count, Is.EqualTo(1));
         }
 
         /// <summary>
         /// Enabling a prefab starts and updates its detector without manual calls; disabling releases its population.
         /// </summary>
+        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator EnabledPrefab_AutomaticallyStartsUpdatesAndStops()
+        public IEnumerator EnabledPrefab_AutomaticallyStartsUpdatesAndStops(
+            [ValueSource(nameof(AutomaticallyStartsUpdatesAndStopsChecks))] string check)
         {
             // Arrange
             RealmSetup setup = CreateRealm("automatic lifecycle");
@@ -290,26 +418,49 @@ namespace Emas.Tests
             Realm realm = setup.Realm;
             string startedId = realm.Query().Single().Key.EntityId;
 
+            if (check == "PublishesAtStart")
+            {
+                Assert.That(startedId, Is.EqualTo("first"));
+                yield break;
+            }
+
             currentId = "second";
             yield return null;
             string updatedId = realm.Query().Single().Key.EntityId;
 
+            if (check == "UpdatesOnNextFrame")
+            {
+                Assert.That(updatedId, Is.EqualTo("second"));
+                yield break;
+            }
+
             setup.gameObject.SetActive(false);
 
             // Assert
-            Assert.That(startedId, Is.EqualTo("first"));
-            Assert.That(updatedId, Is.EqualTo("second"));
-            Assert.That(setup.Realm, Is.Null);
-            Assert.That(provider.GetComponent<AnchorSetup>().Anchor, Is.Null);
-            Assert.That(realm.Query().Count, Is.Zero);
+            switch (check)
+            {
+                case "DisableClearsRealm":
+                    Assert.That(setup.Realm, Is.Null);
+                    break;
+                case "DisableClearsAnchor":
+                    Assert.That(provider.GetComponent<AnchorSetup>().Anchor, Is.Null);
+                    break;
+                case "DisableClearsPopulation":
+                    Assert.That(realm.Query().Count, Is.Zero);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// An explicit stop cancels pending automatic startup while preserving the configuration for a later manual start.
         /// </summary>
+        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator StopBeforeFirstUpdate_CancelsAutomaticStart()
+        public IEnumerator StopBeforeFirstUpdate_CancelsAutomaticStart(
+            [ValueSource(nameof(CancelsAutomaticStartChecks))] string check)
         {
             // Arrange
             RealmSetup setup = CreateRealm("pending");
@@ -320,10 +471,20 @@ namespace Emas.Tests
             setup.StopRealm();
             yield return null;
             Realm automaticRealm = setup.Realm;
+
+            if (check == "AutomaticStartCanceled")
+            {
+                Assert.That(automaticRealm, Is.Null);
+                yield break;
+            }
             setup.StartRealm();
 
             // Assert
-            Assert.That(automaticRealm, Is.Null);
+            if (check != "ExplicitStartPublishes")
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
+
             Assert.That(setup.Realm.Query().Count, Is.EqualTo(1));
         }
 
