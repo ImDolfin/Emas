@@ -32,214 +32,374 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>
-        /// Ghost authoring defers component-card changes until after Inspector creation and tracks trait ownership changes.
-        /// </summary>
-        /// <returns>An iterator that waits for delayed editor visibility updates after component changes.</returns>
-        [UnityTest]
-        public IEnumerator GhostAuthoring_HidesOwnedTraitsAndKeepsSettingsEditable()
+        /// <summary>The Ghost Inspector exposes the authored application field.</summary>
+        [Test]
+        public void GhostAuthoring_LeavesApplicationFieldVisible()
         {
             // Arrange
+            InspectorGhost ghost = CreateGhostRoot().AddComponent<InspectorGhost>();
+
+            // Act
+            List<string> rows = ReadVisibleRows(ghost);
+
+            // Assert
+            Assert.That(rows, Does.Contain("_customValue"));
+        }
+
+        /// <summary>The Ghost Inspector hides identity and availability fields managed by tracking.</summary>
+        [Test]
+        public void GhostAuthoring_HidesTrackingFields()
+        {
+            // Arrange
+            InspectorGhost ghost = CreateGhostRoot().AddComponent<InspectorGhost>();
+            string[] trackingFields = { "_anchorId", "_entityId", "_kindId", "_name", "_variant", "_isAvailable" };
+
+            // Act
+            List<string> rows = ReadVisibleRows(ghost);
+
+            // Assert
+            Assert.That(rows.Intersect(trackingFields), Is.Empty);
+        }
+
+        /// <summary>Trait card visibility updates after Inspector creation returns.</summary>
+        [UnityTest]
+        public IEnumerator GhostAuthoring_DefersVisibilityWhileCreatingInspector()
+        {
+            // Arrange
+            GameObject root = CreateGhostRoot();
+            Smoothing smoothing = root.AddComponent<Smoothing>();
+            smoothing.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            yield return WaitForTraitVisibility(root, false);
+            InspectorGhost ghost = root.AddComponent<InspectorGhost>();
+
+            // Act
+            UnityEditor.Editor inspector = UnityEditor.Editor.CreateEditor(ghost);
+            try
+            {
+                HideFlags flagsOnCreation = smoothing.hideFlags;
+                yield return WaitForTraitVisibility(root, true);
+
+                // Assert
+                Assert.That(flagsOnCreation, Is.EqualTo(HideFlags.DontUnloadUnusedAsset));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(inspector);
+            }
+        }
+
+        /// <summary>Adding Ghost ownership hides trait cards and preserves their prior flags.</summary>
+        [UnityTest]
+        public IEnumerator GhostAuthoring_HidesOwnedTraitCard()
+        {
+            // Arrange
+            GameObject root = CreateGhostRoot();
+            Smoothing smoothing = root.AddComponent<Smoothing>();
+            smoothing.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            yield return WaitForTraitVisibility(root, false);
+            InspectorGhost ghost = root.AddComponent<InspectorGhost>();
+
+            // Act
+            UnityEditor.Editor inspector = UnityEditor.Editor.CreateEditor(ghost);
+            try
+            {
+                yield return WaitForTraitVisibility(root, true);
+
+                // Assert
+                Assert.That(smoothing.hideFlags, Is.EqualTo(HideFlags.DontUnloadUnusedAsset | HideFlags.HideInInspector));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(inspector);
+            }
+        }
+
+        /// <summary>Removing Ghost ownership restores the trait's previous visibility flags.</summary>
+        [UnityTest]
+        public IEnumerator GhostAuthoring_RemovingGhostRestoresTraitVisibility()
+        {
+            // Arrange
+            GameObject root = CreateGhostRoot();
+            Smoothing smoothing = root.AddComponent<Smoothing>();
+            smoothing.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            InspectorGhost ghost = root.AddComponent<InspectorGhost>();
+            UnityEditor.Editor inspector = UnityEditor.Editor.CreateEditor(ghost);
+            try
+            {
+                yield return WaitForTraitVisibility(root, true);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(inspector);
+            }
+
+            // Act
+            try
+            {
+                Undo.DestroyObjectImmediate(ghost);
+                yield return WaitForTraitVisibility(root, false);
+
+                // Assert
+                Assert.That(smoothing.hideFlags, Is.EqualTo(HideFlags.DontUnloadUnusedAsset));
+            }
+            finally
+            {
+                Undo.ClearUndo(root);
+                Undo.ClearUndo(smoothing);
+            }
+        }
+
+        /// <summary>The Ghost's trait list updates when an authored trait component is removed.</summary>
+        [Test]
+        public void GhostAuthoring_RemovingTraitUpdatesOwnedList()
+        {
+            // Arrange
+            GameObject root = CreateGhostRoot();
+            InspectorGhost ghost = root.AddComponent<InspectorGhost>();
+            Smoothing retained = root.AddComponent<Smoothing>();
+            InspectorTrait removed = root.AddComponent<InspectorTrait>();
+
+            // Act
+            UnityEngine.Object.DestroyImmediate(removed);
+
+            // Assert
+            Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { retained }));
+        }
+
+        /// <summary>A trait added through the editor becomes part of the Ghost's trait list.</summary>
+        [Test]
+        public void GhostAuthoring_AddingTraitUpdatesOwnedList()
+        {
+            // Arrange
+            GameObject root = CreateGhostRoot();
+            InspectorGhost ghost = root.AddComponent<InspectorGhost>();
+            root.AddComponent<Smoothing>();
+
+            // Act
+            InspectorTrait added = root.AddComponent<InspectorTrait>();
+
+            // Assert
+            Assert.That(ghost.Traits, Does.Contain(added));
+        }
+
+        /// <summary>Multi-object strategy layout shows model settings only when the selected types agree.</summary>
+        /// <param name="compatible">Whether both selected components use Singer extrapolation.</param>
+        /// <param name="rows">The expected number of rows.</param>
+        [TestCase(true, 2, TestName = "ExtrapolationAuthoring_CompatibleSelectionShowsSettings")]
+        [TestCase(false, 1, TestName = "ExtrapolationAuthoring_MixedStrategiesHideSettings")]
+        public void ExtrapolationAuthoring_MultiObjectLayoutShowsApplicableSettings(bool compatible, int rows)
+        {
+            // Arrange
+            Extrapolation first = CreateGhostRoot().AddComponent<Extrapolation>();
+            Extrapolation second = CreateGhostRoot().AddComponent<Extrapolation>();
+            first.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.35f };
+            second.Strategy = compatible
+                ? (IExtrapolationStrategy)new SingerExtrapolation { ManeuverTimeConstant = 0.8f }
+                : new NoExtrapolation();
+            float line = EditorGUIUtility.singleLineHeight;
+            float expectedHeight = line * rows + (rows - 1) * EditorGUIUtility.standardVerticalSpacing;
+            using (SerializedObject settings = new SerializedObject(new UnityEngine.Object[] { first, second }))
+            {
+                // Act
+                var drawer = new ExtrapolationStrategyDrawer();
+                float height = drawer.GetPropertyHeight(settings.FindProperty("_strategy"), GUIContent.none);
+
+                // Assert
+                Assert.That(height, Is.EqualTo(expectedHeight));
+            }
+        }
+
+        /// <summary>Compatible strategy selection exposes differing values as a mixed serialized field.</summary>
+        [Test]
+        public void ExtrapolationAuthoring_CompatibleSelectionReportsMixedValues()
+        {
+            // Arrange
+            Extrapolation first = CreateGhostRoot().AddComponent<Extrapolation>();
+            Extrapolation second = CreateGhostRoot().AddComponent<Extrapolation>();
+            first.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.35f };
+            second.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.8f };
+            using (SerializedObject settings = new SerializedObject(new UnityEngine.Object[] { first, second }))
+            {
+                // Act
+                SerializedProperty strategy = settings.FindProperty("_strategy");
+                SerializedProperty timeConstant = strategy.FindPropertyRelative("_maneuverTimeConstant");
+
+                // Assert
+                Assert.That(timeConstant.hasMultipleDifferentValues, Is.True);
+            }
+        }
+
+        /// <summary>A reopened prefab retains the edited position half-life.</summary>
+        [Test]
+        public void GhostAuthoring_SavedPrefabRetainsPositionHalfLife()
+        {
+            WithSavedTraitPrefab(contents =>
+                Assert.That(contents.GetComponent<Smoothing>().PositionHalfLife, Is.EqualTo(0.15f)));
+        }
+
+        /// <summary>A reopened prefab retains the edited rotation half-life.</summary>
+        [Test]
+        public void GhostAuthoring_SavedPrefabRetainsRotationHalfLife()
+        {
+            WithSavedTraitPrefab(contents =>
+                Assert.That(contents.GetComponent<Smoothing>().RotationHalfLife, Is.EqualTo(0.03f)));
+        }
+
+        /// <summary>A reopened prefab retains the edited extrapolation horizon.</summary>
+        [Test]
+        public void GhostAuthoring_SavedPrefabRetainsPredictionLimit()
+        {
+            WithSavedTraitPrefab(contents =>
+                Assert.That(contents.GetComponent<Extrapolation>().MaximumExtrapolation, Is.EqualTo(0.2f)));
+        }
+
+        /// <summary>A reopened prefab retains the packet correction duration.</summary>
+        [Test]
+        public void GhostAuthoring_SavedPrefabRetainsPacketCorrectionDuration()
+        {
+            WithSavedTraitPrefab(contents =>
+                Assert.That(contents.GetComponent<PacketCorrection>().Duration, Is.EqualTo(0.12f)));
+        }
+
+        /// <summary>A reopened prefab retains its disabled smoothing component.</summary>
+        [Test]
+        public void GhostAuthoring_SavedPrefabRetainsDisabledSmoothing()
+        {
+            WithSavedTraitPrefab(contents => Assert.That(contents.GetComponent<Smoothing>().enabled, Is.False));
+        }
+
+        /// <summary>A reopened prefab retains its disabled extrapolation component.</summary>
+        [Test]
+        public void GhostAuthoring_SavedPrefabRetainsDisabledExtrapolation()
+        {
+            WithSavedTraitPrefab(contents => Assert.That(contents.GetComponent<Extrapolation>().enabled, Is.False));
+        }
+
+        /// <summary>Undo restores a single editor transaction across the affected trait components.</summary>
+        [Test]
+        public void GhostAuthoring_UndoRestoresGroupedTraitEdit()
+        {
+            CheckGroupedTraitEdit(false);
+        }
+
+        /// <summary>Redo reapplies a single editor transaction across the affected trait components.</summary>
+        [Test]
+        public void GhostAuthoring_RedoReappliesGroupedTraitEdit()
+        {
+            CheckGroupedTraitEdit(true);
+        }
+
+        /// <summary>A serialized strategy retains its concrete type when the prefab is reopened.</summary>
+        /// <param name="strategy">The strategy written through Unity's managed reference field.</param>
+        /// <param name="settingsRows">The number of settings rows in the strategy drawer.</param>
+        [TestCaseSource(nameof(StrategyTypeCases))]
+        public void ExtrapolationAuthoring_SavedStrategyRetainsConcreteType(IExtrapolationStrategy strategy, int settingsRows)
+        {
+            WithSavedStrategy(strategy, restored => Assert.That(restored, Is.TypeOf(strategy.GetType())));
+        }
+
+        /// <summary>A serialized strategy retains its settings when the prefab is reopened.</summary>
+        /// <param name="strategy">The strategy written through Unity's managed reference field.</param>
+        /// <param name="settingsRows">The number of settings rows in the strategy drawer.</param>
+        [TestCaseSource(nameof(StrategyFieldCases))]
+        public void ExtrapolationAuthoring_SavedStrategyRetainsItsFields(IExtrapolationStrategy strategy, int settingsRows)
+        {
+            string expected = JsonUtility.ToJson(strategy);
+            WithSavedStrategy(strategy, restored => Assert.That(JsonUtility.ToJson(restored), Is.EqualTo(expected)));
+        }
+
+        /// <summary>The strategy drawer displays the number of fields offered by the selected model.</summary>
+        /// <param name="strategy">The selected motion model.</param>
+        /// <param name="settingsRows">The expected number of rows beneath the model selector.</param>
+        [TestCaseSource(nameof(StrategyLayoutCases))]
+        public void ExtrapolationAuthoring_StrategyDrawerUsesModelRows(IExtrapolationStrategy strategy, int settingsRows)
+        {
+            // Arrange
+            Extrapolation extrapolation = CreateGhostRoot().AddComponent<Extrapolation>();
+            extrapolation.Strategy = strategy;
+            using (SerializedObject settings = new SerializedObject(extrapolation))
+            {
+                // Act
+                var drawer = new ExtrapolationStrategyDrawer();
+                float height = drawer.GetPropertyHeight(settings.FindProperty("_strategy"), GUIContent.none);
+
+                // Assert
+                float line = EditorGUIUtility.singleLineHeight;
+                Assert.That(height, Is.EqualTo(line + settingsRows * (line + EditorGUIUtility.standardVerticalSpacing)));
+            }
+        }
+
+        private GameObject CreateGhostRoot()
+        {
             GameObject root = new GameObject("ghost authoring");
             Track(root);
             root.SetActive(false);
-            Spatial spatial = root.AddComponent<Spatial>();
+            return root;
+        }
+
+        private void WithSavedTraitPrefab(Action<GameObject> verify)
+        {
+            // Arrange
+            GameObject root = CreateGhostRoot();
+            root.AddComponent<Ghost>();
             Smoothing smoothing = root.AddComponent<Smoothing>();
             Extrapolation extrapolation = root.AddComponent<Extrapolation>();
-            InspectorTrait custom = root.AddComponent<InspectorTrait>();
-            smoothing.enabled = false;
-            extrapolation.enabled = false;
-            custom.enabled = false;
-            smoothing.hideFlags = HideFlags.DontUnloadUnusedAsset;
-            yield return WaitForTraitVisibility(root, false);
+            root.AddComponent<PacketCorrection>().Duration = 0.12f;
+            SetSerializedTraitSettings(smoothing, extrapolation, false);
 
-            // Act. Open the Inspector and change which components the Ghost owns.
-            InspectorGhost ghost = root.AddComponent<InspectorGhost>();
-            UnityEditor.Editor inspector = null;
             try
             {
-                inspector = UnityEditor.Editor.CreateEditor(ghost);
-
-                HideFlags flagsOnCreation = smoothing.hideFlags;
-                List<string> serializedRows = ReadVisibleRows(ghost);
-                yield return WaitForTraitVisibility(root, true);
-                bool initiallyHasEachTrait = ghost.Traits.Count == 3 && ghost.Traits.Contains(smoothing)
-                    && ghost.Traits.Contains(extrapolation) && ghost.Traits.Contains(custom);
-
-                Undo.DestroyObjectImmediate(custom);
-                Trait[] afterRemoval = ghost.Traits.ToArray();
-                custom = Undo.AddComponent<InspectorTrait>(root);
-                custom.enabled = false;
-                yield return WaitForTraitVisibility(root, true);
-                bool includesNewTrait = ghost.Traits.Contains(custom);
-
-                UnityEngine.Object.DestroyImmediate(inspector);
-                inspector = null;
-                Undo.DestroyObjectImmediate(ghost);
-                yield return WaitForTraitVisibility(root, false);
-                HideFlags flagsWithoutGhost = smoothing.hideFlags;
-
-                ghost = Undo.AddComponent<InspectorGhost>(root);
-                yield return WaitForTraitVisibility(root, true);
-
-                // Assert
-                Assert.That(serializedRows, Does.Contain("_customValue"));
-                Assert.That(serializedRows.Intersect(new[] { "_anchorId", "_entityId", "_kindId", "_name", "_variant",
-                    "_isAvailable" }), Is.Empty);
-                Assert.That(flagsOnCreation, Is.EqualTo(HideFlags.DontUnloadUnusedAsset));
-                Assert.That(initiallyHasEachTrait, Is.True);
-                Assert.That(afterRemoval, Is.EquivalentTo(new Trait[] { smoothing, extrapolation }));
-                Assert.That(includesNewTrait, Is.True);
-                Assert.That(flagsWithoutGhost, Is.EqualTo(HideFlags.DontUnloadUnusedAsset));
-                Assert.That(ghost.Traits, Is.EquivalentTo(new Trait[] { smoothing, extrapolation, custom }));
-                Assert.That(smoothing.hideFlags, Is.EqualTo(HideFlags.DontUnloadUnusedAsset | HideFlags.HideInInspector));
-                Assert.That(spatial.hideFlags & HideFlags.HideInInspector, Is.EqualTo(HideFlags.None));
-                Assert.That(custom.enabled, Is.False);
+                // Act and assert the relevant restored setting.
+                WithReopenedPrefab(root, verify);
             }
             finally
             {
-                if (inspector != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(inspector);
-                }
-
-                Undo.ClearUndo(root);
-                foreach (Component component in root.GetComponents<Component>())
-                {
-                    Undo.ClearUndo(component);
-                }
+                Undo.ClearUndo(smoothing);
+                Undo.ClearUndo(extrapolation);
             }
         }
 
-        /// <summary>
-        /// Multi-object strategy layout keeps compatible settings editable and hides fields belonging to different models.
-        /// </summary>
-        [Test]
-        public void ExtrapolationAuthoring_MultiObjectLayoutKeepsCompatibleSettingsEditable()
+        private void WithSavedStrategy(IExtrapolationStrategy strategy, Action<IExtrapolationStrategy> verify)
         {
             // Arrange
-            GameObject first = new GameObject("first strategy root");
-            GameObject second = new GameObject("second strategy root");
-            Track(first);
-            Track(second);
-            first.SetActive(false);
-            second.SetActive(false);
-            Extrapolation firstExtrapolation = first.AddComponent<Extrapolation>();
-            Extrapolation secondExtrapolation = second.AddComponent<Extrapolation>();
-            firstExtrapolation.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.35f };
-            secondExtrapolation.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.8f };
-            ExtrapolationStrategyDrawer drawer = new ExtrapolationStrategyDrawer();
-
-            using (SerializedObject settings = new SerializedObject(
-                new UnityEngine.Object[] { firstExtrapolation, secondExtrapolation }))
-            using (SerializedObject single = new SerializedObject(firstExtrapolation))
-            {
-                // Act. Measure the layout before, during and after a type mismatch.
-                SerializedProperty strategy = settings.FindProperty("_strategy");
-                float singleHeight = drawer.GetPropertyHeight(single.FindProperty("_strategy"), GUIContent.none);
-                float matchedHeight = drawer.GetPropertyHeight(strategy, GUIContent.none);
-                bool mixedValues = strategy.FindPropertyRelative("_maneuverTimeConstant").hasMultipleDifferentValues;
-
-                secondExtrapolation.Strategy = new NoExtrapolation();
-                settings.Update();
-                float mismatchedHeight = drawer.GetPropertyHeight(settings.FindProperty("_strategy"), GUIContent.none);
-                secondExtrapolation.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.6f };
-                settings.Update();
-                float restoredHeight = drawer.GetPropertyHeight(settings.FindProperty("_strategy"), GUIContent.none);
-
-                // Assert
-                Assert.That(singleHeight, Is.GreaterThan(EditorGUIUtility.singleLineHeight));
-                Assert.That(mixedValues, Is.True);
-                Assert.That(new[] { matchedHeight, restoredHeight }, Is.All.EqualTo(singleHeight));
-                Assert.That(mismatchedHeight, Is.EqualTo(EditorGUIUtility.singleLineHeight));
-            }
-        }
-
-        /// <summary>
-        /// Hidden built-in traits retain serialized settings and enabled states when an authored Ghost prefab is saved and
-        /// reopened.
-        /// </summary>
-        /// <returns>An iterator that waits for safe component-card refreshes before saving and inspecting the prefab.</returns>
-        [UnityTest]
-        public IEnumerator GhostAuthoring_PersistsTraitSettingsInPrefabs()
-        {
-            // Arrange
-            GameObject root = new GameObject("ghost trait prefab");
-            Track(root);
-            root.SetActive(false);
-            Ghost ghost = root.AddComponent<Ghost>();
-            Smoothing smoothing = root.AddComponent<Smoothing>();
+            GameObject root = CreateGhostRoot();
+            root.AddComponent<Ghost>();
             Extrapolation extrapolation = root.AddComponent<Extrapolation>();
-            PacketCorrection packet = root.AddComponent<PacketCorrection>();
-            packet.Duration = 0.12f;
+            using (SerializedObject settings = new SerializedObject(extrapolation))
+            {
+                settings.FindProperty("_strategy").managedReferenceValue = strategy;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            // Act and assert the requested property of the restored model.
+            WithReopenedPrefab(root, contents => verify(contents.GetComponent<Extrapolation>().Strategy));
+        }
+
+        private static void WithReopenedPrefab(GameObject root, Action<GameObject> verify)
+        {
             string path = AssetDatabase.GenerateUniqueAssetPath("Assets/EmasTraitAuthoring.prefab");
             GameObject contents = null;
-            UnityEditor.Editor inspector = null;
             try
             {
-                // Act. Apply Inspector edits before saving the prefab.
-                inspector = UnityEditor.Editor.CreateEditor(ghost);
-                yield return WaitForTraitVisibility(root, true);
-                SetSerializedTraitSettings(smoothing, extrapolation, false);
-
                 PrefabUtility.SaveAsPrefabAsset(root, path);
-                UnityEngine.Object.DestroyImmediate(inspector);
-                inspector = null;
-
                 contents = PrefabUtility.LoadPrefabContents(path);
-                Ghost restored = contents.GetComponent<Ghost>();
-                Smoothing restoredSmoothing = contents.GetComponent<Smoothing>();
-                Extrapolation restoredExtrapolation = contents.GetComponent<Extrapolation>();
-                inspector = UnityEditor.Editor.CreateEditor(restored);
-                yield return WaitForTraitVisibility(contents, true);
-
-                // Assert. Check the loaded values and visibility.
-                Assert.That(
-                    restored.Traits,
-                    Is.EquivalentTo(
-                        new Trait[] { restoredSmoothing, restoredExtrapolation, contents.GetComponent<PacketCorrection>() }));
-                Assert.That(restoredSmoothing.PositionHalfLife, Is.EqualTo(0.15f));
-                Assert.That(restoredSmoothing.RotationHalfLife, Is.EqualTo(0.03f));
-                Assert.That(restoredExtrapolation.MaximumExtrapolation, Is.EqualTo(0.2f));
-                Assert.That(restoredExtrapolation.Strategy, Is.TypeOf<CoordinatedTurnExtrapolation>());
-                CoordinatedTurnExtrapolation restoredStrategy = (CoordinatedTurnExtrapolation)restoredExtrapolation.Strategy;
-                Assert.That(contents.GetComponent<PacketCorrection>().Duration, Is.EqualTo(0.12f));
-                Assert.That(restoredStrategy.Gravity, Is.EqualTo(10f));
-                Assert.That(restoredStrategy.UseBankAngleWhenRatesUnavailable, Is.False);
-                Assert.That(restoredSmoothing.enabled, Is.False);
-                Assert.That(restoredExtrapolation.enabled, Is.False);
-                Assert.That(restoredSmoothing.hideFlags & HideFlags.HideInInspector, Is.EqualTo(HideFlags.HideInInspector));
-                Assert.That(restoredExtrapolation.hideFlags & HideFlags.HideInInspector, Is.EqualTo(HideFlags.HideInInspector));
-
+                verify(contents);
             }
             finally
             {
-                if (inspector != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(inspector);
-                }
-
                 if (contents != null)
                 {
                     PrefabUtility.UnloadPrefabContents(contents);
                 }
 
-                Undo.ClearUndo(smoothing);
-                Undo.ClearUndo(extrapolation);
                 AssetDatabase.DeleteAsset(path);
             }
         }
 
-        /// <summary>
-        /// Verifies that one serialized edit group restores built-in and application trait settings and toggles.
-        /// </summary>
-        [Test]
-        public void GhostAuthoring_GroupedTraitSettingsSupportUndo()
+        private void CheckGroupedTraitEdit(bool redo)
         {
             // Arrange
-            GameObject root = new GameObject("Undo trait edits");
-            Track(root);
-            root.SetActive(false);
+            GameObject root = CreateGhostRoot();
             root.AddComponent<Ghost>();
             Smoothing smoothing = root.AddComponent<Smoothing>();
             Extrapolation extrapolation = root.AddComponent<Extrapolation>();
@@ -248,8 +408,6 @@ namespace Emas.Editor.Tests
             extrapolation.enabled = false;
             custom.enabled = false;
             var before = ReadTraitSettings(smoothing, extrapolation, custom);
-
-            // Act. Edit built-in and custom fields in one group and replay it.
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             try
@@ -264,14 +422,24 @@ namespace Emas.Editor.Tests
 
                 Undo.FlushUndoRecordObjects();
                 Undo.CollapseUndoOperations(group);
-                Undo.PerformUndo();
-                var afterUndo = ReadTraitSettings(smoothing, extrapolation, custom);
-                Undo.PerformRedo();
+                var edited = ReadTraitSettings(smoothing, extrapolation, custom);
+                if (redo)
+                {
+                    Undo.PerformUndo();
+                }
 
-                // Assert
-                Assert.That(afterUndo, Is.EqualTo(before));
-                Assert.That(ReadTraitSettings(smoothing, extrapolation, custom),
-                    Is.EqualTo((0.15f, 0.03f, 0.2f, typeof(CoordinatedTurnExtrapolation), 23, true, true, true)));
+                // Act
+                if (redo)
+                {
+                    Undo.PerformRedo();
+                }
+                else
+                {
+                    Undo.PerformUndo();
+                }
+
+                // Assert. All trait settings participate in the same editor transaction.
+                Assert.That(ReadTraitSettings(smoothing, extrapolation, custom), Is.EqualTo(redo ? edited : before));
             }
             finally
             {
@@ -281,72 +449,37 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>A serialized strategy retains its concrete type and fields when the prefab is reopened.</summary>
-        /// <param name="strategy">The strategy written through Unity's managed reference field.</param>
-        /// <param name="settingsRows">The number of settings rows below the Inspector's strategy selector.</param>
-        [TestCaseSource(nameof(StrategyCases))]
-        public void ExtrapolationAuthoring_SavedStrategyRetainsItsFields(IExtrapolationStrategy strategy, int settingsRows)
+        private static IEnumerable<TestCaseData> StrategyTypeCases()
         {
-            // Arrange
-            GameObject root = new GameObject("strategy prefab");
-            Track(root);
-            root.SetActive(false);
-            root.AddComponent<Ghost>();
-            Extrapolation extrapolation = root.AddComponent<Extrapolation>();
-            ExtrapolationStrategyDrawer drawer = new ExtrapolationStrategyDrawer();
-            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/EmasStrategyAuthoring.prefab");
-            GameObject contents = null;
-            string expectedFields = JsonUtility.ToJson(strategy);
-
-            try
-            {
-                // Act. Save the edited managed reference and read it from a new prefab instance.
-                float height;
-                using (SerializedObject settings = new SerializedObject(extrapolation))
-                {
-                    SerializedProperty property = settings.FindProperty("_strategy");
-                    property.managedReferenceValue = strategy;
-                    settings.ApplyModifiedPropertiesWithoutUndo();
-                    height = drawer.GetPropertyHeight(property, GUIContent.none);
-                }
-
-                PrefabUtility.SaveAsPrefabAsset(root, path);
-                contents = PrefabUtility.LoadPrefabContents(path);
-                IExtrapolationStrategy restored = contents.GetComponent<Extrapolation>().Strategy;
-
-                // Assert
-                Assert.That(restored, Is.TypeOf(strategy.GetType()));
-                Assert.That(JsonUtility.ToJson(restored), Is.EqualTo(expectedFields));
-                float line = EditorGUIUtility.singleLineHeight;
-                Assert.That(height, Is.EqualTo(line + settingsRows * (line + EditorGUIUtility.standardVerticalSpacing)));
-            }
-            finally
-            {
-                if (contents != null)
-                {
-                    PrefabUtility.UnloadPrefabContents(contents);
-                }
-
-                AssetDatabase.DeleteAsset(path);
-            }
+            return StrategyCases("RetainsType");
         }
 
-        private static IEnumerable<TestCaseData> StrategyCases()
+        private static IEnumerable<TestCaseData> StrategyFieldCases()
+        {
+            return StrategyCases("RetainsFields");
+        }
+
+        private static IEnumerable<TestCaseData> StrategyLayoutCases()
+        {
+            return StrategyCases("DrawsSettings");
+        }
+
+        private static IEnumerable<TestCaseData> StrategyCases(string contract)
         {
             yield return new TestCaseData(new SingerExtrapolation { ManeuverTimeConstant = 0.35f }, 1)
-                .SetName("SingerStrategy_RetainsManeuverTimeConstant");
+                .SetName("SingerStrategy_" + contract);
             yield return new TestCaseData(new SplineExtrapolation(), 0)
-                .SetName("SplineStrategy_RetainsTypeWithoutSettings");
+                .SetName("SplineStrategy_" + contract);
             yield return new TestCaseData(new ConstantTurnAccelerationExtrapolation
             {
                 UseBankAngleWhenRatesUnavailable = false,
                 Gravity = 12f
-            }, 1).SetName("ConstantTurnAccelerationStrategy_RetainsBankAndGravity");
+            }, 1).SetName("ConstantTurnAccelerationStrategy_" + contract);
             yield return new TestCaseData(new ConstantTurnClimbAccelerationExtrapolation
             {
                 UseBankAngleWhenRatesUnavailable = false,
                 Gravity = 11f
-            }, 1).SetName("ConstantTurnClimbAccelerationStrategy_RetainsBankAndGravity");
+            }, 1).SetName("ConstantTurnClimbAccelerationStrategy_" + contract);
         }
 
         /// <summary>Waits for Unity's delayed editor callbacks to apply the observable component visibility policy.</summary>

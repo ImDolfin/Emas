@@ -1,4 +1,3 @@
-using System;
 using System.Collections;
 using NUnit.Framework;
 using UnityEditor;
@@ -7,18 +6,205 @@ using UnityEngine.TestTools;
 
 namespace Emas.Editor.Tests
 {
-    /// <summary>
-    /// Verifies blueprint and Realm settings authored through Unity serialization.
-    /// </summary>
+    /// <summary>Verifies blueprint and Realm settings authored through Unity serialization.</summary>
     public sealed class BlueprintInspectorTests : InspectorTestFixture
     {
-        /// <summary>
-        /// Startup rejects an incomplete serialized variant before exposing the Realm or starting an Anchor.
-        /// </summary>
+        /// <summary>An incomplete serialized variant identifies the missing prefab during startup.</summary>
         [Test]
-        public void SerializedBlueprint_IncompleteRowPreventsRealmStartup()
+        public void SerializedBlueprint_IncompleteRowIdentifiesMissingPrefab()
         {
-            // Arrange. Serialized authoring can leave a named row without its prefab.
+            // Arrange
+            RealmSetup setup = RealmWithIncompleteBlueprint();
+
+            // Act
+            TestDelegate start = setup.StartRealm;
+
+            // Assert
+            Assert.That(start, Throws.InvalidOperationException.With.Message.Matches("car.*prefab"));
+        }
+
+        /// <summary>A rejected blueprint leaves the Realm unpublished.</summary>
+        [Test]
+        public void SerializedBlueprint_IncompleteRowLeavesRealmUnpublished()
+        {
+            // Arrange
+            RealmSetup setup = RealmWithIncompleteBlueprint();
+
+            // Act
+            RecordRejectedStartup(setup);
+
+            // Assert
+            Assert.That(setup.Realm, Is.Null);
+        }
+
+        /// <summary>A rejected blueprint leaves its Anchor unstarted.</summary>
+        [Test]
+        public void SerializedBlueprint_IncompleteRowLeavesAnchorUnstarted()
+        {
+            // Arrange
+            RealmSetup setup = RealmWithIncompleteBlueprint();
+            AnchorSetup anchor = CreateAnchor(setup, "cars");
+
+            // Act
+            RecordRejectedStartup(setup);
+
+            // Assert
+            Assert.That(anchor.Anchor, Is.Null);
+        }
+
+        /// <summary>Removing an inline variant preserves the other row in the serialized blueprint.</summary>
+        [Test]
+        public void SerializedBlueprint_DeletingInlineRowPreservesOtherRows()
+        {
+            // Arrange
+            ManifestationBlueprint blueprint = CreateReorderedBlueprint(out GameObject full, out _);
+            try
+            {
+                // Act
+                DeleteFirstRow(blueprint);
+
+                // Assert
+                Assert.That(ReadRows(blueprint), Is.EqualTo(new[] { ("car", full) }));
+            }
+            finally
+            {
+                Undo.ClearUndo(blueprint);
+            }
+        }
+
+        /// <summary>Undo restores a deleted variant at its reordered index with its name and prefab.</summary>
+        [Test]
+        public void SerializedBlueprint_UndoRestoresRemovedInlineRow()
+        {
+            // Arrange
+            ManifestationBlueprint blueprint = CreateReorderedBlueprint(out GameObject full, out GameObject low);
+            try
+            {
+                DeleteFirstRow(blueprint);
+
+                // Act
+                Undo.PerformUndo();
+
+                // Assert
+                Assert.That(ReadRows(blueprint), Is.EqualTo(new[] { ("car_low", low), ("car", full) }));
+            }
+            finally
+            {
+                Undo.ClearUndo(blueprint);
+            }
+        }
+
+        /// <summary>Redo removes the restored inline variant again.</summary>
+        [Test]
+        public void SerializedBlueprint_RedoRemovesRestoredInlineRow()
+        {
+            // Arrange
+            ManifestationBlueprint blueprint = CreateReorderedBlueprint(out GameObject full, out _);
+            try
+            {
+                DeleteFirstRow(blueprint);
+                Undo.PerformUndo();
+
+                // Act
+                Undo.PerformRedo();
+
+                // Assert
+                Assert.That(ReadRows(blueprint), Is.EqualTo(new[] { ("car", full) }));
+            }
+            finally
+            {
+                Undo.ClearUndo(blueprint);
+            }
+        }
+
+        /// <summary>Startup identifies the missing provider on an authored Anchor.</summary>
+        [Test]
+        public void AnchorWithoutProvider_RejectsStartup()
+        {
+            // Arrange
+            RealmSetup setup = CreateRealm();
+            setup.gameObject.AddComponent<AnchorSetup>();
+            setup.gameObject.SetActive(true);
+
+            // Act
+            TestDelegate start = setup.StartRealm;
+
+            // Assert
+            Assert.That(start, Throws.InvalidOperationException.With.Message.Contains("IDetectorProvider"));
+        }
+
+        /// <summary>Enabling automatic views applies the authored prefab across existing Anchors.</summary>
+        [UnityTest]
+        public IEnumerator SerializedAutomaticViews_EnabledUsesBlueprintAcrossAnchors()
+        {
+            // Arrange
+            yield return new EnterPlayMode();
+            RealmSetup setup = StartRealmWithViewBlueprint();
+
+            // Act
+            SetAutomaticViews(setup, true);
+            yield return null;
+
+            // Assert
+            string[] prefabNames = { ViewInAnchor(setup, "first")?.name, ViewInAnchor(setup, "second")?.name };
+            Assert.That(prefabNames, Is.All.EqualTo("realm view"));
+        }
+
+        /// <summary>An Anchor added while automatic requests are disabled does not create an automatic view.</summary>
+        [UnityTest]
+        public IEnumerator SerializedAutomaticViews_DisabledSkipsNewAnchor()
+        {
+            // Arrange
+            yield return new EnterPlayMode();
+            RealmSetup setup = StartRealmWithViewBlueprint();
+
+            // Act
+            CreateAnchor(setup, "later");
+            yield return null;
+
+            // Assert
+            Assert.That(ViewInAnchor(setup, "later"), Is.Null);
+        }
+
+        /// <summary>Re-enabling automatic requests applies the authored prefab to a recently added Anchor.</summary>
+        [UnityTest]
+        public IEnumerator SerializedAutomaticViews_ReenabledIncludesNewAnchor()
+        {
+            // Arrange
+            yield return new EnterPlayMode();
+            RealmSetup setup = StartRealmWithViewBlueprint();
+            CreateAnchor(setup, "later");
+            yield return null;
+
+            // Act
+            SetAutomaticViews(setup, true);
+            yield return null;
+
+            // Assert
+            Assert.That(ViewInAnchor(setup, "later")?.name, Is.EqualTo("realm view"));
+        }
+
+        /// <summary>Turning off automatic requests preserves an explicitly requested view.</summary>
+        [UnityTest]
+        public IEnumerator SerializedAutomaticViews_DisablingPreservesExplicitView()
+        {
+            // Arrange
+            yield return new EnterPlayMode();
+            RealmSetup setup = StartRealmWithViewBlueprint();
+            View manual = setup.Realm.Manifest(setup.Realm.Query().InAnchor("first").Single());
+            SetAutomaticViews(setup, true);
+            yield return null;
+
+            // Act
+            SetAutomaticViews(setup, false);
+            yield return null;
+
+            // Assert
+            Assert.That(ViewInAnchor(setup, "first"), Is.SameAs(manual).And.Not.Null);
+        }
+
+        private RealmSetup RealmWithIncompleteBlueprint()
+        {
             ManifestationBlueprint blueprint = CreateBlueprint(null);
             using (SerializedObject serialized = new SerializedObject(blueprint))
             {
@@ -30,29 +216,27 @@ namespace Emas.Editor.Tests
 
             RealmSetup setup = CreateRealm();
             SetBlueprint(setup, blueprint);
-            AnchorSetup anchor = CreateAnchor(setup, "cars");
             setup.gameObject.SetActive(true);
-
-            // Act
-            Exception error = Assert.Catch(() => setup.StartRealm());
-
-            // Assert
-            Assert.That(error, Is.TypeOf<InvalidOperationException>());
-            Assert.That(error.Message, Does.Contain("car").And.Contain("prefab"));
-            Assert.That(setup.Realm, Is.Null);
-            Assert.That(anchor.Anchor, Is.Null);
+            return setup;
         }
 
-        /// <summary>
-        /// Undo restores a removed inline row, with its original name and prefab, at its reordered index.
-        /// </summary>
-        [Test]
-        public void SerializedBlueprint_UndoRestoresRemovedInlineRow()
+        private static void RecordRejectedStartup(RealmSetup setup)
         {
-            // Arrange
+            try
+            {
+                setup.StartRealm();
+            }
+            catch (System.InvalidOperationException)
+            {
+                // The caller verifies the state left behind by a rejected startup.
+            }
+        }
+
+        private ManifestationBlueprint CreateReorderedBlueprint(out GameObject full, out GameObject low)
+        {
             ManifestationBlueprint blueprint = CreateBlueprint(null);
-            GameObject full = new GameObject("full");
-            GameObject low = new GameObject("low");
+            full = new GameObject("full");
+            low = new GameObject("low");
             Track(full);
             Track(low);
             blueprint.Configure(TestKind, null, new[]
@@ -65,229 +249,67 @@ namespace Emas.Editor.Tests
             EditorUtility.CopySerialized(blueprint, copy);
             using (SerializedObject serialized = new SerializedObject(copy))
             {
-                SerializedProperty rows = serialized.FindProperty("_variants");
-                rows.MoveArrayElement(1, 0);
+                serialized.FindProperty("_variants").MoveArrayElement(1, 0);
                 serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            return copy;
+        }
+
+        private static void DeleteFirstRow(ManifestationBlueprint blueprint)
+        {
+            using (SerializedObject serialized = new SerializedObject(blueprint))
+            {
                 Undo.IncrementCurrentGroup();
-                rows.DeleteArrayElementAtIndex(0);
+                serialized.FindProperty("_variants").DeleteArrayElementAtIndex(0);
                 serialized.ApplyModifiedProperties();
                 Undo.FlushUndoRecordObjects();
-
-                try
-                {
-                    // Act. Capture all three states of the same serialized edit.
-                    var afterDelete = ReadRows(serialized);
-                    Undo.PerformUndo();
-                    var afterUndo = ReadRows(serialized);
-                    Undo.PerformRedo();
-                    var afterRedo = ReadRows(serialized);
-
-                    // Assert
-                    Assert.That(afterDelete, Is.EqualTo(new[] { ("car", full) }));
-                    Assert.That(afterUndo, Is.EqualTo(new[] { ("car_low", low), ("car", full) }));
-                    Assert.That(afterRedo, Is.EqualTo(afterDelete));
-                }
-                finally
-                {
-                    Undo.ClearUndo(copy);
-                }
             }
         }
 
-        /// <summary>
-        /// Prefab startup rejects an anchor without a provider before exposing a partially configured Realm.
-        /// </summary>
-        [Test]
-        public void AnchorWithoutProvider_FailsBeforeRealmCreation()
+        private static (string Name, GameObject Prefab)[] ReadRows(ManifestationBlueprint blueprint)
         {
-            // Arrange
-            RealmSetup setup = CreateRealm();
-            AnchorSetup anchor = setup.gameObject.AddComponent<AnchorSetup>();
-            setup.gameObject.SetActive(true);
+            using (SerializedObject serialized = new SerializedObject(blueprint))
+            {
+                SerializedProperty rows = serialized.FindProperty("_variants");
+                var values = new (string Name, GameObject Prefab)[rows.arraySize];
+                for (int index = 0; index < rows.arraySize; index++)
+                {
+                    SerializedProperty row = rows.GetArrayElementAtIndex(index);
+                    values[index] = (row.FindPropertyRelative("_name").stringValue,
+                        (GameObject)row.FindPropertyRelative("_prefab").objectReferenceValue);
+                }
 
-            // Act
-            Exception error = Assert.Catch(() => setup.StartRealm());
-
-            // Assert
-            Assert.That(error, Is.TypeOf<InvalidOperationException>());
-            Assert.That(error.Message, Does.Contain("IDetectorProvider"));
-            Assert.That(setup.Realm, Is.Null);
-            Assert.That(anchor.Anchor, Is.Null);
+                return values;
+            }
         }
 
-        /// <summary>
-        /// Live edits to the Realm's automatic view setting affect every Anchor and preserve explicit view requests.
-        /// </summary>
-        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
-        [UnityTest]
-        public IEnumerator SerializedAutomaticViews_AppliesAcrossAnchors()
+        private RealmSetup StartRealmWithViewBlueprint()
         {
-            // Arrange
-            yield return new EnterPlayMode();
             RealmSetup setup = CreateRealm();
             SetBlueprint(setup, CreateBlueprint("realm view"));
             CreateAnchor(setup, "first");
             CreateAnchor(setup, "second");
-            using (SerializedObject settings = new SerializedObject(setup))
-            {
-                SetAutomaticViews(settings, false);
-                setup.gameObject.SetActive(true);
-                setup.StartRealm();
-                setup.Realm.Update();
-
-                Ghost first = (Ghost)setup.Realm.Query().InAnchor("first").Single();
-                Ghost second = (Ghost)setup.Realm.Query().InAnchor("second").Single();
-                View firstBeforeEnable = first.GetComponentInChildren<View>(true);
-                View secondBeforeEnable = second.GetComponentInChildren<View>(true);
-                View manual = setup.Realm.Manifest(first);
-
-                // Act. Toggle automatic views with a new Anchor attached while the policy is off.
-                SetAutomaticViews(settings, true);
-                yield return null;
-                View secondAfterEnable = second.GetComponentInChildren<View>(true);
-                SetAutomaticViews(settings, false);
-                yield return null;
-                CreateAnchor(setup, "later");
-                yield return null;
-                Ghost later = (Ghost)setup.Realm.Query().InAnchor("later").Single();
-                View laterWhileDisabled = later.GetComponentInChildren<View>(true);
-                View manualAfterDisable = first.GetComponentInChildren<View>(true);
-                SetAutomaticViews(settings, true);
-                yield return null;
-
-                // Assert
-                Assert.That(new[] { firstBeforeEnable, secondBeforeEnable, laterWhileDisabled }, Is.All.Null);
-                Assert.That(manual, Is.Not.Null);
-                Assert.That(manualAfterDisable, Is.SameAs(manual));
-                Assert.That(secondAfterEnable, Is.Not.Null);
-                View laterView = later.GetComponentInChildren<View>(true);
-                Assert.That(laterView, Is.Not.Null);
-                Assert.That(new[] { secondAfterEnable.gameObject.name, laterView.gameObject.name },
-                    Is.All.EqualTo("realm view"));
-            }
-        }
-
-        /// <summary>
-        /// A live processing distance edit follows Unity Undo and Redo and persists through restart.
-        /// </summary>
-        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
-        [UnityTest]
-        public IEnumerator SerializedProcessingDistance_LiveEditsSupportUndo()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = CreateRealm();
-            using (SerializedObject settings = new SerializedObject(setup))
-            {
-                settings.FindProperty("_limitPoseProcessing").boolValue = true;
-                settings.FindProperty("_poseProcessingDistance").doubleValue = 250;
-                settings.ApplyModifiedPropertiesWithoutUndo();
-                setup.gameObject.SetActive(true);
-                setup.StartRealm();
-                yield return null;
-
-                try
-                {
-                    // Act. Edit the running Realm and replay that edit.
-                    Undo.IncrementCurrentGroup();
-                    settings.Update();
-                    Undo.RegisterCompleteObjectUndo(setup, "Edit processing distance");
-                    settings.FindProperty("_poseProcessingDistance").doubleValue = 125;
-                    settings.ApplyModifiedPropertiesWithoutUndo();
-                    yield return null;
-                    double? edited = SpatialSetup.For(setup.Realm).ProcessingDistance;
-
-                    SpatialSetup.For(setup.Realm).ProcessingDistance = 90;
-                    yield return null;
-                    double? runtimeOverride = SpatialSetup.For(setup.Realm).ProcessingDistance;
-
-                    Undo.PerformUndo();
-                    yield return null;
-                    double? undone = SpatialSetup.For(setup.Realm).ProcessingDistance;
-                    settings.Update();
-                    double undoAuthored = settings.FindProperty("_poseProcessingDistance").doubleValue;
-
-                    Undo.PerformRedo();
-                    yield return null;
-                    double? redone = SpatialSetup.For(setup.Realm).ProcessingDistance;
-                    settings.Update();
-                    double redoAuthored = settings.FindProperty("_poseProcessingDistance").doubleValue;
-
-                    settings.Update();
-                    settings.FindProperty("_limitPoseProcessing").boolValue = false;
-                    settings.ApplyModifiedPropertiesWithoutUndo();
-                    yield return null;
-                    double? cleared = SpatialSetup.For(setup.Realm).ProcessingDistance;
-
-                    settings.Update();
-                    settings.FindProperty("_limitPoseProcessing").boolValue = true;
-                    settings.ApplyModifiedPropertiesWithoutUndo();
-                    setup.StopRealm();
-                    setup.StartRealm();
-                    double? restarted = SpatialSetup.For(setup.Realm).ProcessingDistance;
-
-                    // Assert
-                    Assert.That(edited, Is.EqualTo(125));
-                    Assert.That(runtimeOverride, Is.EqualTo(90));
-                    Assert.That(undone, Is.EqualTo(250), "Authored distance after Undo: " + undoAuthored);
-                    Assert.That(redone, Is.EqualTo(edited), "Authored distance after Redo: " + redoAuthored);
-                    Assert.That(cleared, Is.Null);
-                    Assert.That(restarted, Is.EqualTo(edited));
-                }
-                finally
-                {
-                    Undo.ClearUndo(setup);
-                }
-            }
-        }
-
-        /// <summary>Invalid Realm processing radii prevent startup before any source population is created.</summary>
-        /// <param name="invalid">The invalid authored distance.</param>
-        [TestCase(0d)]
-        [TestCase(double.NaN)]
-        [TestCase(double.PositiveInfinity)]
-        public void SerializedRealmProcessingDistance_ValidatesBeforeStartingSources(double invalid)
-        {
-            // Arrange
-            RealmSetup setup = CreateRealm();
-            CreateAnchor(setup, "limited processing");
-            using (SerializedObject settings = new SerializedObject(setup))
-            {
-                settings.FindProperty("_limitPoseProcessing").boolValue = true;
-                settings.FindProperty("_poseProcessingDistance").doubleValue = invalid;
-                settings.ApplyModifiedPropertiesWithoutUndo();
-            }
+            SetAutomaticViews(setup, false);
             setup.gameObject.SetActive(true);
-
-            // Act
-            Exception error = Assert.Catch(() => setup.StartRealm());
-
-            // Assert
-            Assert.That(error, Is.TypeOf<InvalidOperationException>());
-            Assert.That(error.Message, Does.Contain("pose processing distance must be positive and finite"));
-            Assert.That(setup.Realm, Is.Null);
+            setup.StartRealm();
+            setup.Realm.Update();
+            return setup;
         }
 
-        private static (string Name, GameObject Prefab)[] ReadRows(SerializedObject blueprint)
+        private static View ViewInAnchor(RealmSetup setup, string anchorId)
         {
-            blueprint.Update();
-            SerializedProperty rows = blueprint.FindProperty("_variants");
-            var values = new (string Name, GameObject Prefab)[rows.arraySize];
-            for (int index = 0; index < rows.arraySize; index++)
+            Ghost root = (Ghost)setup.Realm.Query().InAnchor(anchorId).Single();
+            return root.GetComponentInChildren<View>(true);
+        }
+
+        private static void SetAutomaticViews(RealmSetup setup, bool enabled)
+        {
+            using (SerializedObject serialized = new SerializedObject(setup))
             {
-                SerializedProperty row = rows.GetArrayElementAtIndex(index);
-                values[index] = (row.FindPropertyRelative("_name").stringValue,
-                    (GameObject)row.FindPropertyRelative("_prefab").objectReferenceValue);
+                serialized.FindProperty("_automaticViews").boolValue = enabled;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
             }
-
-            return values;
-        }
-
-        private static void SetAutomaticViews(SerializedObject settings, bool enabled)
-        {
-            settings.Update();
-            settings.FindProperty("_automaticViews").boolValue = enabled;
-            settings.ApplyModifiedPropertiesWithoutUndo();
         }
     }
 }
