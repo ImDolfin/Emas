@@ -37,8 +37,10 @@ namespace Emas.Tests
         }
 
         /// <summary>Moving a geographic origin reprojects the target's tangent attitude and position.</summary>
-        [Test]
-        public void GeographicFollowing_ReprojectsCachedPoseWhenTheOriginMoves()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ReprojectsCachedPosition")]
+        [TestCase("ReprojectsTangentRotation")]
+        public void GeographicFollowing_ReprojectsCachedPoseWhenTheOriginMoves(string observation)
         {
             // Arrange. Use an Earth-centered target above the initial geographic origin.
             ReferenceFrame frame = new ReferenceFrame { Space = ReferenceSpace.Geographic, FollowRotation = false };
@@ -55,13 +57,24 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The new origin preserves the target's global position and tangent orientation.
-            AssertPosition(target.transform.position, new Vector3(-6378147, -6378137, 0), 1);
-            AssertRotation(target.transform.rotation, Quaternion.AngleAxis(90, Vector3.forward));
+            switch (observation)
+            {
+                case "ReprojectsCachedPosition":
+                    AssertPosition(target.transform.position, new Vector3(-6378147, -6378137, 0), 1);
+                    break;
+                case "ReprojectsTangentRotation":
+                    AssertRotation(target.transform.rotation, Quaternion.AngleAxis(90, Vector3.forward));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>An unusable position from a live geographic reference retains the last valid projection.</summary>
-        [Test]
-        public void GeographicFollowing_RetainsTheProjectionWhenTheReferencePositionBecomesUnusable()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ReferenceUnavailable")]
+        [TestCase("PlacementUsesHeldFrame")]
+        public void GeographicFollowing_RetainsTheProjectionWhenTheReferencePositionBecomesUnusable(string observation)
         {
             // Arrange. Resolve the reference at a different longitude from the target.
             TestGhost reference = _source.PublishEarthCenteredPosition("ego", new GeoPosition(0, 90, 0).ToEarthCentered());
@@ -83,13 +96,25 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
-            AssertPosition(target.transform.position, projected, 1);
+            switch (observation)
+            {
+                case "ReferenceUnavailable":
+                    Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
+                    break;
+                case "PlacementUsesHeldFrame":
+                    AssertPosition(target.transform.position, projected, 1);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Velocity, acceleration, and angular velocity each use their own geographic tangent origin.</summary>
-        [Test]
-        public void GeographicMotion_UsesEachChannelOrigin()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("VelocityUsesItsOrigin")]
+        [TestCase("AccelerationUsesItsOrigin")]
+        [TestCase("AngularVelocityUsesItsOrigin")]
+        public void GeographicMotion_UsesEachChannelOrigin(string observation)
         {
             // Arrange
             TestGhost ghost = _source.Publish("independent geographic traits");
@@ -112,9 +137,20 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(spatial.Velocity, Is.EqualTo(velocityOrigin.ToEarthCenteredVector(velocity)));
-            Assert.That(spatial.Acceleration, Is.EqualTo(accelerationOrigin.ToEarthCenteredVector(acceleration)));
-            Assert.That(spatial.AngularVelocity, Is.EqualTo(angularOrigin.ToEarthCenteredVector(angular)));
+            switch (observation)
+            {
+                case "VelocityUsesItsOrigin":
+                    Assert.That(spatial.Velocity, Is.EqualTo(velocityOrigin.ToEarthCenteredVector(velocity)));
+                    break;
+                case "AccelerationUsesItsOrigin":
+                    Assert.That(spatial.Acceleration, Is.EqualTo(accelerationOrigin.ToEarthCenteredVector(acceleration)));
+                    break;
+                case "AngularVelocityUsesItsOrigin":
+                    Assert.That(spatial.AngularVelocity, Is.EqualTo(angularOrigin.ToEarthCenteredVector(angular)));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Geographic position and motion setters reject invalid coordinates from serialized input.</summary>
@@ -139,8 +175,11 @@ namespace Emas.Tests
         /// <summary>
         /// Refreshing a bound WGS84 origin reprojects a cached target across Anchors without rediscovery.
         /// </summary>
-        [Test]
-        public void GeographicReaders_FollowAnotherAnchorAndRefreshWithoutRediscovery()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ProjectsFromNewOrigin")]
+        [TestCase("RetainsRawPosition")]
+        [TestCase("RetainsRoot")]
+        public void GeographicReaders_FollowAnotherAnchorAndRefreshWithoutRediscovery(string observation)
         {
             // Arrange. Configure a geographic reader on two separate Anchors and follow one of them.
             GameObject rootPrefab = new GameObject("geographic root");
@@ -190,9 +229,22 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. PROJ independently gives the east, up and north offset at the new origin.
-            AssertPosition(target.Root.transform.position, new Vector3(6.787977894133f, 4.999993968840f, 5.563909085825f));
-            Assert.That(target.Root.GetComponent<Spatial>().Position, Is.EqualTo(storedTarget));
-            Assert.That(target.Root, Is.SameAs(retainedRoot));
+            switch (observation)
+            {
+                case "ProjectsFromNewOrigin":
+                    AssertPosition(
+                        target.Root.transform.position,
+                        new Vector3(6.787977894133f, 4.999993968840f, 5.563909085825f));
+                    break;
+                case "RetainsRawPosition":
+                    Assert.That(target.Root.GetComponent<Spatial>().Position, Is.EqualTo(storedTarget));
+                    break;
+                case "RetainsRoot":
+                    Assert.That(target.Root, Is.SameAs(retainedRoot));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
 
             GC.KeepAlive(targetReading);
             GC.KeepAlive(referenceReading);
@@ -227,8 +279,10 @@ namespace Emas.Tests
         }
 
         /// <summary>Moving an Earth-centered observation leaves its world orientation intact.</summary>
-        [Test]
-        public void EarthCenteredAttitude_IsIndependentOfTheEntityPosition()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("RetainsAttitude")]
+        [TestCase("ProjectsWorldAttitude")]
+        public void EarthCenteredAttitude_IsIndependentOfTheEntityPosition(string observation)
         {
             // Arrange. Use a fixed geographic reference and an Earth-centered body attitude.
             ReferenceFrame frame = new ReferenceFrame
@@ -250,13 +304,24 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. Earth-centered attitude stays in the same world axes.
-            AssertRotation(spatial.Rotation, north);
-            AssertRotation(target.transform.rotation, Quaternion.identity);
+            switch (observation)
+            {
+                case "RetainsAttitude":
+                    AssertRotation(spatial.Rotation, north);
+                    break;
+                case "ProjectsWorldAttitude":
+                    AssertRotation(target.transform.rotation, Quaternion.identity);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>An Earth-centered followed attitude and a local geographic attitude share one composed frame.</summary>
-        [Test]
-        public void EarthCenteredReference_UsesItsWorldAttitudeForLocalTargets()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ReferenceAtIdentity")]
+        [TestCase("TargetUsesFollowedAttitude")]
+        public void EarthCenteredReference_UsesItsWorldAttitudeForLocalTargets(string observation)
         {
             // Arrange. Give the reference and target different attitude representations at the same location.
             GeoPosition origin = new GeoPosition(0, 90, 0);
@@ -277,8 +342,17 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The followed attitude cancels itself and rotates the local target in the same frame.
-            AssertRotation(reference.transform.rotation, Quaternion.identity);
-            AssertRotation(local.transform.rotation, Quaternion.AngleAxis(-90, Vector3.forward));
+            switch (observation)
+            {
+                case "ReferenceAtIdentity":
+                    AssertRotation(reference.transform.rotation, Quaternion.identity);
+                    break;
+                case "TargetUsesFollowedAttitude":
+                    AssertRotation(local.transform.rotation, Quaternion.AngleAxis(-90, Vector3.forward));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
     }
 }

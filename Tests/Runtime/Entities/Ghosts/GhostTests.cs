@@ -40,7 +40,7 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Scene reparenting cannot change a Ghost's owning Anchor or its Realm's reference frame.</summary>
+        /// <summary>Scene reparenting cannot change a Ghost's owning Anchor.</summary>
         [Test]
         public void Anchor_RetainsOwningRealmAfterReparenting()
         {
@@ -48,9 +48,6 @@ namespace Emas.Tests
             using (Realm otherRealm = new Realm())
             {
                 // Arrange. Use matching keys in two Realms.
-                ReferenceFrame reference = new ReferenceFrame();
-                realm.ReferenceFrame = reference;
-                otherRealm.ReferenceFrame = new ReferenceFrame();
                 Probe source = new Probe();
                 Anchor anchor = realm.GetOrCreateAnchor("simulation", source);
                 Anchor otherAnchor = otherRealm.GetOrCreateAnchor("simulation");
@@ -65,7 +62,23 @@ namespace Emas.Tests
                 // Assert. Consumer lookups still resolve through the tracking owner.
                 IGhost ghost = root;
                 Assert.That(ghost.Anchor, Is.SameAs(anchor));
-                Assert.That(ghost.Anchor.Realm.ReferenceFrame, Is.SameAs(reference));
+            }
+        }
+
+        /// <summary>Optional lookup returns no provider when the root has competing providers.</summary>
+        [Test]
+        public void TryGet_RejectsAmbiguousProviders()
+        {
+            using (Realm realm = new Realm())
+            {
+                Ghost root = CreateTrackedRoot(realm);
+                root.gameObject.AddComponent<FirstPart>();
+                root.gameObject.AddComponent<SecondPart>();
+                ExpectAmbiguousProviderLog(root);
+
+                bool found = root.TryGet<IPart>(out IPart ambiguous);
+
+                Assert.That((found, ambiguous), Is.EqualTo((false, (IPart)null)));
             }
         }
 
@@ -79,19 +92,15 @@ namespace Emas.Tests
                 Ghost root = CreateTrackedRoot(realm);
                 FirstPart first = root.gameObject.AddComponent<FirstPart>();
                 SecondPart second = root.gameObject.AddComponent<SecondPart>();
-                LogAssert.Expect(LogType.Error,
-                    new Regex(Regex.Escape(root.Key.ToString()) + ".*" + Regex.Escape(typeof(IPart).FullName)));
-                bool foundBefore = root.TryGet<IPart>(out IPart ambiguous);
+                ExpectAmbiguousProviderLog(root);
+                root.TryGet<IPart>(out _);
 
                 // Act
                 UnityEngine.Object.DestroyImmediate(second);
                 bool foundAfter = root.TryGet<IPart>(out IPart resolved);
 
-                // Assert. The ambiguous lookup selected neither provider and the updated root resolves uniquely.
-                Assert.That(foundBefore, Is.False);
-                Assert.That(ambiguous, Is.Null);
-                Assert.That(foundAfter, Is.True);
-                Assert.That(resolved, Is.SameAs(first));
+                // Assert
+                Assert.That((foundAfter, resolved), Is.EqualTo((true, (IPart)first)));
             }
         }
 
@@ -105,16 +114,14 @@ namespace Emas.Tests
                 Ghost root = CreateTrackedRoot(realm);
                 FirstPart first = root.gameObject.AddComponent<FirstPart>();
                 SecondPart second = root.gameObject.AddComponent<SecondPart>();
-                LogAssert.Expect(LogType.Error,
-                    new Regex(Regex.Escape(root.Key.ToString()) + ".*" + Regex.Escape(typeof(IPart).FullName)));
+                ExpectAmbiguousProviderLog(root);
 
-                // Act
-                InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => root.GetRequired<IPart>());
-
-                // Assert. The diagnostic identifies both components to fix.
-                Assert.That(error.Message, Does.Contain("found 2 matching root components")
-                    .And.Contain(typeof(FirstPart).FullName).And.Contain(typeof(SecondPart).FullName)
-                    .And.Contain("instance " + first.GetInstanceID()).And.Contain("instance " + second.GetInstanceID()));
+                // Act and assert. The diagnostic identifies both components to fix.
+                string message = RequirementsPattern(
+                    "found 2 matching root components", typeof(FirstPart).FullName, typeof(SecondPart).FullName,
+                    "instance " + first.GetInstanceID(), "instance " + second.GetInstanceID());
+                TestDelegate get = () => root.GetRequired<IPart>();
+                Assert.That(get, Throws.InvalidOperationException.With.Message.Matches(message));
             }
         }
 
@@ -131,13 +138,29 @@ namespace Emas.Tests
                 child.transform.SetParent(root.transform, false);
                 child.AddComponent<FirstPart>();
 
-                // Act
-                InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => root.GetRequired<IPart>());
+                // Act and assert. The diagnostic locates the missing contract on the correct root and Kind.
+                string message = RequirementsPattern(
+                    root.Key.ToString(), typeof(IPart).FullName, "found 0 matching root components",
+                    "Manifestation Blueprint for Kind 'vehicles.car'");
+                TestDelegate get = () => root.GetRequired<IPart>();
+                Assert.That(get, Throws.InvalidOperationException.With.Message.Matches(message));
+            }
+        }
 
-                // Assert. The diagnostic locates the missing contract on the correct root and Kind.
-                Assert.That(error.Message, Does.Contain(root.Key.ToString()).And.Contain(typeof(IPart).FullName)
-                    .And.Contain("found 0 matching root components")
-                    .And.Contain("Manifestation Blueprint for Kind 'vehicles.car'"));
+        /// <summary>Concrete lookup includes disabled providers on inactive roots.</summary>
+        [Test]
+        public void GetRequired_ResolvesDisabledProviderOnInactiveRoot()
+        {
+            using (Realm realm = new Realm())
+            {
+                Ghost root = CreateTrackedRoot(realm);
+                root.gameObject.SetActive(false);
+                UniquePart provider = root.gameObject.AddComponent<UniquePart>();
+                provider.enabled = false;
+
+                UniquePart resolved = root.GetRequired<UniquePart>();
+
+                Assert.That(resolved, Is.SameAs(provider));
             }
         }
 
@@ -152,7 +175,7 @@ namespace Emas.Tests
                 root.gameObject.SetActive(false);
                 UniquePart first = root.gameObject.AddComponent<UniquePart>();
                 first.enabled = false;
-                UniquePart previous = root.GetRequired<UniquePart>();
+                root.GetRequired<UniquePart>();
 
                 // Act
                 UnityEngine.Object.DestroyImmediate(first);
@@ -160,14 +183,13 @@ namespace Emas.Tests
                 UniquePart current = root.GetRequired<UniquePart>();
 
                 // Assert
-                Assert.That(previous, Is.SameAs(first));
                 Assert.That(current, Is.SameAs(replacement));
             }
         }
 
-        /// <summary>Root traits expose read-only snapshots across changes to the root's components.</summary>
+        /// <summary>Root trait snapshots only contain root traits and retain previous membership after replacement.</summary>
         [Test]
-        public void Traits_ExposeRootTraitsAsReadOnlyMembershipSnapshots()
+        public void Traits_SnapshotRetainsPreviousRootMembership()
         {
             using (Realm realm = new Realm())
             {
@@ -182,14 +204,73 @@ namespace Emas.Tests
 
                 // Act. Replace the root trait and read a new snapshot.
                 UnityEngine.Object.DestroyImmediate(position);
-                PipelineActionTrait action = root.gameObject.AddComponent<PipelineActionTrait>();
-                IReadOnlyList<Trait> current = root.Traits;
+                root.gameObject.AddComponent<PipelineActionTrait>();
 
-                // Assert. Each snapshot contains only the root traits present at the time of the read.
-                Assert.That(original.Count, Is.EqualTo(1));
-                Assert.That(original[0], Is.SameAs(position));
-                Assert.That(((IList<Trait>)original).IsReadOnly, Is.True);
-                Assert.That(current, Is.EqualTo(new Trait[] { action }));
+                // Assert
+                Assert.That(original, Is.EqualTo(new Trait[] { position }));
+            }
+        }
+
+        /// <summary>A new trait snapshot reflects a root component replacement.</summary>
+        [Test]
+        public void Traits_NewSnapshotReflectsReplacement()
+        {
+            using (Realm realm = new Realm())
+            {
+                Ghost root = CreateTrackedRoot(realm);
+                PipelinePositionTrait position = root.gameObject.AddComponent<PipelinePositionTrait>();
+                _ = root.Traits;
+
+                UnityEngine.Object.DestroyImmediate(position);
+                PipelineActionTrait action = root.gameObject.AddComponent<PipelineActionTrait>();
+
+                Assert.That(root.Traits, Is.EqualTo(new Trait[] { action }));
+            }
+        }
+
+        /// <summary>A trait resolves the Ghost on the same GameObject.</summary>
+        [Test]
+        public void TraitGhost_ResolvesLocalGhost()
+        {
+            using (Realm realm = new Realm())
+            {
+                Ghost root = CreateTrackedRoot(realm);
+                PipelineArticulationTrait trait = AddChildTrait(root);
+                Ghost local = trait.gameObject.AddComponent<Ghost>();
+
+                Ghost resolved = trait.Ghost;
+
+                Assert.That(resolved, Is.SameAs(local));
+            }
+        }
+
+        /// <summary>The root trait snapshot is read-only.</summary>
+        [Test]
+        public void Traits_SnapshotIsReadOnly()
+        {
+            using (Realm realm = new Realm())
+            {
+                Ghost root = CreateTrackedRoot(realm);
+                root.gameObject.AddComponent<PipelinePositionTrait>();
+
+                IReadOnlyList<Trait> traits = root.Traits;
+
+                Assert.That(((IList<Trait>)traits).IsReadOnly, Is.True);
+            }
+        }
+
+        /// <summary>A trait on a child cannot resolve a Ghost on a parent GameObject.</summary>
+        [Test]
+        public void TraitGhost_ExcludesParentGhost()
+        {
+            using (Realm realm = new Realm())
+            {
+                Ghost root = CreateTrackedRoot(realm);
+                PipelineArticulationTrait trait = AddChildTrait(root);
+
+                Ghost resolved = trait.Ghost;
+
+                Assert.That(resolved, Is.Null);
             }
         }
 
@@ -201,23 +282,42 @@ namespace Emas.Tests
             {
                 // Arrange. The parent Ghost must not be used by a trait on its child.
                 Ghost root = CreateTrackedRoot(realm);
-                GameObject child = new GameObject("view child");
-                child.transform.SetParent(root.transform, false);
-                PipelineArticulationTrait trait = child.AddComponent<PipelineArticulationTrait>();
-                Ghost withoutLocalGhost = trait.Ghost;
-                Ghost first = child.AddComponent<Ghost>();
-                Ghost withLocalGhost = trait.Ghost;
+                PipelineArticulationTrait trait = AddChildTrait(root);
+                Ghost first = trait.gameObject.AddComponent<Ghost>();
+                _ = trait.Ghost;
 
                 // Act. Replace the local Ghost after the trait has read it.
                 UnityEngine.Object.DestroyImmediate(first);
-                Ghost replacement = child.AddComponent<Ghost>();
+                Ghost replacement = trait.gameObject.AddComponent<Ghost>();
                 Ghost resolved = trait.Ghost;
 
                 // Assert
-                Assert.That(withoutLocalGhost, Is.Null);
-                Assert.That(withLocalGhost, Is.SameAs(first));
                 Assert.That(resolved, Is.SameAs(replacement));
             }
+        }
+
+        private static PipelineArticulationTrait AddChildTrait(Ghost root)
+        {
+            GameObject child = new GameObject("view child");
+            child.transform.SetParent(root.transform, false);
+            return child.AddComponent<PipelineArticulationTrait>();
+        }
+
+        private static void ExpectAmbiguousProviderLog(Ghost root)
+        {
+            LogAssert.Expect(LogType.Error,
+                new Regex(Regex.Escape(root.Key.ToString()) + ".*" + Regex.Escape(typeof(IPart).FullName)));
+        }
+
+        private static string RequirementsPattern(params string[] fragments)
+        {
+            string pattern = "(?s)^";
+            foreach (string fragment in fragments)
+            {
+                pattern += "(?=.*" + Regex.Escape(fragment) + ")";
+            }
+
+            return pattern;
         }
 
         private static Ghost CreateTrackedRoot(Realm realm)

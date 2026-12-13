@@ -9,10 +9,10 @@ namespace Emas.Tests
     public sealed class Double3Tests
     {
         /// <summary>
-        /// Nearby arithmetic and distance retain fractional differences at large origins without float conversion.
+        /// Subtraction preserves fractional differences at large origins.
         /// </summary>
         [Test]
-        public void NearbyArithmetic_PreservesFractionalOffsetsAtLargeCoordinates()
+        public void Subtraction_PreservesFractionalOffsetsAtLargeCoordinates()
         {
             // Arrange. The points are close together despite their large absolute coordinates.
             Double3 origin = new Double3(1e12 + 0.125d, -1e12 + 0.25d, 1e12 + 0.5d);
@@ -20,73 +20,121 @@ namespace Emas.Tests
 
             // Act
             Double3 offset = position - origin;
-            Double3 reconstructed = origin + offset;
-            double nearbyDistance = Double3.Distance(origin, origin + new Double3(3d, 4d, 0d));
-            double samePointDistance = Double3.Distance(origin, origin);
 
-            // Assert. Arithmetic preserves the local offsets and the original position.
-            Assert.That(offset.X, Is.EqualTo(20.25d));
-            Assert.That(offset.Y, Is.EqualTo(4.25d));
-            Assert.That(offset.Z, Is.EqualTo(-0.75d));
+            // Assert
+            Assert.That(offset, Is.EqualTo(new Double3(20.25d, 4.25d, -0.75d)));
+        }
+
+        /// <summary>Addition preserves a fractional offset at a large origin.</summary>
+        [Test]
+        public void Addition_PreservesFractionalOffsetsAtLargeCoordinates()
+        {
+            Double3 origin = new Double3(1e12 + 0.125d, -1e12 + 0.25d, 1e12 + 0.5d);
+            Double3 offset = new Double3(20.25d, 4.25d, -0.75d);
+            Double3 position = new Double3(1e12 + 20.375d, -1e12 + 4.5d, 1e12 - 0.25d);
+
+            Double3 reconstructed = origin + offset;
+
             Assert.That(reconstructed, Is.EqualTo(position));
-            Assert.That(nearbyDistance, Is.EqualTo(5d));
-            Assert.That(samePointDistance, Is.Zero);
+        }
+
+        /// <summary>Distance measures local offsets at a large origin.</summary>
+        /// <param name="x">The offset along the first axis.</param>
+        /// <param name="y">The offset along the second axis.</param>
+        /// <param name="expected">The expected distance.</param>
+        [TestCase(3d, 4d, 5d, TestName = "Distance_MeasuresNearbyPointsAtLargeCoordinates")]
+        [TestCase(0d, 0d, 0d, TestName = "Distance_IsZeroForIdenticalPoints")]
+        public void Distance_MeasuresLocalOffsets(double x, double y, double expected)
+        {
+            Double3 origin = new Double3(1e12 + 0.125d, -1e12 + 0.25d, 1e12 + 0.5d);
+            Double3 position = origin + new Double3(x, y, 0d);
+
+            double distance = Double3.Distance(origin, position);
+
+            Assert.That(distance, Is.EqualTo(expected));
         }
 
         /// <summary>Representable extreme coordinates retain their values.</summary>
-        [Test]
-        public void Coordinates_PreserveFiniteExtremes()
+        /// <param name="value">The finite coordinate to store.</param>
+        [TestCase(double.MinValue, TestName = "Constructor_PreservesMinimumFiniteCoordinate")]
+        [TestCase(double.Epsilon, TestName = "Constructor_PreservesSubnormalCoordinate")]
+        public void Constructor_PreservesFiniteExtremes(double value)
         {
-            // Arrange. Include a subnormal value and signed zero.
-            double smallest = double.Epsilon;
+            Double3 point = new Double3(value, value, value);
 
-            // Act
-            Double3 finiteLimits = new Double3(double.MinValue, smallest, -0d);
-
-            // Assert. Finite extremes and signed zero do not get normalized away.
-            Assert.That(finiteLimits.X, Is.EqualTo(double.MinValue));
-            Assert.That(finiteLimits.Y, Is.EqualTo(double.Epsilon));
-            Assert.That(BitConverter.DoubleToInt64Bits(finiteLimits.Z), Is.EqualTo(long.MinValue));
-
+            Assert.That(new[] { point.X, point.Y, point.Z }, Is.All.EqualTo(value));
         }
 
-        /// <summary>Invalid input or an arithmetic overflow cannot create a nonfinite point.</summary>
+        /// <summary>Signed zero keeps its sign bit.</summary>
         [Test]
-        public void Coordinates_RejectNonfiniteValuesAndArithmeticOverflow()
+        public void Constructor_PreservesSignedZero()
         {
-            // Arrange. Use a valid operand whose calculated result is unrepresentable.
+            Double3 point = new Double3(0d, 0d, -0d);
+
+            Assert.That(BitConverter.DoubleToInt64Bits(point.Z), Is.EqualTo(long.MinValue));
+        }
+
+        /// <summary>A point cannot contain any nonfinite coordinate.</summary>
+        /// <param name="x">The first proposed coordinate.</param>
+        /// <param name="y">The second proposed coordinate.</param>
+        /// <param name="z">The third proposed coordinate.</param>
+        [TestCase(double.NaN, 0d, 0d, TestName = "Constructor_RejectsNaNCoordinate")]
+        [TestCase(0d, double.PositiveInfinity, 0d, TestName = "Constructor_RejectsPositiveInfinityCoordinate")]
+        [TestCase(0d, 0d, double.NegativeInfinity, TestName = "Constructor_RejectsNegativeInfinityCoordinate")]
+        public void Constructor_RejectsNonfiniteCoordinates(double x, double y, double z)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(x, y, z));
+        }
+
+        /// <summary>Addition rejects an unrepresentable result.</summary>
+        [Test]
+        public void Addition_RejectsOverflow()
+        {
             Double3 largest = new Double3(double.MaxValue, 0d, 0d);
 
-            // Act and assert
-            Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(double.NaN, 0d, 0d));
-            Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(0d, double.PositiveInfinity, 0d));
-            Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(0d, 0d, double.NegativeInfinity));
             Assert.Throws<ArgumentOutOfRangeException>(() => { _ = largest + largest; });
-            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = largest * 2d; });
-            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = default(Double3) * double.NaN; });
+        }
+
+        /// <summary>Scalar multiplication rejects a nonfinite result.</summary>
+        /// <param name="x">The first coordinate to scale.</param>
+        /// <param name="scale">The scalar multiplier.</param>
+        [TestCase(double.MaxValue, 2d, TestName = "Multiplication_RejectsOverflow")]
+        [TestCase(0d, double.NaN, TestName = "Multiplication_RejectsNaNScale")]
+        public void Multiplication_RejectsNonfiniteResults(double x, double scale)
+        {
+            Double3 point = new Double3(x, 0d, 0d);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = point * scale; });
         }
 
         /// <summary>
         /// Distance avoids overflow or underflow from squaring large or small representable offsets.
         /// </summary>
-        [Test]
-        public void Distance_HandlesVeryLargeAndVerySmallOffsets()
+        /// <param name="x">The first offset component.</param>
+        /// <param name="y">The second offset component.</param>
+        /// <param name="expected">The expected distance.</param>
+        /// <param name="tolerance">The allowable absolute error.</param>
+        [TestCase(3e200, 4e200, 5e200, 1e185, TestName = "Distance_HandlesLargeOffsetsWithoutIntermediateOverflow")]
+        [TestCase(3e-200, 4e-200, 5e-200, 1e-215, TestName = "Distance_HandlesSmallOffsetsWithoutIntermediateUnderflow")]
+        public void Distance_HandlesExtremeRepresentableOffsets(double x, double y, double expected, double tolerance)
         {
-            // Arrange. Squaring these component offsets would overflow or underflow.
-            Double3 largeOffset = new Double3(3e200, 4e200, 0d);
-            Double3 smallOffset = new Double3(3e-200, 4e-200, 0d);
+            Double3 offset = new Double3(x, y, 0d);
+
+            double distance = Double3.Distance(default, offset);
+
+            Assert.That(distance, Is.EqualTo(expected).Within(tolerance));
+        }
+
+        /// <summary>An unrepresentable distance is positive infinity.</summary>
+        [Test]
+        public void Distance_ReturnsInfinityForUnrepresentableResult()
+        {
             Double3 farRight = new Double3(double.MaxValue, 0d, 0d);
             Double3 farLeft = new Double3(-double.MaxValue, 0d, 0d);
 
-            // Act
-            double largeDistance = Double3.Distance(default, largeOffset);
-            double smallDistance = Double3.Distance(default, smallOffset);
-            double unrepresentableDistance = Double3.Distance(farRight, farLeft);
+            double distance = Double3.Distance(farRight, farLeft);
 
-            // Assert. Infinity is only expected when the final distance cannot be represented.
-            Assert.That(largeDistance, Is.EqualTo(5e200).Within(1e185));
-            Assert.That(smallDistance, Is.EqualTo(5e-200).Within(1e-215));
-            Assert.That(unrepresentableDistance, Is.EqualTo(double.PositiveInfinity));
+            Assert.That(distance, Is.EqualTo(double.PositiveInfinity));
         }
 
     }

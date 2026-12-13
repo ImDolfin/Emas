@@ -9,9 +9,14 @@ namespace Emas.Tests
     {
         /// <summary>The first position fulfills a view request made while only rotation was available.</summary>
         /// <param name="useReference">Whether placement uses a manual reference.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void MissingFirstPosition_DefersRequestedViewUntilPositionArrives(bool useReference)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(false, "ViewWaitsForPosition")]
+        [TestCase(true, "ViewWaitsForPosition")]
+        [TestCase(false, "RequestManifestsView")]
+        [TestCase(true, "RequestManifestsView")]
+        [TestCase(false, "ViewUsesFirstPosition")]
+        [TestCase(true, "ViewUsesFirstPosition")]
+        public void MissingFirstPosition_DefersRequestedViewUntilPositionArrives(bool useReference, string observation)
         {
             // Arrange. Request a view before the source publishes position.
             RegisterView();
@@ -30,14 +35,29 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The original request gets a view only after the root has a position.
-            Assert.That(beforePosition, Is.Null);
-            Assert.That(ActiveView(ghost), Is.Not.Null);
-            AssertPosition(ghost.transform.position, expectedPosition);
+            switch (observation)
+            {
+                case "ViewWaitsForPosition":
+                    Assert.That(beforePosition, Is.Null);
+                    break;
+                case "RequestManifestsView":
+                    Assert.That(ActiveView(ghost), Is.Not.Null);
+                    break;
+                case "ViewUsesFirstPosition":
+                    AssertPosition(ghost.transform.position, expectedPosition);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Crossing the exact visibility boundary removes the view without changing query membership.</summary>
-        [Test]
-        public void RangeExit_HidesBoundaryViewWithoutChangingMembership()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ViewExistsAtBoundary")]
+        [TestCase("HidesViewAfterExit")]
+        [TestCase("GhostRemainsAvailable")]
+        [TestCase("NoDeparture")]
+        public void RangeExit_HidesBoundaryViewWithoutChangingMembership(string observation)
         {
             // Arrange. Start exactly on the inclusive range boundary.
             RegisterView();
@@ -53,10 +73,23 @@ namespace Emas.Tests
                 _realm.Update();
 
                 // Assert. The crossing affects presentation only.
-                Assert.That(hadViewAtBoundary, Is.True);
-                Assert.That(ActiveView(ghost), Is.Null);
-                Assert.That(ghost.IsAvailable, Is.True);
-                Assert.That(departures, Is.Zero);
+                switch (observation)
+                {
+                    case "ViewExistsAtBoundary":
+                        Assert.That(hadViewAtBoundary, Is.True);
+                        break;
+                    case "HidesViewAfterExit":
+                        Assert.That(ActiveView(ghost), Is.Null);
+                        break;
+                    case "GhostRemainsAvailable":
+                        Assert.That(ghost.IsAvailable, Is.True);
+                        break;
+                    case "NoDeparture":
+                        Assert.That(departures, Is.Zero);
+                        break;
+                    default:
+                        throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+                }
             }
         }
 
@@ -90,9 +123,12 @@ namespace Emas.Tests
 
         /// <summary>An out-of-range observation cannot replace a finite Unity transform.</summary>
         /// <param name="useReference">Whether to evaluate the observation through a manual reference.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void FarEntity_RetainsFiniteTransform(bool useReference)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(false, "RetainsFiniteTransform")]
+        [TestCase(true, "RetainsFiniteTransform")]
+        [TestCase(false, "MarksOutOfRange")]
+        [TestCase(true, "MarksOutOfRange")]
+        public void FarEntity_RetainsFiniteTransform(bool useReference, string observation)
         {
             // Arrange
             if (useReference)
@@ -108,13 +144,24 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertPosition(ghost.transform.position, retainedPosition);
-            Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.False);
+            switch (observation)
+            {
+                case "RetainsFiniteTransform":
+                    AssertPosition(ghost.transform.position, retainedPosition);
+                    break;
+                case "MarksOutOfRange":
+                    Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.False);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Recentering makes a previously unrepresentable source position valid in Unity.</summary>
-        [Test]
-        public void FarEntity_ReprojectsStoredPositionWhenTheReferenceRecenters()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("BackInRange")]
+        [TestCase("ReprojectsStoredPosition")]
+        public void FarEntity_ReprojectsStoredPositionWhenTheReferenceRecenters(string observation)
         {
             // Arrange. Accept a position that cannot be represented in Unity's current frame.
             TestGhost ghost = _source.PublishPosition("remote", new Double3(1e100, 0, 0));
@@ -125,16 +172,32 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
-            AssertPosition(ghost.transform.position, Vector3.zero);
+            switch (observation)
+            {
+                case "BackInRange":
+                    Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
+                    break;
+                case "ReprojectsStoredPosition":
+                    AssertPosition(ghost.transform.position, Vector3.zero);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Root and view activation observe the final reference after all sources have published.
         /// </summary>
-        [Test]
-        public void Projection_PrecedesRootAndViewActivationAcrossSources()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("RootEnabledOnce")]
+        [TestCase("RootEnableSeesProjectedPosition")]
+        [TestCase("ViewManifests")]
+        [TestCase("ViewEnabledOnce")]
+        [TestCase("ViewEnableSeesProjectedPosition")]
+        public void Projection_PrecedesRootAndViewActivationAcrossSources(string observation)
         {
+            bool checkedObservation = false;
+
             // Arrange. Record the position observed by the root and view activation callbacks.
             RegisterView(true);
             TestSource referenceSource = new TestSource();
@@ -158,18 +221,47 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. Both callbacks see the already-projected world position.
-            Assert.That(rootProbe.EnableCount, Is.EqualTo(1));
-            AssertPosition(rootProbe.PositionOnEnable, new Vector3(0, 0, 20));
+            switch (observation)
+            {
+                case "RootEnabledOnce":
+                    checkedObservation = true;
+                    Assert.That(rootProbe.EnableCount, Is.EqualTo(1));
+                    break;
+                case "RootEnableSeesProjectedPosition":
+                    checkedObservation = true;
+                    AssertPosition(rootProbe.PositionOnEnable, new Vector3(0, 0, 20));
+                    break;
+            }
             View view = ActiveView(remote);
-            Assert.That(view, Is.Not.Null);
+            if (observation == "ViewManifests")
+            {
+                checkedObservation = true;
+                Assert.That(view, Is.Not.Null);
+            }
             EnableProbe viewProbe = view.GetComponent<EnableProbe>();
-            Assert.That(viewProbe.EnableCount, Is.EqualTo(1));
-            AssertPosition(viewProbe.PositionOnEnable, new Vector3(0, 0, 20));
+            switch (observation)
+            {
+                case "ViewEnabledOnce":
+                    checkedObservation = true;
+                    Assert.That(viewProbe.EnableCount, Is.EqualTo(1));
+                    break;
+                case "ViewEnableSeesProjectedPosition":
+                    checkedObservation = true;
+                    AssertPosition(viewProbe.PositionOnEnable, new Vector3(0, 0, 20));
+                    break;
+            }
+
+            if (!checkedObservation)
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Range suppression includes geometry added to inactive children while the Ghost is out of range.</summary>
-        [Test]
-        public void RangeSuppression_HidesGeometryAddedWhileOutOfRange()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("RendererHidden")]
+        [TestCase("ColliderDisabled")]
+        public void RangeSuppression_HidesGeometryAddedWhileOutOfRange(string observation)
         {
             // Arrange. Add geometry after the root has already crossed the visibility limit.
             TestGhost ghost = CreateDistantGhost();
@@ -184,17 +276,39 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(renderer.enabled, Is.False);
-            Assert.That(collider.enabled, Is.False);
+            switch (observation)
+            {
+                case "RendererHidden":
+                    Assert.That(renderer.enabled, Is.False);
+                    break;
+                case "ColliderDisabled":
+                    Assert.That(collider.enabled, Is.False);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Releasing range suppression restores only the geometry that Spatial hid.</summary>
         /// <param name="release">The range or Spatial lifecycle transition that releases suppression.</param>
-        [TestCase("return")]
-        [TestCase("clear reference")]
-        [TestCase("disable")]
-        [TestCase("destroy")]
-        public void RangeSuppression_RestoresOriginalRendererAndColliderStates(string release)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("return", "RestoresRenderer")]
+        [TestCase("return", "RestoresCollider")]
+        [TestCase("clear reference", "RestoresRenderer")]
+        [TestCase("clear reference", "RestoresCollider")]
+        [TestCase("disable", "RestoresRenderer")]
+        [TestCase("disable", "RestoresCollider")]
+        [TestCase("destroy", "RestoresRenderer")]
+        [TestCase("destroy", "RestoresCollider")]
+        [TestCase("return", "KeepsRendererDisabled")]
+        [TestCase("return", "KeepsColliderDisabled")]
+        [TestCase("clear reference", "KeepsRendererDisabled")]
+        [TestCase("clear reference", "KeepsColliderDisabled")]
+        [TestCase("disable", "KeepsRendererDisabled")]
+        [TestCase("disable", "KeepsColliderDisabled")]
+        [TestCase("destroy", "KeepsRendererDisabled")]
+        [TestCase("destroy", "KeepsColliderDisabled")]
+        public void RangeSuppression_RestoresOriginalRendererAndColliderStates(string release, string observation)
         {
             // Arrange. Give Spatial both enabled and user-disabled geometry to manage.
             TestGhost ghost = CreateDistantGhost();
@@ -208,7 +322,6 @@ namespace Emas.Tests
             disabledRenderer.enabled = false;
             disabledCollider.enabled = false;
             _realm.Update();
-            bool wasSuppressed = !renderer.enabled && !collider.enabled;
             Spatial spatial = ghost.GetRequired<Spatial>();
 
             // Act. Exercise the transition that releases owned renderer and collider states.
@@ -231,9 +344,23 @@ namespace Emas.Tests
             }
 
             // Assert
-            Assert.That(wasSuppressed, Is.True);
-            Assert.That(renderer.enabled && collider.enabled, Is.True);
-            Assert.That(disabledRenderer.enabled || disabledCollider.enabled, Is.False);
+            switch (observation)
+            {
+                case "RestoresRenderer":
+                    Assert.That(renderer.enabled, Is.True);
+                    break;
+                case "RestoresCollider":
+                    Assert.That(collider.enabled, Is.True);
+                    break;
+                case "KeepsRendererDisabled":
+                    Assert.That(disabledRenderer.enabled, Is.False);
+                    break;
+                case "KeepsColliderDisabled":
+                    Assert.That(disabledCollider.enabled, Is.False);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         private TestGhost CreateDistantGhost()

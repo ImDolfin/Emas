@@ -74,8 +74,14 @@ namespace Emas.Tests
         /// <summary>
         /// Ordered custom filters feed independent fitting histories to prediction without changing SDK inputs.
         /// </summary>
-        [Test]
-        public void Filters_ChainInOrderAndFeedSeparateHistoriesToPrediction()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("FirstFilterChainHistory")]
+        [TestCase("SecondFilterChainHistory")]
+        [TestCase("PredictionUsesFilteredVelocity")]
+        [TestCase("PredictionUsesFilteredPosition")]
+        [TestCase("PreservesRawPosition")]
+        [TestCase("PreservesRawPositionTime")]
+        public void Filters_ChainInOrderAndFeedSeparateHistoriesToPrediction(string observation)
         {
             // Arrange
             Spatial first = Create("offset then scale", out Probe firstModel);
@@ -95,19 +101,44 @@ namespace Emas.Tests
             }
 
             // Assert. Compare each root's filtered history and raw input.
-            Assert.That(firstModel.HistoryPosition.X, Is.EqualTo(222));
-            Assert.That(secondModel.HistoryPosition.X, Is.EqualTo(122));
-            Assert.That(firstModel.Result.Velocity.X, Is.EqualTo(2).Within(0.0001d));
-            Assert.That(firstModel.Result.Position.X, Is.EqualTo(222 + 2 * firstModel.Request.PositionSeconds).Within(0.0001d));
-            Assert.That(first.Position.X, Is.EqualTo(11));
-            Assert.That(first.PositionTime, Is.EqualTo(new Timestamp(1001, 0)));
+            switch (observation)
+            {
+                case "FirstFilterChainHistory":
+                    Assert.That(firstModel.HistoryPosition.X, Is.EqualTo(222));
+                    break;
+                case "SecondFilterChainHistory":
+                    Assert.That(secondModel.HistoryPosition.X, Is.EqualTo(122));
+                    break;
+                case "PredictionUsesFilteredVelocity":
+                    Assert.That(firstModel.Result.Velocity.X, Is.EqualTo(2).Within(0.0001d));
+                    break;
+                case "PredictionUsesFilteredPosition":
+                    Assert.That(
+                        firstModel.Result.Position.X,
+                        Is.EqualTo(222 + 2 * firstModel.Request.PositionSeconds).Within(0.0001d));
+                    break;
+                case "PreservesRawPosition":
+                    Assert.That(first.Position.X, Is.EqualTo(11));
+                    break;
+                case "PreservesRawPositionTime":
+                    Assert.That(first.PositionTime, Is.EqualTo(new Timestamp(1001, 0)));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Complete packets, queued batches and SDK writes from filter callbacks retain observation order.
         /// Held input still advances filters.</summary>
-        [Test]
-        public void Filters_ReplayPacketsPublishedDuringProcessingWithoutDroppingChannels()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ReplaysFullBurst")]
+        [TestCase("PreservesCompletePackets")]
+        [TestCase("RefreshUsesLastTimestamp")]
+        [TestCase("NoSourceError")]
+        public void Filters_ReplayPacketsPublishedDuringProcessingWithoutDroppingChannels(string observation)
         {
+            bool checkedObservation = false;
+
             // Arrange
             Spatial spatial = Create("coherent packets", out _);
             Capture capture = spatial.gameObject.AddComponent<Capture>();
@@ -132,17 +163,43 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
-            Assert.That(capture.Times.Count, Is.EqualTo(9));
-            AssertCompletePackets(capture, 8);
-            Assert.That(capture.Times[8], Is.EqualTo(capture.Times[7]));
-            Assert.That(Source.LastError, Is.Null);
+            if (observation == "ReplaysFullBurst")
+            {
+                checkedObservation = true;
+                Assert.That(capture.Times.Count, Is.EqualTo(9));
+            }
+            switch (observation)
+            {
+                case "PreservesCompletePackets":
+                    checkedObservation = true;
+                    AssertCompletePackets(capture, 8);
+                    break;
+                case "RefreshUsesLastTimestamp":
+                    checkedObservation = true;
+                    Assert.That(capture.Times[8], Is.EqualTo(capture.Times[7]));
+                    break;
+                case "NoSourceError":
+                    checkedObservation = true;
+                    Assert.That(Source.LastError, Is.Null);
+                    break;
+            }
+
+            if (!checkedObservation)
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Live processing observes filters and prediction components added, disabled or replaced after earlier projections.
         /// </summary>
-        [Test]
-        public void ProcessingComponents_ObserveLateAdditionDisablingAndReplacement()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("FiltersFollowEnablement")]
+        [TestCase("PredictionFollowsEnablement")]
+        [TestCase("ReplacementRunsOnce")]
+        [TestCase("ReplacementUsesFilteredEstimate")]
+        [TestCase("RawPositionUnchanged")]
+        public void ProcessingComponents_ObserveLateAdditionDisablingAndReplacement(string observation)
         {
             // Arrange
             Spatial spatial = Source.Publish("live processing").gameObject.AddComponent<Spatial>();
@@ -188,13 +245,28 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
-            Assert.That(new[] { callsWhenAdded, callsWhenDisabled, callsWhenReplaced }, Is.EqualTo(new[] { 1, 1, 1 }));
-            Assert.That(
-                new[] { predictionCallsWhenAdded, predictionCallsWhenDisabled, predictionCallsWhenEnabled, first.Calls },
-                Is.EqualTo(new[] { 1, 1, 2, 2 }));
-            Assert.That(replacement.Calls, Is.EqualTo(1));
-            Assert.That(replacement.Request.PositionContext.Position.Value.X, Is.EqualTo(101));
-            Assert.That(spatial.Position.X, Is.EqualTo(1));
+            switch (observation)
+            {
+                case "FiltersFollowEnablement":
+                    Assert.That(new[] { callsWhenAdded, callsWhenDisabled, callsWhenReplaced }, Is.EqualTo(new[] { 1, 1, 1 }));
+                    break;
+                case "PredictionFollowsEnablement":
+                    Assert.That(
+                        new[] { predictionCallsWhenAdded, predictionCallsWhenDisabled, predictionCallsWhenEnabled, first.Calls },
+                        Is.EqualTo(new[] { 1, 1, 2, 2 }));
+                    break;
+                case "ReplacementRunsOnce":
+                    Assert.That(replacement.Calls, Is.EqualTo(1));
+                    break;
+                case "ReplacementUsesFilteredEstimate":
+                    Assert.That(replacement.Request.PositionContext.Position.Value.X, Is.EqualTo(101));
+                    break;
+                case "RawPositionUnchanged":
+                    Assert.That(spatial.Position.X, Is.EqualTo(1));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
@@ -202,9 +274,20 @@ namespace Emas.Tests
         /// world motion.
         /// </summary>
         /// <param name="sourceRotation">Whether to use source quaternions with NED axes instead of geographic attitudes.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void Filters_AngularFrameChangesExcludeFutureRates(bool sourceRotation)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(false, "BodyRateKeepsOwnFrame")]
+        [TestCase(true, "BodyRateKeepsOwnFrame")]
+        [TestCase(false, "AttitudeObservationTime")]
+        [TestCase(true, "AttitudeObservationTime")]
+        [TestCase(false, "LatestRateTime")]
+        [TestCase(true, "LatestRateTime")]
+        [TestCase(false, "EstimatesRateBeforeFutureSample")]
+        [TestCase(true, "EstimatesRateBeforeFutureSample")]
+        [TestCase(false, "FreshRateUsesWorldFrame")]
+        [TestCase(true, "FreshRateUsesWorldFrame")]
+        [TestCase(false, "PredictionUsesFilterWorldAxes")]
+        [TestCase(true, "PredictionUsesFilterWorldAxes")]
+        public void Filters_AngularFrameChangesExcludeFutureRates(bool sourceRotation, string observation)
         {
             // Arrange
             GeoPosition origin = new GeoPosition(52, 13, 1000);
@@ -265,14 +348,31 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
-            Assert.That(filter.SawRelabeledBodyRate, Is.False);
-            Assert.That(beforeWorldRate.ObservationTime, Is.EqualTo(attitudeTime));
-            Assert.That(beforeWorldRate.LatestAngularVelocityTime, Is.EqualTo(worldTime));
-            Assert.That(beforeWorldRate.AngularVelocityIsEstimated, Is.True,
-                "The future-only zero world rate must not override motion at the older attitude.");
-            Assert.That(model.Request.RotationContext.AngularVelocityIsWorld, Is.True);
-            Assert.That(Double3.Distance(model.Result.AngularVelocity, angular.Rate), Is.LessThan(0.00001d),
-                "Filter motion and prediction must use the same quaternion world axes, including mirrored source axes.");
+            switch (observation)
+            {
+                case "BodyRateKeepsOwnFrame":
+                    Assert.That(filter.SawRelabeledBodyRate, Is.False);
+                    break;
+                case "AttitudeObservationTime":
+                    Assert.That(beforeWorldRate.ObservationTime, Is.EqualTo(attitudeTime));
+                    break;
+                case "LatestRateTime":
+                    Assert.That(beforeWorldRate.LatestAngularVelocityTime, Is.EqualTo(worldTime));
+                    break;
+                case "EstimatesRateBeforeFutureSample":
+                    Assert.That(beforeWorldRate.AngularVelocityIsEstimated, Is.True,
+                        "The future-only zero world rate must not override motion at the older attitude.");
+                    break;
+                case "FreshRateUsesWorldFrame":
+                    Assert.That(model.Request.RotationContext.AngularVelocityIsWorld, Is.True);
+                    break;
+                case "PredictionUsesFilterWorldAxes":
+                    Assert.That(Double3.Distance(model.Result.AngularVelocity, angular.Rate), Is.LessThan(0.00001d),
+                        "Filter motion and prediction must use the same quaternion world axes, including mirrored source axes.");
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         private static void PublishCompletePacket(Spatial spatial, int index)
@@ -287,20 +387,24 @@ namespace Emas.Tests
 
         private static void AssertCompletePackets(Capture capture, int count)
         {
+            var actual = new (Timestamp Time, double Position, double Velocity, double Acceleration, double AngularRate,
+                Timestamp? RotationTime, Timestamp? VelocityTime, Timestamp? AccelerationTime,
+                Timestamp? AngularRateTime)[count];
+            var expected = new (Timestamp Time, double Position, double Velocity, double Acceleration, double AngularRate,
+                Timestamp? RotationTime, Timestamp? VelocityTime, Timestamp? AccelerationTime,
+                Timestamp? AngularRateTime)[count];
             for (int index = 0; index < count; index++)
             {
                 Timestamp time = new Timestamp(1000, (uint)(index * 100000000));
-                Assert.That(capture.Times[index], Is.EqualTo(time));
-                FilterState sample = capture.Samples[time];
-                Assert.That(sample.Position.Value.X, Is.EqualTo(index));
-                Assert.That(sample.Velocity.Value.X, Is.EqualTo(index + 1));
-                Assert.That(sample.Acceleration.Value.X, Is.EqualTo(index * 0.1));
-                Assert.That(sample.AngularVelocity.Value.Y, Is.EqualTo((index + 1) * 0.1));
-                Assert.That(sample.RotationTime, Is.EqualTo(time));
-                Assert.That(sample.VelocityTime, Is.EqualTo(time));
-                Assert.That(sample.AccelerationTime, Is.EqualTo(time));
-                Assert.That(sample.AngularVelocityTime, Is.EqualTo(time));
+                Timestamp actualTime = capture.Times[index];
+                FilterState sample = capture.Samples[actualTime];
+                actual[index] = (actualTime, sample.Position.Value.X, sample.Velocity.Value.X, sample.Acceleration.Value.X,
+                    sample.AngularVelocity.Value.Y, sample.RotationTime, sample.VelocityTime, sample.AccelerationTime,
+                    sample.AngularVelocityTime);
+                expected[index] = (time, index, index + 1, index * 0.1, (index + 1) * 0.1, time, time, time, time);
             }
+
+            Assert.That(actual, Is.EqualTo(expected));
         }
     }
 }

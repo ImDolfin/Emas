@@ -49,9 +49,18 @@ namespace Emas.Tests
         /// <param name="geographic">
         /// Whether the integration uses ECEF positions and orientations rather than Cartesian NED.
         /// </param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void TurningClimb_UsesHistoryAndPreservesIndependentVerticalMotion(bool geographic)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(false, "InitialFits")]
+        [TestCase(true, "InitialFits")]
+        [TestCase(false, "PoseBasedAttitude")]
+        [TestCase(true, "PoseBasedAttitude")]
+        [TestCase(false, "CourseBasedAttitude")]
+        [TestCase(true, "CourseBasedAttitude")]
+        [TestCase(false, "VerticalAcceleration")]
+        [TestCase(true, "VerticalAcceleration")]
+        [TestCase(false, "ExplicitMotion")]
+        [TestCase(true, "ExplicitMotion")]
+        public void TurningClimb_UsesHistoryAndPreservesIndependentVerticalMotion(bool geographic, string observation)
         {
             // Arrange
             if (geographic)
@@ -114,14 +123,26 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            for (int index = 0; index < feeds.Length; index++)
+            switch (observation)
             {
-                Assert.That(initialErrors[index], Is.LessThan(0.01d), feeds[index].name);
+                case "InitialFits":
+                    Assert.That(initialErrors, Is.All.LessThan(0.01d));
+                    break;
+                case "PoseBasedAttitude":
+                    Assert.That(poseAttitudeError, Is.LessThan(0.08f));
+                    break;
+                case "CourseBasedAttitude":
+                    Assert.That(courseAttitudeError, Is.LessThan(0.08f));
+                    break;
+                case "VerticalAcceleration":
+                    Assert.That(accelerationError, Is.LessThan(0.01d));
+                    break;
+                case "ExplicitMotion":
+                    Assert.That(Error(sdk, Path(0.7d)), Is.LessThan(0.01d));
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
             }
-            Assert.That(poseAttitudeError, Is.LessThan(0.08f));
-            Assert.That(courseAttitudeError, Is.LessThan(0.08f));
-            Assert.That(accelerationError, Is.LessThan(0.01d));
-            Assert.That(Error(sdk, Path(0.7d)), Is.LessThan(0.01d));
         }
 
         /// <summary>
@@ -129,9 +150,12 @@ namespace Emas.Tests
         /// climb velocity.
         /// </summary>
         /// <param name="roll">Whether the SDK supplies body-roll motion or world-level pitch motion.</param>
-        [TestCase(true)]
-        [TestCase(false)]
-        public void BankAndPitch_PredictAttitudeWithoutBendingTheClimb(bool roll)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(true, "ClimbStaysStraight")]
+        [TestCase(false, "ClimbStaysStraight")]
+        [TestCase(true, "AttitudeUsesBankAndPitch")]
+        [TestCase(false, "AttitudeUsesBankAndPitch")]
+        public void BankAndPitch_PredictAttitudeWithoutBendingTheClimb(bool roll, string observation)
         {
             // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
@@ -158,15 +182,29 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(Error(spatial, velocity * 0.4d), Is.LessThan(0.001d));
-            Assert.That(Quaternion.Angle(spatial.transform.rotation, expected), Is.LessThan(0.08f));
+            switch (observation)
+            {
+                case "ClimbStaysStraight":
+                    Assert.That(Error(spatial, velocity * 0.4d), Is.LessThan(0.001d));
+                    break;
+                case "AttitudeUsesBankAndPitch":
+                    Assert.That(Quaternion.Angle(spatial.transform.rotation, expected), Is.LessThan(0.08f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Sparse input builds a flight estimate and a teleport discards it before motion is supplied again.
         /// </summary>
-        [Test]
-        public void SparseHistory_BuildsMotionAndRecoversAfterTeleport()
+        /// <param name="check">The behavior to verify.</param>
+        [TestCase("SparseHistoryHoldsPosition")]
+        [TestCase("PositionHistoryBuildsFit")]
+        [TestCase("TeleportClearsFit")]
+        [TestCase("FreshMotionRestoresPrediction")]
+        [TestCase("AlignsEarlierVelocityThroughTurn")]
+        public void SparseHistory_BuildsMotionAndRecoversAfterTeleport(string check)
         {
             // Arrange
             ConstantTurnClimbAccelerationExtrapolation strategy = new ConstantTurnClimbAccelerationExtrapolation { };
@@ -216,7 +254,26 @@ namespace Emas.Tests
             // Assert
             // Independent midpoint integral over t=0.1..0.5 with speed=8*t and course=0.6*t.
             double turnError = Error(spatial, new Double3(1000.196606352d, 102, 0.937648240d));
-            Assert.That(new[] { sparseError, fitError, resetError, restoredError, turnError }, Is.All.LessThan(0.001d));
+            switch (check)
+            {
+                case "SparseHistoryHoldsPosition":
+                    Assert.That(sparseError, Is.LessThan(0.001d));
+                    break;
+                case "PositionHistoryBuildsFit":
+                    Assert.That(fitError, Is.LessThan(0.001d));
+                    break;
+                case "TeleportClearsFit":
+                    Assert.That(resetError, Is.LessThan(0.001d));
+                    break;
+                case "FreshMotionRestoresPrediction":
+                    Assert.That(restoredError, Is.LessThan(0.001d));
+                    break;
+                case "AlignsEarlierVelocityThroughTurn":
+                    Assert.That(turnError, Is.LessThan(0.001d));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>A climbing-turn strategy requires a positive gravity magnitude.</summary>

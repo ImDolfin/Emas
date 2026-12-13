@@ -58,8 +58,13 @@ namespace Emas.Tests
         }
 
         /// <summary>A late parent resolves a chain without applying scene scale to attachment offsets.</summary>
-        [Test]
-        public void LateParent_ResolvesTheAttachmentChain()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ViewWaitsForParent")]
+        [TestCase("ViewRecoversWithParent")]
+        [TestCase("PositionComposesOffsets")]
+        [TestCase("RotationComposesOffsets")]
+        [TestCase("RootKeepsAnchorParent")]
+        public void LateParent_ResolvesTheAttachmentChain(string observation)
         {
             // Arrange. Discover the child chain before the parent.
             RegisterView();
@@ -84,16 +89,34 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(wasDeferred, Is.True);
-            Assert.That(tip.GetComponentInChildren<View>(), Is.Not.Null);
-            AssertPosition(tip, new Vector3(13, 20, 30));
-            AssertRotation(tip, Quaternion.AngleAxis(30, Vector3.right));
-            Assert.That(tip.transform.parent, Is.SameAs(_partsAnchor.Transform));
+            switch (observation)
+            {
+                case "ViewWaitsForParent":
+                    Assert.That(wasDeferred, Is.True);
+                    break;
+                case "ViewRecoversWithParent":
+                    Assert.That(tip.GetComponentInChildren<View>(), Is.Not.Null);
+                    break;
+                case "PositionComposesOffsets":
+                    AssertPosition(tip, new Vector3(13, 20, 30));
+                    break;
+                case "RotationComposesOffsets":
+                    AssertRotation(tip, Quaternion.AngleAxis(30, Vector3.right));
+                    break;
+                case "RootKeepsAnchorParent":
+                    Assert.That(tip.transform.parent, Is.SameAs(_partsAnchor.Transform));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>A replacement parent under the same key resolves the retained attachment.</summary>
-        [Test]
-        public void ParentRediscovery_ReacquiresTheNewRoot()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("LossSuppressesPlacement")]
+        [TestCase("KeyResolvesToReplacement")]
+        [TestCase("PlacementUsesReplacementPose")]
+        public void ParentRediscovery_ReacquiresTheNewRoot(string observation)
         {
             // Arrange. Remove the already resolved parent without detaching its child.
             Ghost original = _parents.Arrive("vehicle");
@@ -112,14 +135,27 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(missingParentSuppressedPart, Is.True);
-            Assert.That(spatial.AttachedTo, Is.EqualTo(replacement.Key));
-            AssertPosition(part, new Vector3(5, 6, 8));
+            switch (observation)
+            {
+                case "LossSuppressesPlacement":
+                    Assert.That(missingParentSuppressedPart, Is.True);
+                    break;
+                case "KeyResolvesToReplacement":
+                    Assert.That(spatial.AttachedTo, Is.EqualTo(replacement.Key));
+                    break;
+                case "PlacementUsesReplacementPose":
+                    AssertPosition(part, new Vector3(5, 6, 8));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Detaching in a Geographic reference resumes the newest absolute pose received while attached.</summary>
-        [Test]
-        public void Detach_ResumesTheLatestGeographicPose()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("PositionUsesGeographicInput")]
+        [TestCase("RotationUsesGeographicInput")]
+        public void Detach_ResumesTheLatestGeographicPose(string observation)
         {
             // Arrange. Receive a new absolute pose while the part is still attached.
             Ghost parent = _parents.Arrive("vehicle");
@@ -151,8 +187,17 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. Detaching uses the new absolute pose instead of either the old packet or the local offset.
-            AssertPosition(part, frame.UnityPosition);
-            AssertRotation(part, frame.UnityRotation);
+            switch (observation)
+            {
+                case "PositionUsesGeographicInput":
+                    AssertPosition(part, frame.UnityPosition);
+                    break;
+                case "RotationUsesGeographicInput":
+                    AssertRotation(part, frame.UnityRotation);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Visibility for an attached root uses the composed offset rather than its raw position.</summary>
@@ -175,8 +220,11 @@ namespace Emas.Tests
         }
 
         /// <summary>Breaking an attachment cycle restores placement for the suppressed descendants.</summary>
-        [Test]
-        public void AttachmentCycle_RecoversWhenBroken()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("CycleSuppressesPlacement")]
+        [TestCase("BreakingCycleRestoresPosition")]
+        [TestCase("BreakingCycleRestoresRange")]
+        public void AttachmentCycle_RecoversWhenBroken(string observation)
         {
             // Arrange. Place a child on a chain with a cycle and a retained absolute position.
             Ghost child = _parts.Arrive("child");
@@ -196,14 +244,46 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(cycleSuppressedChild, Is.True);
-            AssertPosition(child, new Vector3(11, 20, 31));
-            Assert.That(childSpatial.IsInRange, Is.True);
+            switch (observation)
+            {
+                case "CycleSuppressesPlacement":
+                    Assert.That(cycleSuppressedChild, Is.True);
+                    break;
+                case "BreakingCycleRestoresPosition":
+                    AssertPosition(child, new Vector3(11, 20, 31));
+                    break;
+                case "BreakingCycleRestoresRange":
+                    Assert.That(childSpatial.IsInRange, Is.True);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
+        }
+
+        /// <summary>Invalid keys and poses are rejected before creating an attachment.</summary>
+        /// <param name="input">The invalid argument to supply.</param>
+        /// <param name="exceptionType">The expected rejection type.</param>
+        [TestCase("DefaultKey", typeof(ArgumentException))]
+        [TestCase("SelfAttachment", typeof(ArgumentException))]
+        [TestCase("NonfiniteOffset", typeof(ArgumentOutOfRangeException))]
+        [TestCase("InvalidRotation", typeof(ArgumentOutOfRangeException))]
+        public void Attach_RejectsInvalidInput(string input, Type exceptionType)
+        {
+            // Arrange
+            Ghost part = _parts.Arrive("part");
+            Key target = new Key("parents", AttachmentKind, "later");
+
+            // Act and assert
+            Assert.Throws(exceptionType, InvalidAttachment(part, target, input));
         }
 
         /// <summary>Invalid requests cannot replace an attachment already waiting for its parent.</summary>
-        [Test]
-        public void InvalidAttachment_PreservesThePendingTarget()
+        /// <param name="input">The invalid argument to supply.</param>
+        [TestCase("DefaultKey")]
+        [TestCase("SelfAttachment")]
+        [TestCase("NonfiniteOffset")]
+        [TestCase("InvalidRotation")]
+        public void Attach_InvalidInputPreservesPendingTarget(string input)
         {
             // Arrange
             Ghost part = _parts.Arrive("part");
@@ -211,17 +291,18 @@ namespace Emas.Tests
             Key missing = new Key("parents", AttachmentKind, "later");
             spatial.Attach(missing, Vector3.right);
 
-            // Act and assert. Invalid requests leave the retained target unchanged.
-            Assert.Throws<ArgumentException>(() => spatial.Attach(default, Vector3.zero));
-            Assert.Throws<ArgumentException>(() => spatial.Attach(part.Key, Vector3.zero));
-            Assert.Throws<ArgumentOutOfRangeException>(() => spatial.Attach(missing, new Vector3(float.NaN, 0, 0)));
-            Assert.Throws<ArgumentOutOfRangeException>(() => spatial.Attach(missing, Vector3.zero, default));
+            // Act
+            SpatialTestFixture.CaptureException(InvalidAttachment(part, missing, input));
+
+            // Assert
             Assert.That(spatial.AttachedTo, Is.EqualTo(missing));
         }
 
         /// <summary>Detaching without an accepted absolute position leaves presentation pending.</summary>
-        [Test]
-        public void Detach_WithoutAbsolutePositionKeepsPlacementPending()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ClearsAttachment")]
+        [TestCase("PlacementStaysPending")]
+        public void Detach_WithoutAbsolutePositionKeepsPlacementPending(string observation)
         {
             // Arrange. Attach to a posed parent without publishing a position for the part.
             Ghost parent = _parents.Arrive("vehicle");
@@ -235,8 +316,17 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(part.AttachedTo, Is.Null);
-            Assert.That(part.IsInRange, Is.False);
+            switch (observation)
+            {
+                case "ClearsAttachment":
+                    Assert.That(part.AttachedTo, Is.Null);
+                    break;
+                case "PlacementStaysPending":
+                    Assert.That(part.IsInRange, Is.False);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         private void RegisterView()
@@ -248,6 +338,24 @@ namespace Emas.Tests
             _assets.Add(prefab);
             _assets.Add(blueprint);
             _realm.RegisterManifestationBlueprint(blueprint);
+        }
+
+        private static TestDelegate InvalidAttachment(Ghost part, Key target, string input)
+        {
+            Spatial spatial = part.GetRequired<Spatial>();
+            switch (input)
+            {
+                case "DefaultKey":
+                    return () => spatial.Attach(default, Vector3.zero);
+                case "SelfAttachment":
+                    return () => spatial.Attach(part.Key, Vector3.zero);
+                case "NonfiniteOffset":
+                    return () => spatial.Attach(target, new Vector3(float.NaN, 0, 0));
+                case "InvalidRotation":
+                    return () => spatial.Attach(target, Vector3.zero, default);
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(input));
+            }
         }
 
         private static void AssertPosition(Ghost ghost, Vector3 expected)

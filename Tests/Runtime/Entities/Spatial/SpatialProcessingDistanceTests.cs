@@ -20,26 +20,46 @@ namespace Emas.Tests
 
         /// <summary>Invalid processing limits leave the current Realm policy intact.</summary>
         /// <param name="distance">The invalid limit in source units.</param>
-        [TestCase(0d)]
-        [TestCase(-1d)]
-        [TestCase(double.NaN)]
-        [TestCase(double.PositiveInfinity)]
-        public void ProcessingDistance_InvalidLimitsPreserveTheActivePolicy(double distance)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(0d, "RejectsInvalidLimit")]
+        [TestCase(-1d, "RejectsInvalidLimit")]
+        [TestCase(double.NaN, "RejectsInvalidLimit")]
+        [TestCase(double.PositiveInfinity, "RejectsInvalidLimit")]
+        [TestCase(0d, "PreservesActiveLimit")]
+        [TestCase(-1d, "PreservesActiveLimit")]
+        [TestCase(double.NaN, "PreservesActiveLimit")]
+        [TestCase(double.PositiveInfinity, "PreservesActiveLimit")]
+        public void ProcessingDistance_InvalidLimitsPreserveTheActivePolicy(double distance, string observation)
         {
             // Arrange
             SpatialRuntime runtime = SpatialSetup.For(_realm);
             runtime.ProcessingDistance = 100;
 
             // Act and assert
-            Assert.Throws<ArgumentOutOfRangeException>(() => runtime.ProcessingDistance = distance);
-            Assert.That(runtime.ProcessingDistance, Is.EqualTo(100));
+            Exception rejectedInput = CaptureException(() => runtime.ProcessingDistance = distance);
+            switch (observation)
+            {
+                case "RejectsInvalidLimit":
+                    Assert.That(rejectedInput, Is.TypeOf<ArgumentOutOfRangeException>());
+                    break;
+                case "PreservesActiveLimit":
+                    Assert.That(runtime.ProcessingDistance, Is.EqualTo(100));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>A distant packet bypasses playback, filters, and prediction under a shared Realm policy.</summary>
         /// <param name="geographic">Whether the input is geographic ECEF rather than Cartesian.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void DistantPackets_BypassMotionProcessingAcrossAnchors(bool geographic)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(false, "FirstAnchorUsesLivePosition")]
+        [TestCase(true, "FirstAnchorUsesLivePosition")]
+        [TestCase(false, "SecondAnchorUsesLivePosition")]
+        [TestCase(true, "SecondAnchorUsesLivePosition")]
+        [TestCase(false, "StrategyIsSkipped")]
+        [TestCase(true, "StrategyIsSkipped")]
+        public void DistantPackets_BypassMotionProcessingAcrossAnchors(bool geographic, string observation)
         {
             // Arrange. Give Roots on separate Anchors the same distant packet history.
             UseFixedClock();
@@ -78,9 +98,20 @@ namespace Emas.Tests
 
             // Assert. Both Roots use live positions and never call their prediction model.
             Vector3 expected = geographic ? Vector3.up * 700 : Vector3.right * 700;
-            AssertPosition(entities[0].transform.position, expected, 0.01f);
-            AssertPosition(entities[1].transform.position, expected, 0.01f);
-            Assert.That(model.Calls, Is.Zero);
+            switch (observation)
+            {
+                case "FirstAnchorUsesLivePosition":
+                    AssertPosition(entities[0].transform.position, expected, 0.01f);
+                    break;
+                case "SecondAnchorUsesLivePosition":
+                    AssertPosition(entities[1].transform.position, expected, 0.01f);
+                    break;
+                case "StrategyIsSkipped":
+                    Assert.That(model.Calls, Is.Zero);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>A distant entity starts processing from its fresh input when the distance policy allows it again.</summary>

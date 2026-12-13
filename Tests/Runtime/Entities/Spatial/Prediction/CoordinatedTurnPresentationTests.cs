@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -9,6 +10,30 @@ namespace Emas.Tests
     /// <summary>Checks coordinated-turn presentation and correction across updated pose packets.</summary>
     public sealed class CoordinatedTurnPresentationTests : SpatialTestFixture
     {
+        private static readonly string[] ContinuousPacketsConvergeAfterMotionStopsObservations =
+        {
+            "PositionConverges",
+            "RotationConverges",
+            "RawPositionRetained",
+        };
+
+        private static readonly int[] PlaybackModes = { 0, 1, 2 };
+
+        private static readonly string[] CubicPacketChecks =
+        {
+            "ArrivalPositionContinuous",
+            "ArrivalRotationContinuous",
+            "PositionFollowsCubicCurve",
+            "RotationFollowsCubicCurve",
+            "InterruptedPositionContinuous",
+            "InterruptedRotationContinuous",
+            "SettlesAtAcceptedPosition",
+            "SettlesAtAcceptedRotation",
+            "PeerPoseUnaffected",
+            "NewCorrectionStartsFromPreviousPosition",
+            "ResetSnapsToCurrentPosition",
+        };
+
         /// <summary>
         /// Rotating-body second-order motion agrees with an independent trajectory integral across Cartesian handedness,
         /// geographic attitude and ECEF body/world rates.
@@ -16,11 +41,24 @@ namespace Emas.Tests
         /// <param name="representation">
         /// Zero for Cartesian NED, one for local geographic attitude, two for body-to-ECEF with world rates.
         /// </param>
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
-        public void CoordinatedTurn_IntegratesBodyAccelerationAcrossCoordinateRepresentations(int representation)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(0, "PredictsPosition")]
+        [TestCase(1, "PredictsPosition")]
+        [TestCase(2, "PredictsPosition")]
+        [TestCase(0, "PredictsAttitude")]
+        [TestCase(1, "PredictsAttitude")]
+        [TestCase(2, "PredictsAttitude")]
+        [TestCase(0, "RetainsRawPosition")]
+        [TestCase(1, "RetainsRawPosition")]
+        [TestCase(2, "RetainsRawPosition")]
+        [TestCase(0, "RetainsRawAcceleration")]
+        [TestCase(1, "RetainsRawAcceleration")]
+        [TestCase(2, "RetainsRawAcceleration")]
+        public void CoordinatedTurn_IntegratesBodyAccelerationAcrossCoordinateRepresentations(
+            int representation, string observation)
         {
+            bool checkedObservation = false;
+
             // Arrange. Send the same turning motion using three different source coordinate settings.
             GeoPosition origin = new GeoPosition(48, 11, 1200);
             ReferenceFrame frame = new ReferenceFrame
@@ -97,21 +135,50 @@ namespace Emas.Tests
             }
 
             // Assert
-            AssertPosition(
-                ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.004f);
+            if (observation == "PredictsPosition")
+            {
+                checkedObservation = true;
+                AssertPosition(
+                    ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.004f);
+            }
             Quaternion expectedRotation = attitude * Quaternion.AngleAxis(
                 rate.magnitude * extrapolation.MaximumExtrapolation * Mathf.Rad2Deg, rate.normalized);
-            Assert.That(Quaternion.Angle(ghost.transform.rotation, expectedRotation), Is.LessThan(0.08f));
-            Assert.That(spatial.Position, Is.EqualTo(ProjectionTestValues.Source(_realm, frame).Position));
-            Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(sourceAcceleration));
+            switch (observation)
+            {
+                case "PredictsAttitude":
+                    checkedObservation = true;
+                    Assert.That(Quaternion.Angle(ghost.transform.rotation, expectedRotation), Is.LessThan(0.08f));
+                    break;
+                case "RetainsRawPosition":
+                    checkedObservation = true;
+                    Assert.That(spatial.Position, Is.EqualTo(ProjectionTestValues.Source(_realm, frame).Position));
+                    break;
+                case "RetainsRawAcceleration":
+                    checkedObservation = true;
+                    Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(sourceAcceleration));
+                    break;
+            }
+
+            if (!checkedObservation)
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Missing rates use a coordinated bank turn; supplied zero overrides bank, straight second-order motion has a stable
         /// zero-rate limit, and extreme motion recovers without corrupting raw input.
         /// </summary>
-        [Test]
-        public void CoordinatedTurn_BankFallbackRespectsZeroOverridesAndRecovery()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("BankDeterminesTurnPosition")]
+        [TestCase("BankDeterminesTurnAttitude")]
+        [TestCase("ZeroRateKeepsStraightPath")]
+        [TestCase("ZeroRateKeepsAttitude")]
+        [TestCase("NearZeroRateKeepsStraightPath")]
+        [TestCase("UnusableRateHoldsPosition")]
+        [TestCase("UnusableRateHoldsAttitude")]
+        [TestCase("FreshRateRecovers")]
+        public void CoordinatedTurn_BankFallbackRespectsZeroOverridesAndRecovery(string observation)
         {
             // Arrange. Start without rotation rates so the strategy must estimate the turn from bank and speed.
             TestGhost ghost = _source.Publish("bank turn");
@@ -167,23 +234,48 @@ namespace Emas.Tests
 
             // Assert
             double rate = strategy.Gravity / 100d;
-            AssertPosition(bankPosition, new Vector3((float)(100d * (1d - Math.Cos(rate * horizon)) / rate), 0,
-                (float)(100d * Math.Sin(rate * horizon) / rate)), 0.001f);
-            AssertRotation(bankRotation, Quaternion.Euler(0, (float)(rate * horizon * 180d / Math.PI), 0) * bank);
-            AssertPosition(zeroRate, straight, 0.001f);
-            AssertRotation(zeroRateRotation, bank);
-            AssertPosition(nearZeroRate, straight, 0.001f);
-            AssertPosition(unusableRate, Vector3.zero);
-            AssertRotation(unusableRateRotation, bank);
-            AssertPosition(ghost.transform.position, straight, 0.001f);
+            switch (observation)
+            {
+                case "BankDeterminesTurnPosition":
+                    AssertPosition(bankPosition, new Vector3((float)(100d * (1d - Math.Cos(rate * horizon)) / rate), 0,
+                        (float)(100d * Math.Sin(rate * horizon) / rate)), 0.001f);
+                    break;
+                case "BankDeterminesTurnAttitude":
+                    AssertRotation(bankRotation, Quaternion.Euler(0, (float)(rate * horizon * 180d / Math.PI), 0) * bank);
+                    break;
+                case "ZeroRateKeepsStraightPath":
+                    AssertPosition(zeroRate, straight, 0.001f);
+                    break;
+                case "ZeroRateKeepsAttitude":
+                    AssertRotation(zeroRateRotation, bank);
+                    break;
+                case "NearZeroRateKeepsStraightPath":
+                    AssertPosition(nearZeroRate, straight, 0.001f);
+                    break;
+                case "UnusableRateHoldsPosition":
+                    AssertPosition(unusableRate, Vector3.zero);
+                    break;
+                case "UnusableRateHoldsAttitude":
+                    AssertRotation(unusableRateRotation, bank);
+                    break;
+                case "FreshRateRecovers":
+                    AssertPosition(ghost.transform.position, straight, 0.001f);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Future-only attitude cannot bend an older position, while a new matching position enables body-frame coordinated
         /// turns.
         /// </summary>
-        [Test]
-        public void CoordinatedTurn_UsesOnlyAttitudeAvailableAtThePositionTime()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("WithoutAttitudeNoLateralTurn")]
+        [TestCase("WithoutAttitudeForwardMotion")]
+        [TestCase("WithAttitudePredictsTurn")]
+        [TestCase("WithAttitudePreservesForwardMotion")]
+        public void CoordinatedTurn_UsesOnlyAttitudeAvailableAtThePositionTime(string observation)
         {
             // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
@@ -207,30 +299,44 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(beforeAttitude.x, Is.EqualTo(0).Within(0.001f));
-            Assert.That(beforeAttitude.z, Is.EqualTo(10).Within(0.001f));
-            Assert.That(ghost.transform.position.x, Is.GreaterThan(0.04f));
-            Assert.That(ghost.transform.position.z, Is.EqualTo(10).Within(0.001f));
+            switch (observation)
+            {
+                case "WithoutAttitudeNoLateralTurn":
+                    Assert.That(beforeAttitude.x, Is.EqualTo(0).Within(0.001f));
+                    break;
+                case "WithoutAttitudeForwardMotion":
+                    Assert.That(beforeAttitude.z, Is.EqualTo(10).Within(0.001f));
+                    break;
+                case "WithAttitudePredictsTurn":
+                    Assert.That(ghost.transform.position.x, Is.GreaterThan(0.04f));
+                    break;
+                case "WithAttitudePreservesForwardMotion":
+                    Assert.That(ghost.transform.position.z, Is.EqualTo(10).Within(0.001f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Cubic packet correction retains presentation at arrival, follows a cubic curve, rebases interrupted
         /// position/quaternion corrections, ignores stale packets and resets per root with immediate, buffered or untimed input.
         /// </summary>
+        /// <param name="check">The behavior to verify.</param>
+        /// <param name="mode">Zero for timed input, one for buffered input, or two for untimed input.</param>
         /// <returns>An iterator that observes packet correction and exact convergence on unscaled time.</returns>
         [UnityTest]
-        public IEnumerator CoordinatedTurn_CubicPacketCorrectionRebasesAndRemainsPerRoot()
+        public IEnumerator CoordinatedTurn_CubicPacketCorrectionRebasesAndRemainsPerRoot(
+            [ValueSource(nameof(CubicPacketChecks))] string check,
+            [ValueSource(nameof(PlaybackModes))] int mode)
         {
             // Arrange
             float previousScale = Time.timeScale;
             try
             {
-                // Act and assert. Pause game time and run the scenario for each playback mode.
+                // Act and assert. Measure packet correction with game time paused.
                 Time.timeScale = 0;
-                for (int mode = 0; mode < 3; mode++)
-                {
-                    yield return AssertCubicPackets(mode);
-                }
+                yield return AssertCubicPackets(mode, check);
             }
             finally
             {
@@ -242,11 +348,14 @@ namespace Emas.Tests
         /// Packets received every presentation frame still correct a stopped aircraft's position and attitude, with or without
         /// additional filtering and with timed, buffered or untimed input.
         /// </summary>
+        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that continuously publishes the stopped pose while packet correction converges.</returns>
         [UnityTest]
-        public IEnumerator CoordinatedTurn_ContinuousPacketsConvergeAfterMotionStops()
+        public IEnumerator CoordinatedTurn_ContinuousPacketsConvergeAfterMotionStops(
+            [ValueSource(nameof(ContinuousPacketsConvergeAfterMotionStopsObservations))] string observation)
         {
             // Arrange. Compare roots with and without Smoothing, using timestamps, delayed playback and arrival times.
+            var results = new (float PositionError, float RotationError, Double3 Position)[6];
             for (int mode = 0; mode < 3; mode++)
             {
                 SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(mode == 1 ? 0.05f : 0);
@@ -296,13 +405,30 @@ namespace Emas.Tests
                 }
                 while (Time.realtimeSinceStartupAsDouble - started < 0.9d);
 
-                // Assert
-                foreach (TestGhost ghost in ghosts)
+                for (int index = 0; index < ghosts.Length; index++)
                 {
-                    AssertPosition(ghost.transform.position, new Vector3(10, 0, 0), 0.15f);
-                    Assert.That(Quaternion.Angle(ghost.transform.rotation, stoppedRotation), Is.LessThan(1f));
-                    Assert.That(ghost.GetComponent<Spatial>().Position, Is.EqualTo(new Double3(10, 0, 0)));
+                    TestGhost ghost = ghosts[index];
+                    results[mode * ghosts.Length + index] = (
+                        Vector3.Distance(ghost.transform.position, new Vector3(10, 0, 0)),
+                        Quaternion.Angle(ghost.transform.rotation, stoppedRotation),
+                        ghost.GetComponent<Spatial>().Position);
                 }
+            }
+
+            // Assert
+            switch (observation)
+            {
+                case "PositionConverges":
+                    Assert.That(results.Select(result => result.PositionError), Is.All.LessThanOrEqualTo(0.15f));
+                    break;
+                case "RotationConverges":
+                    Assert.That(results.Select(result => result.RotationError), Is.All.LessThan(1f));
+                    break;
+                case "RawPositionRetained":
+                    Assert.That(results.Select(result => result.Position), Is.All.EqualTo(new Double3(10, 0, 0)));
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(observation));
             }
         }
 
@@ -310,7 +436,8 @@ namespace Emas.Tests
         /// Exercises cubic arrival correction, interruption and per-root state with timed, buffered or untimed input.
         /// </summary>
         /// <param name="mode">Zero for timed input, one for buffered input, or two for untimed input.</param>
-        private IEnumerator AssertCubicPackets(int mode)
+        /// <param name="check">The behavior to verify.</param>
+        private IEnumerator AssertCubicPackets(int mode, string check)
         {
             // Arrange. Roots that share a strategy must still keep separate packet corrections.
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(mode == 1 ? 0.1f : 0);
@@ -387,17 +514,44 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertPosition(atArrival, Vector3.zero, 0.01f);
-            AssertRotation(atArrivalRotation, Quaternion.identity);
-            Assert.That(firstPosition, Is.EqualTo(10d * weight).Within(0.15d));
-            Assert.That(Quaternion.Angle(firstRotation, Quaternion.Euler(0, (float)(60d * weight), 0)), Is.LessThan(1f));
-            Assert.That(positionJump, Is.LessThanOrEqualTo(0.02d + 75d * elapsed));
-            Assert.That(rotationJump, Is.LessThan(0.1d + 450d * elapsed));
-            AssertPosition(settledPosition, new Vector3(-5, 0, 0), 0.001f);
-            AssertRotation(settledRotation, Quaternion.Euler(0, -30, 0));
-            AssertPosition(peer.transform.position, new Vector3(50, 0, 0));
-            Assert.That(remainingCorrection, Is.GreaterThan(0.1d));
-            AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
+            switch (check)
+            {
+                case "ArrivalPositionContinuous":
+                    AssertPosition(atArrival, Vector3.zero, 0.01f);
+                    break;
+                case "ArrivalRotationContinuous":
+                    AssertRotation(atArrivalRotation, Quaternion.identity);
+                    break;
+                case "PositionFollowsCubicCurve":
+                    Assert.That(firstPosition, Is.EqualTo(10d * weight).Within(0.15d));
+                    break;
+                case "RotationFollowsCubicCurve":
+                    Assert.That(Quaternion.Angle(firstRotation, Quaternion.Euler(0, (float)(60d * weight), 0)), Is.LessThan(1f));
+                    break;
+                case "InterruptedPositionContinuous":
+                    Assert.That(positionJump, Is.LessThanOrEqualTo(0.02d + 75d * elapsed));
+                    break;
+                case "InterruptedRotationContinuous":
+                    Assert.That(rotationJump, Is.LessThan(0.1d + 450d * elapsed));
+                    break;
+                case "SettlesAtAcceptedPosition":
+                    AssertPosition(settledPosition, new Vector3(-5, 0, 0), 0.001f);
+                    break;
+                case "SettlesAtAcceptedRotation":
+                    AssertRotation(settledRotation, Quaternion.Euler(0, -30, 0));
+                    break;
+                case "PeerPoseUnaffected":
+                    AssertPosition(peer.transform.position, new Vector3(50, 0, 0));
+                    break;
+                case "NewCorrectionStartsFromPreviousPosition":
+                    Assert.That(remainingCorrection, Is.GreaterThan(0.1d));
+                    break;
+                case "ResetSnapsToCurrentPosition":
+                    AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
     }
 }

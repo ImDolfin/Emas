@@ -7,9 +7,15 @@ namespace Emas.Tests
     public sealed class AttachmentPresentationTests : SpatialTestFixture
     {
         /// <summary>Attached and independent targets compose against the same smoothed geographic reference.</summary>
-        [Test]
-        public void Smoothing_GeographicReferenceAndAttachmentsSharePresentationPose()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ReferencePoseInterpolates")]
+        [TestCase("PeerPositionCanBeProjected")]
+        [TestCase("PeerUsesSmoothedReference")]
+        [TestCase("AttachmentUsesSmoothedReference")]
+        public void Smoothing_GeographicReferenceAndAttachmentsSharePresentationPose(string observation)
         {
+            bool checkedObservation = false;
+
             // Arrange. Seed a followed reference, a separate target, and an attached part.
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
             GeoPosition origin = new GeoPosition(52.520008, 13.404954, 40);
@@ -42,17 +48,44 @@ namespace Emas.Tests
 
             // Assert. All three roots use the same in-between reference.
             Double3 presented = ProjectionTestValues.Source(_realm, frame).Position;
-            Assert.That(Double3.Distance(presented, initial),
-                Is.GreaterThan(0).And.LessThan(Double3.Distance(next, initial)));
-            Assert.That(ProjectionTestValues.Local(_realm, frame)
-                .TryToUnityPosition(targetInput, out Vector3 expectedTarget), Is.True);
-            AssertPosition(target.transform.position, expectedTarget);
-            AssertPosition(part.transform.position, reference.transform.position + reference.transform.rotation * offset);
+            if (observation == "ReferencePoseInterpolates")
+            {
+                checkedObservation = true;
+                Assert.That(Double3.Distance(presented, initial),
+                    Is.GreaterThan(0).And.LessThan(Double3.Distance(next, initial)));
+            }
+            bool canProject = ProjectionTestValues.Local(_realm, frame)
+                .TryToUnityPosition(targetInput, out Vector3 expectedTarget);
+            switch (observation)
+            {
+                case "PeerPositionCanBeProjected":
+                    checkedObservation = true;
+                    Assert.That(canProject, Is.True);
+                    break;
+                case "PeerUsesSmoothedReference":
+                    checkedObservation = true;
+                    AssertPosition(target.transform.position, expectedTarget);
+                    break;
+                case "AttachmentUsesSmoothedReference":
+                    checkedObservation = true;
+                    AssertPosition(
+                        part.transform.position,
+                        reference.transform.position + reference.transform.rotation * offset);
+                    break;
+            }
+
+            if (!checkedObservation)
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Attached absolute packets drive neither the shared clock nor the child's prediction strategy.</summary>
-        [Test]
-        public void AttachedAbsoluteInput_DoesNotDriveClockOrPrediction()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ProjectedTimeStaysUnset")]
+        [TestCase("StrategyIsSkipped")]
+        [TestCase("AttachmentUsesParentPose")]
+        public void AttachedAbsoluteInput_DoesNotDriveClockOrPrediction(string observation)
         {
             // Arrange
             TestGhost parent = _source.PublishPosition("parent", new Double3(10, 0, 0));
@@ -67,17 +100,35 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. Placement comes from the attachment while the unused sample is excluded from processing.
-            Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.Null);
-            Assert.That(prediction.Calls, Is.Zero);
-            AssertPosition(part.transform.position, new Vector3(11, 0, 0));
+            switch (observation)
+            {
+                case "ProjectedTimeStaysUnset":
+                    Assert.That(SpatialSetup.For(_realm).ProjectedTime, Is.Null);
+                    break;
+                case "StrategyIsSkipped":
+                    Assert.That(prediction.Calls, Is.Zero);
+                    break;
+                case "AttachmentUsesParentPose":
+                    AssertPosition(part.transform.position, new Vector3(11, 0, 0));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Views requested by arrival observers use one finalized predicted pose for the followed reference, parent and attached
         /// children.
         /// </summary>
-        [Test]
-        public void Manifest_FromArrivalObserversPreservesSharedAttachmentPresentation()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("AllArrivalsAreReported")]
+        [TestCase("ViewCreationPreservesProjection")]
+        [TestCase("ReferenceUsesFrameOrigin")]
+        [TestCase("LeftUsesParentPose")]
+        [TestCase("RightUsesParentPose")]
+        [TestCase("LeftViewManifests")]
+        [TestCase("RightViewManifests")]
+        public void Manifest_FromArrivalObserversPreservesSharedAttachmentPresentation(string observation)
         {
             // Arrange. Request views in arrival callbacks. All roots must already be at their final positions for this update.
             RegisterView();
@@ -133,19 +184,42 @@ namespace Emas.Tests
             }
 
             // Assert. Arrival callbacks see complete attachment poses, and their view requests preserve them.
-            Assert.That(arrivals, Is.EqualTo(4));
-            Assert.That(presentationChanged, Is.False,
-                "Creating views during update notifications must not advance individual roots beyond their shared projection.");
-            AssertPosition(reference.transform.position, frame.UnityPosition);
-            AssertPosition(left.transform.position, parent.transform.position + parent.transform.rotation * leftOffset);
-            AssertPosition(right.transform.position, parent.transform.position + parent.transform.rotation * rightOffset);
-            Assert.That(ActiveView(left), Is.Not.Null);
-            Assert.That(ActiveView(right), Is.Not.Null);
+            switch (observation)
+            {
+                case "AllArrivalsAreReported":
+                    Assert.That(arrivals, Is.EqualTo(4));
+                    break;
+                case "ViewCreationPreservesProjection":
+                    Assert.That(presentationChanged, Is.False,
+                        "Creating views during update notifications must preserve their shared projection.");
+                    break;
+                case "ReferenceUsesFrameOrigin":
+                    AssertPosition(reference.transform.position, frame.UnityPosition);
+                    break;
+                case "LeftUsesParentPose":
+                    AssertPosition(left.transform.position, parent.transform.position + parent.transform.rotation * leftOffset);
+                    break;
+                case "RightUsesParentPose":
+                    AssertPosition(
+                        right.transform.position,
+                        parent.transform.position + parent.transform.rotation * rightOffset);
+                    break;
+                case "LeftViewManifests":
+                    Assert.That(ActiveView(left), Is.Not.Null);
+                    break;
+                case "RightViewManifests":
+                    Assert.That(ActiveView(right), Is.Not.Null);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>A standalone manifestation request projects fresh input on the existing view.</summary>
-        [Test]
-        public void Manifest_ProjectsFreshInputOnTheExistingView()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ViewIsReused")]
+        [TestCase("PoseUsesFreshInput")]
+        public void Manifest_ProjectsFreshInputOnTheExistingView(string observation)
         {
             // Arrange. Manifest an available root and stage a replacement pose.
             RegisterView();
@@ -160,8 +234,17 @@ namespace Emas.Tests
             View refreshed = _realm.Manifest(ghost);
 
             // Assert
-            Assert.That(refreshed, Is.SameAs(existing));
-            AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
+            switch (observation)
+            {
+                case "ViewIsReused":
+                    Assert.That(refreshed, Is.SameAs(existing));
+                    break;
+                case "PoseUsesFreshInput":
+                    AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
     }
 }

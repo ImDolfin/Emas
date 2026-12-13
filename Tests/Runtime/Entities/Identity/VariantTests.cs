@@ -8,24 +8,32 @@ namespace Emas.Tests
     /// </summary>
     public sealed class VariantTests
     {
-        /// <summary>
-        /// Unity serialization must retain exact appearance identifiers and represent an omitted value as None.
-        /// </summary>
+        /// <summary>Unity serialization retains the exact appearance identifier.</summary>
         [Test]
         public void Serialization_RoundTrips()
         {
-            // Arrange. Use a named variant and an empty serialized record.
+            // Arrange
             Variant value = new Variant("cars.truck");
-            string emptyJson = "{}";
 
             // Act
             Variant copy = JsonUtility.FromJson<Variant>(JsonUtility.ToJson(value));
-            Variant missing = JsonUtility.FromJson<Variant>(emptyJson);
 
             // Assert
             Assert.That(copy, Is.EqualTo(value));
-            Assert.That(missing, Is.EqualTo(Variant.None));
         }
 
+        /// <summary>An omitted appearance identifier deserializes as None.</summary>
+        [Test]
+        public void Serialization_OmittedIdentifierBecomesNone()
+        {
+            // Arrange
+            const string emptyJson = "{}";
+
+            // Act
+            Variant missing = JsonUtility.FromJson<Variant>(emptyJson);
+
+            // Assert
+            Assert.That(missing, Is.EqualTo(Variant.None));
+        }
     }
 }

@@ -233,6 +233,22 @@ namespace Emas.Tests
             _assets.Clear();
         }
 
+        /// <summary>Runs a test action and returns its exception, if any.</summary>
+        /// <param name="action">The action to run.</param>
+        /// <returns>The exception, or null when the action completes.</returns>
+        internal static Exception CaptureException(TestDelegate action)
+        {
+            try
+            {
+                action();
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
+        }
+
         /// <summary>Creates a Realm that applies its selected playback pose before Update returns.</summary>
         /// <param name="timeSource">Optional test clock. Null uses Unity's realtime clock.</param>
         /// <returns>The new test Realm.</returns>

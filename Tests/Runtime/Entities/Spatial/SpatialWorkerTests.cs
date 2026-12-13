@@ -67,6 +67,47 @@ namespace Emas.Tests
             }
         }
 
+        private static readonly string[] WritesJoinTheCurrentWorkerPacketObservations =
+        {
+            "CallbackUsesMainThread",
+            "WriteRemainsStagedInsideCallback",
+            "HookOnlyRunsOnce",
+            "AppliesStagedPosition",
+            "ProjectsStagedPosition",
+            "AppliesStagedPositionTime",
+        };
+
+        private static readonly string[] KeepLatestPositionAndEarlierMotionWithFollowedReferenceObservations =
+        {
+            "UsesLatestPosition",
+            "RetainsEarlierVelocity",
+            "ProjectsLatestPosition",
+        };
+
+        private static readonly string[] DiscardsQueuedInputFromTheRemovedLifetimeObservations =
+        {
+            "CreatesNewRoot",
+            "DiscardsRemovedRootInput",
+        };
+
+        private static readonly string[] UsesMainThreadFallbackObservations =
+        {
+            "StrategyRuns",
+            "StrategyRunsOnMainThread",
+        };
+
+        private static readonly string[] RejectsDependentBatchBeforeApplyingAnyPoseObservations =
+        {
+            "RejectsEntireStaleBatch",
+            "AppliesCompatibleBatch",
+        };
+
+        private static readonly string[] RemainsObservableThroughBurstUpdatesObservations =
+        {
+            "RetainsConversionError",
+            "MarksGhostUnavailable",
+        };
+
         private static readonly Kind TestKind = new Kind("tests.spatial.worker");
         private SimulatedTimeSource _time;
         private Realm _realm;
@@ -92,8 +133,10 @@ namespace Emas.Tests
         }
 
         /// <summary>Ghost hook input is captured in the same worker packet without repeating the hook.</summary>
+        /// <param name="check">The behavior to check for this scenario.</param>
         [UnityTest]
-        public IEnumerator OnUpdate_WritesJoinTheCurrentWorkerPacket()
+        public IEnumerator OnUpdate_WritesJoinTheCurrentWorkerPacket(
+            [ValueSource(nameof(WritesJoinTheCurrentWorkerPacketObservations))] string check)
         {
             // Arrange. Stage a new position from inside the Ghost update hook.
             PipelineGhost ghost = _detector.Publish("moving");
@@ -123,12 +166,29 @@ namespace Emas.Tests
                 && spatial.PositionTime.Value.Equals(nextTime));
 
             // Assert. The write remains staged inside the hook and is applied without another update.
-            Assert.That(callbackThread, Is.EqualTo(mainThread));
-            Assert.That(valueInsideSetter, Is.EqualTo(valueBeforeSetter));
-            Assert.That(ghost.UpdateCount, Is.EqualTo(1));
-            Assert.That(spatial.Position, Is.EqualTo(stagedPosition));
-            Assert.That(ghost.transform.position.x, Is.EqualTo((float)stagedPosition.X).Within(0.01f));
-            Assert.That(spatial.PositionTime, Is.EqualTo(nextTime));
+            switch (check)
+            {
+                case "CallbackUsesMainThread":
+                    Assert.That(callbackThread, Is.EqualTo(mainThread));
+                    break;
+                case "WriteRemainsStagedInsideCallback":
+                    Assert.That(valueInsideSetter, Is.EqualTo(valueBeforeSetter));
+                    break;
+                case "HookOnlyRunsOnce":
+                    Assert.That(ghost.UpdateCount, Is.EqualTo(1));
+                    break;
+                case "AppliesStagedPosition":
+                    Assert.That(spatial.Position, Is.EqualTo(stagedPosition));
+                    break;
+                case "ProjectsStagedPosition":
+                    Assert.That(ghost.transform.position.x, Is.EqualTo((float)stagedPosition.X).Within(0.01f));
+                    break;
+                case "AppliesStagedPositionTime":
+                    Assert.That(spatial.PositionTime, Is.EqualTo(nextTime));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>Automatic common time follows the reference observation instead of a newer peer sample.</summary>
@@ -159,8 +219,10 @@ namespace Emas.Tests
         }
 
         /// <summary>Burst updates retain the latest position, earlier velocity, and followed-reference placement.</summary>
+        /// <param name="check">The behavior to check for this scenario.</param>
         [UnityTest]
-        public IEnumerator BurstInputs_KeepLatestPositionAndEarlierMotionWithFollowedReference()
+        public IEnumerator BurstInputs_KeepLatestPositionAndEarlierMotionWithFollowedReference(
+            [ValueSource(nameof(KeepLatestPositionAndEarlierMotionWithFollowedReferenceObservations))] string check)
         {
             // Arrange. Warm up a followed reference and a target with a retained velocity.
             PipelineGhost clock = _detector.Publish("clock");
@@ -200,9 +262,20 @@ namespace Emas.Tests
                 && Mathf.Abs(target.transform.position.x - 84f) < 0.01f);
 
             // Assert. The latest position wins while the earlier velocity survives.
-            Assert.That(targetSpatial.Position, Is.EqualTo(latestPosition));
-            Assert.That(targetSpatial.Velocity, Is.EqualTo(new Double3(3, 0, 0)));
-            Assert.That(target.transform.position.x, Is.EqualTo(84).Within(0.01f));
+            switch (check)
+            {
+                case "UsesLatestPosition":
+                    Assert.That(targetSpatial.Position, Is.EqualTo(latestPosition));
+                    break;
+                case "RetainsEarlierVelocity":
+                    Assert.That(targetSpatial.Velocity, Is.EqualTo(new Double3(3, 0, 0)));
+                    break;
+                case "ProjectsLatestPosition":
+                    Assert.That(target.transform.position.x, Is.EqualTo(84).Within(0.01f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>Resetting worker input accepts a lower clock timestamp despite pending observations.</summary>
@@ -244,8 +317,10 @@ namespace Emas.Tests
         }
 
         /// <summary>Queued results for a removed root cannot overwrite a new lifetime of the same identity.</summary>
+        /// <param name="check">The behavior to check for this scenario.</param>
         [UnityTest]
-        public IEnumerator RootReplacement_DiscardsQueuedInputFromTheRemovedLifetime()
+        public IEnumerator RootReplacement_DiscardsQueuedInputFromTheRemovedLifetime(
+            [ValueSource(nameof(DiscardsQueuedInputFromTheRemovedLifetimeObservations))] string check)
         {
             // Arrange
             PipelineGhost original = _detector.Publish("reused");
@@ -275,13 +350,24 @@ namespace Emas.Tests
                 && Mathf.Abs(replacement.transform.position.x - (float)restartedPosition.X) < 0.01f);
 
             // Assert. Results for the old root cannot overwrite the replacement.
-            Assert.That(replacement, Is.Not.SameAs(original));
-            Assert.That(newSpatial.Position, Is.EqualTo(restartedPosition));
+            switch (check)
+            {
+                case "CreatesNewRoot":
+                    Assert.That(replacement, Is.Not.SameAs(original));
+                    break;
+                case "DiscardsRemovedRootInput":
+                    Assert.That(newSpatial.Position, Is.EqualTo(restartedPosition));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>An application strategy runs on the main thread even after the spatial worker has started.</summary>
+        /// <param name="check">The behavior to check for this scenario.</param>
         [UnityTest]
-        public IEnumerator CustomStrategy_UsesMainThreadFallback()
+        public IEnumerator CustomStrategy_UsesMainThreadFallback(
+            [ValueSource(nameof(UsesMainThreadFallbackObservations))] string check)
         {
             // Arrange. Warm up the worker path and record its accepted observation.
             PipelineGhost ghost = _detector.Publish("custom");
@@ -302,14 +388,26 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert. The application strategy runs on the main thread.
-            Assert.That(custom.Calls, Is.GreaterThan(0));
-            Assert.That(custom.ThreadId, Is.EqualTo(Thread.CurrentThread.ManagedThreadId));
+            switch (check)
+            {
+                case "StrategyRuns":
+                    Assert.That(custom.Calls, Is.GreaterThan(0));
+                    break;
+                case "StrategyRunsOnMainThread":
+                    Assert.That(custom.ThreadId, Is.EqualTo(Thread.CurrentThread.ManagedThreadId));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
 
         }
 
         /// <summary>A custom prediction callback can dispose its Realm while processing timed reference input.</summary>
-        [Test]
-        public void CustomPrediction_CanDisposeRealmDuringTimedReferenceProcessing()
+        /// <param name="check">The behavior to check for this scenario.</param>
+        [TestCase("CallbackRunsOnce")]
+        [TestCase("ReleasesGhosts")]
+        [TestCase("ReleasesAnchors")]
+        public void CustomPrediction_CanDisposeRealmDuringTimedReferenceProcessing(string check)
         {
             // Arrange. Have the prediction callback dispose the Realm during reference processing.
             PipelineGhost reference = _detector.Publish("dispose reference");
@@ -329,17 +427,31 @@ namespace Emas.Tests
             target.gameObject.AddComponent<Extrapolation>().Strategy = strategy;
 
             // Act. Advance the Realm through the disposing callback.
-            Assert.DoesNotThrow(() => _realm.Update());
+            _realm.Update();
 
             // Assert. The callback runs once and disposal releases all tracking state.
-            Assert.That(strategy.Calls, Is.EqualTo(1));
-            Assert.That(_realm.Ghosts.Count, Is.Zero);
-            Assert.That(_realm.Anchors.Count, Is.Zero);
+            switch (check)
+            {
+                case "CallbackRunsOnce":
+                    Assert.That(strategy.Calls, Is.EqualTo(1));
+                    break;
+                case "ReleasesGhosts":
+                    Assert.That(_realm.Ghosts.Count, Is.Zero);
+                    break;
+                case "ReleasesAnchors":
+                    Assert.That(_realm.Anchors.Count, Is.Zero);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>A prediction error cannot block the healthy sibling's pose in the same update.</summary>
-        [Test]
-        public void PredictionFailure_KeepsHealthySiblingOutput()
+        /// <param name="check">The behavior to check for this scenario.</param>
+        [TestCase("FailedGhostUnavailable")]
+        [TestCase("HealthyGhostAvailable")]
+        [TestCase("HealthyGhostReceivesPose")]
+        public void PredictionFailure_KeepsHealthySiblingOutput(string check)
         {
             // Arrange. Use a failing prediction callback alongside a healthy sibling.
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
@@ -360,14 +472,27 @@ namespace Emas.Tests
             ExpectedErrors.Verify(_realm.Update, "Prepare spatial source.*worker processing failed");
 
             // Assert. The source stays active and the healthy sibling still receives its pose.
-            Assert.That(workerFailure.IsAvailable, Is.False);
-            Assert.That(healthy.IsAvailable, Is.True);
-            Assert.That(healthy.transform.position.x, Is.EqualTo(9).Within(0.01f));
+            switch (check)
+            {
+                case "FailedGhostUnavailable":
+                    Assert.That(workerFailure.IsAvailable, Is.False);
+                    break;
+                case "HealthyGhostAvailable":
+                    Assert.That(healthy.IsAvailable, Is.True);
+                    break;
+                case "HealthyGhostReceivesPose":
+                    Assert.That(healthy.transform.position.x, Is.EqualTo(9).Within(0.01f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>A parent control change rejects the whole old pose batch, including transitive attached children.</summary>
+        /// <param name="check">The behavior to check for this scenario.</param>
         [UnityTest]
-        public IEnumerator ParentControlChange_RejectsDependentBatchBeforeApplyingAnyPose()
+        public IEnumerator ParentControlChange_RejectsDependentBatchBeforeApplyingAnyPose(
+            [ValueSource(nameof(RejectsDependentBatchBeforeApplyingAnyPoseObservations))] string check)
         {
             // Arrange. Warm up a three-level attachment chain.
             PipelineGhost grandparent = _detector.Publish("grandparent");
@@ -398,13 +523,24 @@ namespace Emas.Tests
             // Assert. No part of the old batch lands, and the compatible batch updates the entire chain.
             Vector3 accepted = new Vector3(grandparent.transform.position.x, parent.transform.position.x,
                 child.transform.position.x);
-            Assert.That(Vector3.Distance(rejected, new Vector3(10, 11, 13)), Is.LessThan(0.01f));
-            Assert.That(Vector3.Distance(accepted, new Vector3(20, 25, 27)), Is.LessThan(0.01f));
+            switch (check)
+            {
+                case "RejectsEntireStaleBatch":
+                    Assert.That(Vector3.Distance(rejected, new Vector3(10, 11, 13)), Is.LessThan(0.01f));
+                    break;
+                case "AppliesCompatibleBatch":
+                    Assert.That(Vector3.Distance(accepted, new Vector3(20, 25, 27)), Is.LessThan(0.01f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>A deferred conversion failure remains observable when newer work replaces completed packets.</summary>
+        /// <param name="check">The behavior to check for this scenario.</param>
         [UnityTest]
-        public IEnumerator ConversionFailure_RemainsObservableThroughBurstUpdates()
+        public IEnumerator ConversionFailure_RemainsObservableThroughBurstUpdates(
+            [ValueSource(nameof(RemainsObservableThroughBurstUpdatesObservations))] string check)
         {
             // Arrange. Start with an available Ghost to observe the conversion failure.
             var origin = new GeoPosition(0, 45, 0);
@@ -426,8 +562,17 @@ namespace Emas.Tests
             yield return WaitUntil(() => ghost.LastError != null);
 
             // Assert. The original error remains observable and the root becomes unavailable.
-            Assert.That(ghost.LastError, Is.TypeOf<ArgumentOutOfRangeException>());
-            Assert.That(ghost.IsAvailable, Is.False);
+            switch (check)
+            {
+                case "RetainsConversionError":
+                    Assert.That(ghost.LastError, Is.TypeOf<ArgumentOutOfRangeException>());
+                    break;
+                case "MarksGhostUnavailable":
+                    Assert.That(ghost.IsAvailable, Is.False);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         private IEnumerator WaitUntil(Func<bool> condition)
@@ -439,7 +584,10 @@ namespace Emas.Tests
                 _realm.Update();
             }
 
-            Assert.That(condition(), Is.True, "The expected spatial result was not applied within the frame bound.");
+            if (!condition())
+            {
+                throw new TimeoutException("Spatial result did not apply within 120 frames.");
+            }
         }
 
         private IEnumerator WaitForSpatialCompletion(Func<bool> condition)
@@ -449,7 +597,10 @@ namespace Emas.Tests
                 yield return null;
             }
 
-            Assert.That(condition(), Is.True, "The current worker packet did not complete within the frame bound.");
+            if (!condition())
+            {
+                throw new TimeoutException("Worker packet did not complete within 120 frames.");
+            }
         }
     }
 }

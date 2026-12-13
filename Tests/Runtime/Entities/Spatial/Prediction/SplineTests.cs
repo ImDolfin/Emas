@@ -45,8 +45,13 @@ namespace Emas.Tests
         /// Irregular pose and SDK velocity histories extend cubic motion, remain isolated on shared instances and exclude
         /// future-only derivatives.
         /// </summary>
-        [Test]
-        public void CubicMotion_UsesTimestampedHistoryAndHonorsSdkDerivatives()
+        /// <param name="check">The behavior to verify.</param>
+        [TestCase("FitsRecentPoses")]
+        [TestCase("ExcludesFutureRates")]
+        [TestCase("UsesSdkRates")]
+        [TestCase("RespectsSdkConstraints")]
+        [TestCase("AlignsEarlierRates")]
+        public void CubicMotion_UsesTimestampedHistoryAndHonorsSdkDerivatives(string check)
         {
             // Arrange
             SplineExtrapolation strategy = new SplineExtrapolation();
@@ -97,13 +102,33 @@ namespace Emas.Tests
             Double3 aligned = Path(origin, velocity, acceleration, jerk, 0.5d)
                 - Path(origin, velocity, acceleration, jerk, 0.3d);
             double alignedError = SourceError(rates, origin + aligned);
-            Assert.That(new[] { poseError, futureRateError, sdkRateError, constrainedError, alignedError },
-                Is.All.LessThan(0.001d));
+            switch (check)
+            {
+                case "FitsRecentPoses":
+                    Assert.That(poseError, Is.LessThan(0.001d));
+                    break;
+                case "ExcludesFutureRates":
+                    Assert.That(futureRateError, Is.LessThan(0.001d));
+                    break;
+                case "UsesSdkRates":
+                    Assert.That(sdkRateError, Is.LessThan(0.001d));
+                    break;
+                case "RespectsSdkConstraints":
+                    Assert.That(constrainedError, Is.LessThan(0.001d));
+                    break;
+                case "AlignsEarlierRates":
+                    Assert.That(alignedError, Is.LessThan(0.001d));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>A spline without observations preserves the request's starting pose.</summary>
-        [Test]
-        public void Spline_WithoutObservationsPreservesTheRequestedPose()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("PreservesPosition")]
+        [TestCase("PreservesRotation")]
+        public void Spline_WithoutObservationsPreservesTheRequestedPose(string observation)
         {
             // Arrange
             SplineExtrapolation strategy = new SplineExtrapolation();
@@ -115,16 +140,31 @@ namespace Emas.Tests
                 default(ExtrapolationContext), default(ExtrapolationContext), position, rotation, 0, 0));
 
             // Assert
-            Assert.That(prediction.Position, Is.EqualTo(position));
-            Assert.That(Quaternion.Angle(prediction.Rotation, rotation), Is.LessThan(0.01f));
+            switch (observation)
+            {
+                case "PreservesPosition":
+                    Assert.That(prediction.Position, Is.EqualTo(position));
+                    break;
+                case "PreservesRotation":
+                    Assert.That(Quaternion.Angle(prediction.Rotation, rotation), Is.LessThan(0.01f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Sparse streams upgrade from held to linear and quadratic motion; teleports and untimed input discard old curve
         /// estimates.
         /// </summary>
-        [Test]
-        public void SparseHistory_FallsBackAndRestartsAfterDiscontinuities()
+        /// <param name="check">The behavior to verify.</param>
+        [TestCase("HoldsSingleObservation")]
+        [TestCase("UsesLinearFit")]
+        [TestCase("UsesQuadraticFit")]
+        [TestCase("ClearsHistoryOnReset")]
+        [TestCase("RecoversFitAfterReset")]
+        [TestCase("UntimedInputClearsTimedFit")]
+        public void SparseHistory_FallsBackAndRestartsAfterDiscontinuities(string check)
         {
             // Arrange
             Spatial spatial = Create("sparse", new SplineExtrapolation(), out Extrapolation motion);
@@ -165,8 +205,29 @@ namespace Emas.Tests
 
             // Assert
             double untimedError = SourceError(spatial, origin + new Double3(0.46d, 0, 0));
-            Assert.That(new[] { heldError, linearError, quadraticError, resetError, recoveredError, untimedError },
-                Is.All.LessThan(0.001d));
+            switch (check)
+            {
+                case "HoldsSingleObservation":
+                    Assert.That(heldError, Is.LessThan(0.001d));
+                    break;
+                case "UsesLinearFit":
+                    Assert.That(linearError, Is.LessThan(0.001d));
+                    break;
+                case "UsesQuadraticFit":
+                    Assert.That(quadraticError, Is.LessThan(0.001d));
+                    break;
+                case "ClearsHistoryOnReset":
+                    Assert.That(resetError, Is.LessThan(0.001d));
+                    break;
+                case "RecoversFitAfterReset":
+                    Assert.That(recoveredError, Is.LessThan(0.001d));
+                    break;
+                case "UntimedInputClearsTimedFit":
+                    Assert.That(untimedError, Is.LessThan(0.001d));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
+            }
         }
 
         /// <summary>
@@ -174,10 +235,17 @@ namespace Emas.Tests
         /// representations.
         /// </summary>
         /// <param name="space">The orientation representation supplied by the integration.</param>
-        [TestCase(RotationSpace.Source)]
-        [TestCase(RotationSpace.Geographic)]
-        [TestCase(RotationSpace.EarthCentered)]
-        public void RotationHistory_ExtendsCurvesAcrossRotationSpaces(RotationSpace space)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(RotationSpace.Source, "EstimatedDerivative")]
+        [TestCase(RotationSpace.Geographic, "EstimatedDerivative")]
+        [TestCase(RotationSpace.EarthCentered, "EstimatedDerivative")]
+        [TestCase(RotationSpace.Source, "SuppliedDerivative")]
+        [TestCase(RotationSpace.Geographic, "SuppliedDerivative")]
+        [TestCase(RotationSpace.EarthCentered, "SuppliedDerivative")]
+        [TestCase(RotationSpace.Source, "RecoversAfterDerivativeReset")]
+        [TestCase(RotationSpace.Geographic, "RecoversAfterDerivativeReset")]
+        [TestCase(RotationSpace.EarthCentered, "RecoversAfterDerivativeReset")]
+        public void RotationHistory_ExtendsCurvesAcrossRotationSpaces(RotationSpace space, string observation)
         {
             // Arrange
             GeoPosition origin = new GeoPosition(48, 11, 1200);
@@ -251,10 +319,21 @@ namespace Emas.Tests
 
             // Assert
             Quaternion predicted = Quaternion.AngleAxis((float)(Bank(0.45d) * Mathf.Rad2Deg), Vector3.forward);
-            Assert.That(Quaternion.Angle(estimated, predicted), Is.LessThan(0.08f));
-            Assert.That(Quaternion.Angle(supplied, predicted), Is.LessThan(0.05f));
-            Assert.That(Quaternion.Angle(spatial.transform.rotation,
-                Quaternion.AngleAxis((float)(Bank(0.5d) * Mathf.Rad2Deg), Vector3.forward)), Is.LessThan(0.05f));
+            switch (observation)
+            {
+                case "EstimatedDerivative":
+                    Assert.That(Quaternion.Angle(estimated, predicted), Is.LessThan(0.08f));
+                    break;
+                case "SuppliedDerivative":
+                    Assert.That(Quaternion.Angle(supplied, predicted), Is.LessThan(0.05f));
+                    break;
+                case "RecoversAfterDerivativeReset":
+                    Assert.That(Quaternion.Angle(spatial.transform.rotation,
+                        Quaternion.AngleAxis((float)(Bank(0.5d) * Mathf.Rad2Deg), Vector3.forward)), Is.LessThan(0.05f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>

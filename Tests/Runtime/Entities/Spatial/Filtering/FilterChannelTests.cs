@@ -39,11 +39,30 @@ namespace Emas.Tests
             }
         }
 
+        private static readonly string[] MissingChannelsUseEstimateReceiptTimesObservations =
+        {
+            "PositionReceiptTimeline",
+            "RotationReceiptTimeline",
+            "EstimatedPositionDisplayed",
+            "EstimatedRotationDisplayed",
+            "NoRawPositionTime",
+            "NoRawRotationTime",
+        };
+
         /// <summary>
         /// A filter can withdraw and recover one pose channel while preserving the availability of the raw channels.
         /// </summary>
-        [Test]
-        public void Filters_SupplyMissingChannelsAndRetainIndependentAvailability()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("RetainsHeading")]
+        [TestCase("RetainsObservedPosition")]
+        [TestCase("DropsEstimatedPosition")]
+        [TestCase("RotationOnlyEntityStaysInRange")]
+        [TestCase("FilterSuppliesRotation")]
+        [TestCase("FilterSuppliesPosition")]
+        [TestCase("DoesNotCreateRawRotation")]
+        [TestCase("DoesNotCreateRawPosition")]
+        [TestCase("ObservedPoseRequiresRawPosition")]
+        public void Filters_SupplyMissingChannelsAndRetainIndependentAvailability(string observation)
         {
             // Arrange
             Spatial positionOnly = Create("estimated heading", out _);
@@ -75,22 +94,57 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
-            Assert.That(Quaternion.Angle(heldHeading, Quaternion.AngleAxis(90, Vector3.up)), Is.LessThan(0.01f));
-            Assert.That(keptPosition, Is.True);
-            Assert.That(keptEstimatedPosition, Is.False);
-            Assert.That(rotationOnly.IsInRange, Is.True);
-            Assert.That(Quaternion.Angle(positionOnly.transform.rotation, heading.Rotation.Value), Is.LessThan(0.01f));
-            Assert.That(rotationOnly.transform.position, Is.EqualTo(new Vector3(7, 8, 9)));
-            Assert.That(positionOnly.HasRotation || rotationOnly.HasPosition, Is.False);
-            Assert.That(rotationOnly.TryGetObservedUnityPose(out _), Is.False);
+            switch (observation)
+            {
+                case "RetainsHeading":
+                    Assert.That(Quaternion.Angle(heldHeading, Quaternion.AngleAxis(90, Vector3.up)), Is.LessThan(0.01f));
+                    break;
+                case "RetainsObservedPosition":
+                    Assert.That(keptPosition, Is.True);
+                    break;
+                case "DropsEstimatedPosition":
+                    Assert.That(keptEstimatedPosition, Is.False);
+                    break;
+                case "RotationOnlyEntityStaysInRange":
+                    Assert.That(rotationOnly.IsInRange, Is.True);
+                    break;
+                case "FilterSuppliesRotation":
+                    Assert.That(Quaternion.Angle(positionOnly.transform.rotation, heading.Rotation.Value), Is.LessThan(0.01f));
+                    break;
+                case "FilterSuppliesPosition":
+                    Assert.That(rotationOnly.transform.position, Is.EqualTo(new Vector3(7, 8, 9)));
+                    break;
+                case "DoesNotCreateRawRotation":
+                    Assert.That(positionOnly.HasRotation, Is.False);
+                    break;
+                case "DoesNotCreateRawPosition":
+                    Assert.That(rotationOnly.HasPosition, Is.False);
+                    break;
+                case "ObservedPoseRequiresRawPosition":
+                    Assert.That(rotationOnly.TryGetObservedUnityPose(out _), Is.False);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// An estimated pose can supply a followed reference; estimated-only positions use their own range while raw positions
         /// retain observation-based limits.
         /// </summary>
-        [Test]
-        public void Filters_SupplyFollowedReferenceAndPreserveObservationRange()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("ReferenceUsesEstimatedPosition")]
+        [TestCase("EstimatedPeerStartsCulled")]
+        [TestCase("RawPeerStartsCulled")]
+        [TestCase("EstimateMakesPeerVisible")]
+        [TestCase("PeerProjectsFromEstimate")]
+        [TestCase("ReferenceLosesRange")]
+        [TestCase("ReferenceBecomesUnavailable")]
+        [TestCase("PeerStaysInRangeOnReferenceLoss")]
+        [TestCase("PeerProjectsInHeldFrame")]
+        [TestCase("ReferenceRecoversRange")]
+        [TestCase("PeerRecoversRange")]
+        public void Filters_SupplyFollowedReferenceAndPreserveObservationRange(string observation)
         {
             // Arrange
             Spatial reference = Create("estimated reference", out _);
@@ -113,7 +167,8 @@ namespace Emas.Tests
             // Act. Project the estimates and move the estimated peer to the range limit.
             TestRealm.Update();
             Double3 followedPosition = ProjectionTestValues.Source(TestRealm).Position;
-            bool initiallyCulled = !estimated.IsInRange && !rawOutside.IsInRange;
+            bool estimatedInitiallyCulled = !estimated.IsInRange;
+            bool rawPeerInitiallyCulled = !rawOutside.IsInRange;
 
             estimatedPose.Position = new Double3(120, 0, 0);
             TestRealm.Update();
@@ -123,7 +178,8 @@ namespace Emas.Tests
             // Withdraw the followed position and let the next update restore it.
             referenceEstimate.DropPosition = true;
             TestRealm.Update();
-            bool followedPositionLost = !reference.IsInRange && !ProjectionTestValues.Source(TestRealm).IsAvailable;
+            bool referenceStillInRange = reference.IsInRange;
+            bool referenceStillAvailable = ProjectionTestValues.Source(TestRealm).IsAvailable;
             bool peerRetained = peer.IsInRange;
             Vector3 peerWhileReferenceMissing = peer.transform.position;
 
@@ -131,23 +187,55 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
-            Assert.That(followedPosition, Is.EqualTo(referenceEstimate.Position.Value));
-            Assert.That(initiallyCulled, Is.True);
-            Assert.That(estimatedPeerVisible, Is.True);
-            Assert.That(Vector3.Distance(estimatedPeerPosition, new Vector3(0, 0, 20)), Is.LessThan(0.0001f));
-            Assert.That(followedPositionLost, Is.True);
-            Assert.That(peerRetained, Is.True, "Reference loss preserves the last valid frame for peers.");
-            Assert.That(Vector3.Distance(peerWhileReferenceMissing, new Vector3(0, 0, 10)), Is.LessThan(0.0001f));
-            Assert.That(reference.IsInRange && peer.IsInRange, Is.True);
+            switch (observation)
+            {
+                case "ReferenceUsesEstimatedPosition":
+                    Assert.That(followedPosition, Is.EqualTo(referenceEstimate.Position.Value));
+                    break;
+                case "EstimatedPeerStartsCulled":
+                    Assert.That(estimatedInitiallyCulled, Is.True);
+                    break;
+                case "RawPeerStartsCulled":
+                    Assert.That(rawPeerInitiallyCulled, Is.True);
+                    break;
+                case "EstimateMakesPeerVisible":
+                    Assert.That(estimatedPeerVisible, Is.True);
+                    break;
+                case "PeerProjectsFromEstimate":
+                    Assert.That(Vector3.Distance(estimatedPeerPosition, new Vector3(0, 0, 20)), Is.LessThan(0.0001f));
+                    break;
+                case "ReferenceLosesRange":
+                    Assert.That(referenceStillInRange, Is.False);
+                    break;
+                case "ReferenceBecomesUnavailable":
+                    Assert.That(referenceStillAvailable, Is.False);
+                    break;
+                case "PeerStaysInRangeOnReferenceLoss":
+                    Assert.That(peerRetained, Is.True, "Reference loss preserves the last valid frame for peers.");
+                    break;
+                case "PeerProjectsInHeldFrame":
+                    Assert.That(Vector3.Distance(peerWhileReferenceMissing, new Vector3(0, 0, 10)), Is.LessThan(0.0001f));
+                    break;
+                case "ReferenceRecoversRange":
+                    Assert.That(reference.IsInRange, Is.True);
+                    break;
+                case "PeerRecoversRange":
+                    Assert.That(peer.IsInRange, Is.True);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Moving filter-only channels start arrival timing at their estimate, retain held age and independently refresh changed
         /// or recovered output.
         /// </summary>
+        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that advances the filter's unscaled receipt clock.</returns>
         [UnityTest]
-        public IEnumerator Filters_MissingChannelsUseEstimateReceiptTimes()
+        public IEnumerator Filters_MissingChannelsUseEstimateReceiptTimes(
+            [ValueSource(nameof(MissingChannelsUseEstimateReceiptTimesObservations))] string observation)
         {
             // Arrange. Let application uptime advance before the estimator supplies its first pose.
             yield return new WaitForSecondsRealtime(0.03f);
@@ -189,17 +277,35 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
-            Assert.That(new[] { first.PositionSeconds, held.PositionSeconds, refreshedPosition.PositionSeconds,
-                    refreshedRotation.PositionSeconds, model.Request.PositionSeconds },
-                Is.EqualTo(new[] { 0.2d, 0.2d + heldAge, 0.2d, 0.2d + rotationReceipt - positionReceipt, 0d })
-                    .Within(0.00001d));
-            Assert.That(new[] { first.RotationSeconds, held.RotationSeconds, refreshedPosition.RotationSeconds,
-                    refreshedRotation.RotationSeconds, model.Request.RotationSeconds },
-                Is.EqualTo(new[] { 0.2d, 0.2d + heldAge, 0.2d + positionReceipt - firstReceipt, 0.2d, 0d })
-                    .Within(0.00001d));
-            Assert.That(spatial.transform.position.x, Is.EqualTo(20f).Within(0.0001f));
-            Assert.That(Quaternion.Angle(spatial.transform.rotation, estimate.Rotation.Value), Is.LessThan(0.01f));
-            Assert.That(spatial.PositionTime.HasValue || spatial.RotationTime.HasValue, Is.False);
+            switch (observation)
+            {
+                case "PositionReceiptTimeline":
+                    Assert.That(new[] { first.PositionSeconds, held.PositionSeconds, refreshedPosition.PositionSeconds,
+                            refreshedRotation.PositionSeconds, model.Request.PositionSeconds },
+                        Is.EqualTo(new[] { 0.2d, 0.2d + heldAge, 0.2d, 0.2d + rotationReceipt - positionReceipt, 0d })
+                            .Within(0.00001d));
+                    break;
+                case "RotationReceiptTimeline":
+                    Assert.That(new[] { first.RotationSeconds, held.RotationSeconds, refreshedPosition.RotationSeconds,
+                            refreshedRotation.RotationSeconds, model.Request.RotationSeconds },
+                        Is.EqualTo(new[] { 0.2d, 0.2d + heldAge, 0.2d + positionReceipt - firstReceipt, 0.2d, 0d })
+                            .Within(0.00001d));
+                    break;
+                case "EstimatedPositionDisplayed":
+                    Assert.That(spatial.transform.position.x, Is.EqualTo(20f).Within(0.0001f));
+                    break;
+                case "EstimatedRotationDisplayed":
+                    Assert.That(Quaternion.Angle(spatial.transform.rotation, estimate.Rotation.Value), Is.LessThan(0.01f));
+                    break;
+                case "NoRawPositionTime":
+                    Assert.That(spatial.PositionTime, Is.Null);
+                    break;
+                case "NoRawRotationTime":
+                    Assert.That(spatial.RotationTime, Is.Null);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
     }
 }

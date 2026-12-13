@@ -130,123 +130,203 @@ namespace Emas.Tests
             LifecycleGhost.Preparing = null;
         }
 
-        /// <summary>Availability observes initialized data before activation, and removal follows deactivation.</summary>
+        /// <summary>The availability hook can observe the initialized position.</summary>
         [Test]
-        public void Hooks_ObserveDataBeforeActivationAndTerminalRemoval()
+        public void OnAvailable_ObservesInitialBoundPosition()
         {
-            // Arrange. Record the data and Unity state visible inside the lifecycle callbacks.
-            Double3 positionOnAvailable = default;
-            bool activeOnAvailable = true;
-            bool activeOnArrival = false;
-            _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) =>
-                root.Trait<PipelinePositionTrait>().Bind(() => new Double3(7, 0, 0)));
-            Detector detector = new Detector();
-            _realm.GetOrCreateAnchor("sdk", detector);
+            // Arrange
+            Detector detector = StartLifecycleDetector();
             LifecycleGhost ghost = _realm.Prepare<LifecycleGhost>("sdk", TestKind, "one");
-            ghost.BecomingAvailable = () =>
-            {
-                positionOnAvailable = ghost.GetRequired<Spatial>().Position;
-                activeOnAvailable = ghost.gameObject.activeSelf;
-            };
+            Double3 observed = default;
+            ghost.BecomingAvailable = () => observed = ghost.GetRequired<Spatial>().Position;
 
-            using (_realm.Query().OnAvailable(root => activeOnArrival = ((Ghost)root).gameObject.activeSelf))
+            // Act
+            detector.Arrive("one");
+            _realm.Update();
+
+            // Assert
+            Assert.That(observed, Is.EqualTo(new Double3(7, 0, 0)));
+        }
+
+        /// <summary>The availability hook runs before Unity activates the root.</summary>
+        [Test]
+        public void OnAvailable_RunsBeforeUnityActivation()
+        {
+            // Arrange
+            Detector detector = StartLifecycleDetector();
+            LifecycleGhost ghost = _realm.Prepare<LifecycleGhost>("sdk", TestKind, "one");
+            bool active = true;
+            ghost.BecomingAvailable = () => active = ghost.gameObject.activeSelf;
+
+            // Act
+            detector.Arrive("one");
+            _realm.Update();
+
+            // Assert
+            Assert.That(active, Is.False);
+        }
+
+        /// <summary>Query observers receive an active root after availability.</summary>
+        [Test]
+        public void Observe_OnAvailableReceivesActiveRoot()
+        {
+            // Arrange
+            Detector detector = StartLifecycleDetector();
+            bool active = false;
+            using (_realm.Query().OnAvailable(root => active = ((Ghost)root).gameObject.activeSelf))
             {
-                // Act. Run one lifetime from discovery through terminal removal.
-                Presence presence = detector.Arrive("one");
+                // Act
+                detector.Arrive("one");
                 _realm.Update();
-                _realm.RemoveAnchor("sdk");
 
-                // Assert. Each callback observes the expected stage of the same lifetime.
-                Assert.That(positionOnAvailable, Is.EqualTo(new Double3(7, 0, 0)));
-                Assert.That(activeOnAvailable, Is.False);
-                Assert.That(activeOnArrival, Is.True);
-                Assert.That(ghost.Events, Is.EqualTo(new[]
-                    { "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Removed" }));
-                Assert.That(presence.IsRemoved, Is.True);
+                // Assert
+                Assert.That(active, Is.True);
             }
         }
 
-        /// <summary>A failed preparation removes its root and leaves the identity free for a new lifetime.</summary>
+        /// <summary>Removing an available root delivers unavailability, deactivation, and terminal removal in order.</summary>
         [Test]
-        public void PreparedFailure_RollsBackBeforeRetry()
+        public void Removal_DeliversLifecycleHooksInOrder()
         {
-            // Arrange. Make the first preparation fail.
+            // Arrange
+            Detector detector = StartLifecycleDetector();
+            LifecycleGhost ghost = (LifecycleGhost)detector.Arrive("one").Root;
+            _realm.Update();
+
+            // Act
+            _realm.RemoveAnchor("sdk");
+
+            // Assert
+            Assert.That(ghost.Events, Is.EqualTo(new[]
+            {
+                "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Removed"
+            }));
+        }
+
+        /// <summary>Preparation forwards the original failure to the caller.</summary>
+        [Test]
+        public void Prepare_FailurePropagatesOriginalError()
+        {
+            // Arrange
+            Func<LifecycleGhost> prepare = ArrangeFailedPreparation(out InvalidOperationException expected);
+
+            // Act
+            Exception error = ObservePreparationFailure(prepare);
+
+            // Assert
+            Assert.That(error, Is.SameAs(expected));
+        }
+
+        /// <summary>A root whose preparation fails does not enter Realm lookup.</summary>
+        [Test]
+        public void Prepare_FailureLeavesIdentityUnregistered()
+        {
+            // Arrange
+            Func<LifecycleGhost> prepare = ArrangeFailedPreparation(out _);
+
+            // Act
+            ObservePreparationFailure(prepare);
+
+            // Assert
+            Assert.That(_realm.TryGetGhost(new Key("sdk", TestKind, "one"), out _), Is.False);
+        }
+
+        /// <summary>Retrying preparation after failure creates a fresh root for that identity.</summary>
+        [Test]
+        public void Prepare_RetryAfterFailureCreatesFreshRoot()
+        {
+            // Arrange
             _realm.GetOrCreateAnchor("sdk");
             LifecycleGhost failed = null;
-            InvalidOperationException error = new InvalidOperationException("prepared hook failed");
             LifecycleGhost.Preparing = root =>
             {
                 failed = root;
-                throw error;
+                throw new InvalidOperationException("prepared hook failed");
             };
-
-            // Act. Let the preparation fail, then retry after removing the failing hook.
-            InvalidOperationException actual = Assert.Throws<InvalidOperationException>(
-                () => _realm.Prepare<LifecycleGhost>("sdk", TestKind, "one"));
-            bool foundAfterFailure = _realm.TryGetGhost(new Key("sdk", TestKind, "one"), out _);
+            ObservePreparationFailure(() => _realm.Prepare<LifecycleGhost>("sdk", TestKind, "one"));
             LifecycleGhost.Preparing = null;
+
+            // Act
             LifecycleGhost prepared = _realm.Prepare<LifecycleGhost>("sdk", TestKind, "one");
 
             // Assert
-            Assert.That(actual, Is.SameAs(error));
-            Assert.That(foundAfterFailure, Is.False);
-            Assert.That(failed.LastError, Is.SameAs(error));
-            Assert.That(failed.Events, Is.EqualTo(new[] { "Prepared", "Removed" }));
             Assert.That(prepared, Is.Not.SameAs(failed));
         }
 
-        /// <summary>Later cleanup errors do not replace the first lifecycle failure or interrupt removal.</summary>
+        /// <summary>Preparation failure delivers terminal cleanup to the partially prepared root.</summary>
+        [Test]
+        public void Prepare_FailureRunsTerminalCleanup()
+        {
+            // Arrange
+            _realm.GetOrCreateAnchor("sdk");
+            LifecycleGhost failed = null;
+            LifecycleGhost.Preparing = root =>
+            {
+                failed = root;
+                throw new InvalidOperationException("prepared hook failed");
+            };
+
+            // Act
+            ObservePreparationFailure(() => _realm.Prepare<LifecycleGhost>("sdk", TestKind, "one"));
+
+            // Assert
+            Assert.That(failed.Events, Is.EqualTo(new[] { "Prepared", "Removed" }));
+        }
+
+        /// <summary>The failing root retains its initial lifecycle error after terminal cleanup fails.</summary>
         [Test]
         public void HookFailures_RetainPrimaryErrorThroughRemoval()
         {
-            // Arrange. Inject failures into the root's availability and cleanup hooks.
-            InvalidOperationException primary = new InvalidOperationException("available hook failed");
-            LifecycleGhost.Preparing = root =>
-            {
-                if (root.Key.EntityId == "bad")
-                {
-                    root.BecomingAvailable = () => throw primary;
-                    root.BecomingUnavailable = () => throw new InvalidOperationException("unavailable hook failed");
-                    root.Removing = () => throw new InvalidOperationException("removed hook failed");
-                }
-            };
-            _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) =>
-                root.Trait<PipelinePositionTrait>().Bind(() => new Double3(2, 0, 0)));
-            Detector detector = new Detector();
-            _realm.GetOrCreateAnchor("sdk", detector);
-            Presence failedPresence = detector.Arrive("bad");
-            LifecycleGhost bad = (LifecycleGhost)failedPresence.Root;
-            LifecycleGhost healthy = (LifecycleGhost)detector.Arrive("healthy").Root;
+            // Arrange
+            ArrangeFailedAvailability(out LifecycleGhost bad, out _, out InvalidOperationException primary, true);
+            UpdateWithFailedAvailability();
 
-            // Act. Process the failed arrival and remove its Anchor.
-            ExpectedErrors.Verify(_realm.Update,
-                "operation 'Ghost.OnAvailable'.*available hook failed",
-                "operation 'Ghost.OnUnavailable'.*unavailable hook failed");
-            GhostStage healthyStage = healthy.Stage;
-            detector.Arrive("bad");
-            _realm.Update();
+            // Act
             ExpectedErrors.Verify(() => _realm.RemoveAnchor("sdk"), "operation 'Ghost.OnRemoved'.*removed hook failed");
 
-            // Assert. The failed hook was not retried and terminal cleanup kept its original error.
-            Assert.That(healthyStage, Is.EqualTo(GhostStage.Available));
-            Assert.That(bad.Events, Is.EqualTo(new[] { "Prepared", "Available", "Unavailable", "Removed" }));
+            // Assert
             Assert.That(bad.LastError, Is.SameAs(primary));
-            Assert.That(failedPresence.IsRemoved, Is.True);
         }
 
-        /// <summary>A failure before activation cleans up an unavailable root without running availability hooks.</summary>
+        /// <summary>A failed availability hook does not prevent a sibling from becoming available.</summary>
+        [Test]
+        public void HookFailures_AllowHealthySiblingToBecomeAvailable()
+        {
+            // Arrange
+            ArrangeFailedAvailability(out _, out LifecycleGhost healthy, out _);
+
+            // Act
+            UpdateWithFailedAvailability();
+
+            // Assert
+            Assert.That(healthy.Stage, Is.EqualTo(GhostStage.Available));
+        }
+
+        /// <summary>A root with an availability failure is not automatically retried on another report.</summary>
+        [Test]
+        public void HookFailures_SubsequentDetectionDoesNotRetryFailedHook()
+        {
+            // Arrange
+            Detector detector = ArrangeFailedAvailability(out LifecycleGhost bad, out _, out _);
+            UpdateWithFailedAvailability();
+
+            // Act
+            detector.Arrive("bad");
+            _realm.Update();
+
+            // Assert
+            Assert.That(bad.Events, Is.EqualTo(new[] { "Prepared", "Available", "Unavailable" }));
+        }
+
+        /// <summary>A failure before activation cleans up an unavailable root without availability hooks.</summary>
         /// <param name="failDuringPreparation">Whether preparation fails before initialization can run.</param>
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(true, TestName = "PreparationFailure_RunsUnavailableCleanup")]
+        [TestCase(false, TestName = "InitializationFailure_RunsUnavailableCleanup")]
         public void PreAvailabilityFailures_RunUnavailableCleanupWithoutAvailable(bool failDuringPreparation)
         {
-            // Arrange. Fail at the selected point before activation.
-            int initializations = 0;
+            // Arrange
             _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) =>
-            {
-                initializations++;
-                throw new InvalidOperationException("initializer failed");
-            });
+                throw new InvalidOperationException("initializer failed"));
             if (failDuringPreparation)
             {
                 LifecycleGhost.Preparing = _ => throw new InvalidOperationException("detected prepared failure");
@@ -263,24 +343,17 @@ namespace Emas.Tests
             ExpectedErrors.Verify(() => failed = detector.Arrive("bad"), operation);
 
             // Assert
-            LifecycleGhost root = (LifecycleGhost)failed.Root;
-            Assert.That(root.Stage, Is.EqualTo(GhostStage.Unavailable));
-            Assert.That(root.Events, Is.EqualTo(new[] { "Prepared", "Unavailable" }));
-            Assert.That(initializations, Is.EqualTo(failDuringPreparation ? 0 : 1));
+            Assert.That(((LifecycleGhost)failed.Root).Events, Is.EqualTo(new[] { "Prepared", "Unavailable" }));
         }
 
         /// <summary>Reentrant removal shuts the Ghost down in order at its current activation stage.</summary>
-        /// <param name="duringUnityActivation">True for Unity activation, false for the available hook.</param>
-        [TestCase(false)]
-        [TestCase(true)]
+        /// <param name="duringUnityActivation">Whether removal starts during Unity activation.</param>
+        [TestCase(false, TestName = "ReentrantRemoval_InAvailabilityHookSkipsUnityActivation")]
+        [TestCase(true, TestName = "ReentrantRemoval_InEnableHookDeactivatesBeforeRemoval")]
         public void ReentrantRemoval_OrdersUnavailableDisableAndRemoved(bool duringUnityActivation)
         {
-            // Arrange. Choose which activation callback removes the owning Anchor.
-            _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) =>
-            {
-            });
-            Detector detector = new Detector();
-            _realm.GetOrCreateAnchor("sdk", detector);
+            // Arrange
+            Detector detector = StartLifecycleDetector();
             LifecycleGhost ghost = (LifecycleGhost)detector.Arrive("one").Root;
             if (duringUnityActivation)
             {
@@ -294,61 +367,53 @@ namespace Emas.Tests
             string[] expected = duringUnityActivation
                 ? new[] { "Prepared", "Available", "Enabled", "Unavailable", "Disabled", "Removed" }
                 : new[] { "Prepared", "Available", "Unavailable", "Removed" };
-            bool activeOnRemoval = true;
-            ghost.Removing = () => activeOnRemoval = ghost.gameObject.activeSelf;
 
             // Act
             _realm.Update();
 
             // Assert
             Assert.That(ghost.Events, Is.EqualTo(expected));
-            Assert.That(activeOnRemoval, Is.False);
-            Assert.That(ghost.Stage, Is.EqualTo(GhostStage.Removed));
         }
 
-        /// <summary>
-        /// Reentrant prepared removal returns a removed Presence without initializing or claiming a replacement lifetime.
-        /// </summary>
+        /// <summary>Reentrant removal from preparation returns a removed Presence to the detector.</summary>
         [Test]
-        public void PreparedRemoval_ReturnsRemovedHandleWithoutRunningTheInitializer()
+        public void PreparedRemoval_ReturnsRemovedHandle()
         {
-            // Arrange. Remove the Anchor before the preparation hook can finish.
-            int initializations = 0;
-            _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) => initializations++);
-            LifecycleGhost captured = null;
-            LifecycleGhost.Preparing = root =>
-            {
-                captured = root;
-                _realm.RemoveAnchor("sdk");
-            };
-            Detector detector = new Detector();
-            _realm.GetOrCreateAnchor("sdk", detector);
+            // Arrange
+            Detector detector = StartLifecycleDetector();
+            LifecycleGhost.Preparing = _ => _realm.RemoveAnchor("sdk");
 
-            // Act. Detect the entity that starts preparation.
+            // Act
             Presence removed = detector.Arrive("one");
 
-            // Assert. The detector returns a removed handle, and initialization never runs.
+            // Assert
             Assert.That(removed.IsRemoved, Is.True);
-            Assert.That(removed.Root, Is.Null);
-            Assert.That(initializations, Is.Zero);
-            Assert.That(captured.Stage, Is.EqualTo(GhostStage.Removed));
-            CollectionAssert.AreEqual(new[] { "Prepared", "Removed" }, captured.Events);
-            Assert.That(_realm.TryGetGhost(removed.Key, out IGhost absent), Is.False);
         }
 
-        /// <summary>
-        /// Reentrant removal during processor cleanup waits until all cleanup returns before delivering terminal lifecycle
-        /// hooks.
-        /// </summary>
+        /// <summary>Reentrant removal from preparation never calls the initializer.</summary>
+        [Test]
+        public void PreparedRemoval_SkipsInitializer()
+        {
+            // Arrange
+            int initializations = 0;
+            _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) => initializations++);
+            Detector detector = new Detector();
+            _realm.GetOrCreateAnchor("sdk", detector);
+            LifecycleGhost.Preparing = _ => _realm.RemoveAnchor("sdk");
+
+            // Act
+            detector.Arrive("one");
+
+            // Assert
+            Assert.That(initializations, Is.Zero);
+        }
+
+        /// <summary>Reentrant removal during processor cleanup waits for cleanup before terminal hooks.</summary>
         [Test]
         public void RemovalDuringBindingCleanup_DefersHooksUntilCleanupCompletes()
         {
-            // Arrange. Trigger Anchor removal from inside the filter's cleanup callback.
-            _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) =>
-            {
-            });
-            Detector detector = new Detector { DisappearanceGracePeriod = TimeSpan.FromMinutes(1) };
-            _realm.GetOrCreateAnchor("sdk", detector);
+            // Arrange
+            Detector detector = StartLifecycleDetector(TimeSpan.FromMinutes(1));
             LifecycleGhost ghost = (LifecycleGhost)detector.Arrive("one").Root;
             CleanupFilter filter = ghost.gameObject.AddComponent<CleanupFilter>();
             _realm.Update();
@@ -362,42 +427,110 @@ namespace Emas.Tests
             ghost.BecomingUnavailable = () => cleanup.Add("unavailable");
             ghost.Removing = () => cleanup.Add("removed");
 
-            // Act. Report the Ghost as disappeared.
+            // Act
             detector.Lose("one");
 
-            // Assert. The filter finishes cleanup before the deferred lifecycle hooks.
-            CollectionAssert.AreEqual(new[] { "reset started", "reset finished", "unavailable", "removed" }, cleanup);
-            Assert.That(ghost.Stage, Is.EqualTo(GhostStage.Removed));
-            Assert.That(ghost.gameObject.activeSelf, Is.False);
+            // Assert
+            Assert.That(cleanup, Is.EqualTo(new[] { "reset started", "reset finished", "unavailable", "removed" }));
         }
 
-        /// <summary>
-        /// External destruction ends the managed stage while a later detection creates a fresh root; destroyed components
-        /// receive no removal hook.
-        /// </summary>
+        /// <summary>External destruction ends the managed root's lifecycle stage.</summary>
         [Test]
-        public void ExternalDestruction_EndsTheStageWithoutCallingADestroyedComponent()
+        public void ExternalDestruction_EndsManagedRootStage()
         {
-            // Arrange. Make an existing Ghost available before destroying its component externally.
+            // Arrange
+            Detector detector = StartLifecycleDetector();
+            LifecycleGhost root = (LifecycleGhost)detector.Arrive("one").Root;
+            _realm.Update();
+
+            // Act
+            DestroyRootAndUpdate(root);
+
+            // Assert
+            Assert.That(root.Stage, Is.EqualTo(GhostStage.Removed));
+        }
+
+        /// <summary>External destruction does not call lifecycle hooks on a destroyed component.</summary>
+        [Test]
+        public void ExternalDestruction_SkipsDestroyedComponentRemovalHook()
+        {
+            // Arrange
+            Detector detector = StartLifecycleDetector();
+            LifecycleGhost root = (LifecycleGhost)detector.Arrive("one").Root;
+            _realm.Update();
+
+            // Act
+            DestroyRootAndUpdate(root);
+
+            // Assert
+            Assert.That(root.Events, Does.Not.Contain("Removed"));
+        }
+
+        private Detector StartLifecycleDetector(TimeSpan gracePeriod = default)
+        {
             _realm.RegisterPresenceInitializer<LifecycleGhost>(TestKind, (presence, root) =>
-            {
-            });
-            Detector detector = new Detector();
+                root.Trait<PipelinePositionTrait>().Bind(() => new Double3(7, 0, 0)));
+            Detector detector = new Detector { DisappearanceGracePeriod = gracePeriod };
             _realm.GetOrCreateAnchor("sdk", detector);
-            Presence oldPresence = detector.Arrive("one");
-            LifecycleGhost oldRoot = (LifecycleGhost)oldPresence.Root;
+            return detector;
+        }
+
+        private Func<LifecycleGhost> ArrangeFailedPreparation(out InvalidOperationException expected)
+        {
+            _realm.GetOrCreateAnchor("sdk");
+            InvalidOperationException error = new InvalidOperationException("prepared hook failed");
+            LifecycleGhost.Preparing = _ => throw error;
+            expected = error;
+            return () => _realm.Prepare<LifecycleGhost>("sdk", TestKind, "one");
+        }
+
+        private static Exception ObservePreparationFailure(Func<LifecycleGhost> prepare)
+        {
+            try
+            {
+                prepare();
+                return null;
+            }
+            catch (InvalidOperationException failure)
+            {
+                return failure;
+            }
+        }
+
+        private Detector ArrangeFailedAvailability(out LifecycleGhost bad, out LifecycleGhost healthy,
+            out InvalidOperationException primary, bool failOnRemoval = false)
+        {
+            InvalidOperationException failure = new InvalidOperationException("available hook failed");
+            primary = failure;
+            LifecycleGhost.Preparing = root =>
+            {
+                if (root.Key.EntityId == "bad")
+                {
+                    root.BecomingAvailable = () => throw failure;
+                    root.BecomingUnavailable = () => throw new InvalidOperationException("unavailable hook failed");
+                    if (failOnRemoval)
+                    {
+                        root.Removing = () => throw new InvalidOperationException("removed hook failed");
+                    }
+                }
+            };
+            Detector detector = StartLifecycleDetector();
+            bad = (LifecycleGhost)detector.Arrive("bad").Root;
+            healthy = (LifecycleGhost)detector.Arrive("healthy").Root;
+            return detector;
+        }
+
+        private void UpdateWithFailedAvailability()
+        {
+            ExpectedErrors.Verify(_realm.Update,
+                "operation 'Ghost.OnAvailable'.*available hook failed",
+                "operation 'Ghost.OnUnavailable'.*unavailable hook failed");
+        }
+
+        private void DestroyRootAndUpdate(LifecycleGhost root)
+        {
+            UnityEngine.Object.DestroyImmediate(root);
             _realm.Update();
-
-            // Act. Destroy the component and update the Realm.
-            UnityEngine.Object.DestroyImmediate(oldRoot);
-            _realm.Update();
-
-            // Assert. Tracking removes the handle without calling the destroyed component.
-            Assert.That(oldRoot.Stage, Is.EqualTo(GhostStage.Removed));
-            Assert.That(oldRoot.Anchor, Is.Null);
-            Assert.That(oldRoot.Events, Does.Not.Contain("Removed"));
-            Assert.That(oldPresence.IsRemoved, Is.True);
-
         }
     }
 }

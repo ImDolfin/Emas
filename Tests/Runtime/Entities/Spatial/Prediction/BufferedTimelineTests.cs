@@ -9,29 +9,49 @@ namespace Emas.Tests
     /// <summary>Checks sampling of retained pose history at a shared buffered time.</summary>
     public sealed class BufferedTimelineTests : SpatialTestFixture
     {
-        /// <summary>Playback is opt-in and accepts a finite nonnegative delay.</summary>
+        private static readonly string[] PreservesMotionAcrossZeroVelocityEndpointsObservations =
+        {
+            "CrossesBufferedMidpoint",
+            "HoldsLatestPosition",
+        };
+
+        private static readonly string[] DoesNotChangeEarlierStationaryMotionObservations =
+        {
+            "GapHoldsStationaryPosition",
+            "FutureAccelerationDoesNotMoveHeldPosition",
+        };
+
+        /// <summary>Buffered playback is opt-in.</summary>
         [Test]
-        public void BufferedPlayback_RequiresAValidDelay()
+        public void BufferedPlayback_DefaultsToUnbuffered()
         {
             // Arrange
             using (Realm realm = new Realm())
             {
-                // Assert. Check the default playback policy.
+                // Act and assert
                 Assert.That(SpatialSetup.For(realm).Timing.Playback, Is.Null);
             }
+        }
 
-            // Act and assert. Reject invalid playback delays.
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(-0.01f));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(float.NaN));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => SpatialSetup.For(_realm).Timing.Playback = new BufferedInterpolation(float.PositiveInfinity));
+        /// <summary>Buffered playback requires a finite nonnegative delay.</summary>
+        /// <param name="delay">The invalid delay in seconds.</param>
+        [TestCase(-0.01f)]
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        public void BufferedPlayback_RejectsInvalidDelay(float delay)
+        {
+            // Arrange
+            SpatialTiming timing = SpatialSetup.For(_realm).Timing;
+
+            // Act and assert
+            Assert.Throws<ArgumentOutOfRangeException>(() => timing.Playback = new BufferedInterpolation(delay));
         }
 
         /// <summary>Holding future poses keeps interpolation between recorded observations.</summary>
-        [Test]
-        public void NoExtrapolation_InterpolatesAtTheBufferedMidpoint()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("InterpolatesPosition")]
+        [TestCase("InterpolatesRotation")]
+        public void NoExtrapolation_InterpolatesAtTheBufferedMidpoint(string observation)
         {
             // Arrange. Hold receipt time fixed so buffered playback reads the exact midpoint.
             ReplaceRealmWithSimulatedClock();
@@ -51,13 +71,28 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertPosition(ghost.transform.position, new Vector3(12, 0, 0), 0.1f);
-            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 135, 0));
+            switch (observation)
+            {
+                case "InterpolatesPosition":
+                    AssertPosition(ghost.transform.position, new Vector3(12, 0, 0), 0.1f);
+                    break;
+                case "InterpolatesRotation":
+                    AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 135, 0));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Buffered playback interpolates burst packets and discards old history when SDK time restarts.</summary>
-        [Test]
-        public void BufferedTimeline_InterpolatesBurstChannelsAndResetsWithTheSdkClock()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("InterpolatesPosition")]
+        [TestCase("InterpolatesRotation")]
+        [TestCase("RestartsPosition")]
+        [TestCase("RestartsRotation")]
+        [TestCase("AcceptsRestartPositionTime")]
+        [TestCase("AcceptsRestartRotationTime")]
+        public void BufferedTimeline_InterpolatesBurstChannelsAndResetsWithTheSdkClock(string observation)
         {
             // Arrange
             ReplaceRealmWithSimulatedClock();
@@ -93,9 +128,18 @@ namespace Emas.Tests
             clockSpatial.SetCartesianPosition(new Double3(1e9, 0, 0), new Timestamp(1012, 0));
             _realm.Update();
 
-            Vector3 bufferedPosition = ghost.transform.position;
-            Quaternion bufferedRotation = ghost.transform.rotation;
+            // Assert interpolation before resetting the clock.
+            switch (observation)
+            {
+                case "InterpolatesPosition":
+                    AssertPosition(ghost.transform.position, new Vector3(700, 0, 0), 0.01f);
+                    return;
+                case "InterpolatesRotation":
+                    AssertRotation(ghost.transform.rotation, Quaternion.Slerp(firstRotation, latestRotation, 0.7f));
+                    return;
+            }
 
+            // Act. Restart the SDK clock.
             SpatialSetup.For(_realm).ResetTime();
             Timestamp restarted = new Timestamp(0, 0);
             spatial.SetCartesianPosition(new Double3(1e9 + 50, 0, 0), restarted);
@@ -103,20 +147,46 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertPosition(bufferedPosition, new Vector3(700, 0, 0), 0.01f);
-            AssertRotation(bufferedRotation, Quaternion.Slerp(firstRotation, latestRotation, 0.7f));
-            AssertPosition(ghost.transform.position, new Vector3(50, 0, 0));
-            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 90, 0));
-            Assert.That(spatial.PositionTime, Is.EqualTo(restarted));
-            Assert.That(spatial.RotationTime, Is.EqualTo(restarted));
+            switch (observation)
+            {
+                case "RestartsPosition":
+                    AssertPosition(ghost.transform.position, new Vector3(50, 0, 0));
+                    break;
+                case "RestartsRotation":
+                    AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 90, 0));
+                    break;
+                case "AcceptsRestartPositionTime":
+                    Assert.That(spatial.PositionTime, Is.EqualTo(restarted));
+                    break;
+                case "AcceptsRestartRotationTime":
+                    Assert.That(spatial.RotationTime, Is.EqualTo(restarted));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// A moving geographic reference, independent peer and attached part share buffered time; exhausted buffers hold or
         /// extrapolate both pose channels only to the configured extrapolation limit.
         /// </summary>
-        [Test]
-        public void BufferedTimeline_GeographicPeersShareTimeAndGapsRespectExtrapolationLimits()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("BufferedReferenceInRange")]
+        [TestCase("BufferedPeerInRange")]
+        [TestCase("BufferedReferencePosition")]
+        [TestCase("BufferedReferenceAttitude")]
+        [TestCase("BufferedPeerPosition")]
+        [TestCase("CappedReferencePosition")]
+        [TestCase("AcceptsFutureAcceleration")]
+        [TestCase("CappedReferenceAttitude")]
+        [TestCase("HeldPeerCanBeProjected")]
+        [TestCase("HeldPeerUsesReference")]
+        [TestCase("ReferenceAtFrameOrigin")]
+        [TestCase("AttachmentUsesReference")]
+        [TestCase("PreservesRawPosition")]
+        [TestCase("PreservesPositionTime")]
+        [TestCase("PreservesRotationTime")]
+        public void BufferedTimeline_GeographicPeersShareTimeAndGapsRespectExtrapolationLimits(string observation)
         {
             // Arrange
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(1);
@@ -151,50 +221,96 @@ namespace Emas.Tests
             extrapolation.GetComponent<Spatial>()
                 .SetGeographicAcceleration(new Double3(4000, 0, 0), latest, new Timestamp(1003, 0));
 
-            // Act. Traverse the recorded history and then move the shared clock past it.
+            // Act. Project the retained history.
             _realm.Update();
 
-            Vector3 bufferedPeer = peer.transform.position;
-            bool bufferedRootsVisible = referenceSpatial.IsInRange && peerSpatial.IsInRange;
             double bufferedDistance = Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position,
                 first.ToEarthCentered());
             float bufferedAngle = Quaternion.Angle(Quaternion.identity, ProjectionTestValues.Source(_realm, frame).Rotation);
 
+            // Assert playback before moving the clock past the retained history.
+            switch (observation)
+            {
+                case "BufferedReferenceInRange":
+                    Assert.That(referenceSpatial.IsInRange, Is.True);
+                    return;
+                case "BufferedPeerInRange":
+                    Assert.That(peerSpatial.IsInRange, Is.True);
+                    return;
+                case "BufferedReferencePosition":
+                    Assert.That(bufferedDistance, Is.InRange(90, 150));
+                    return;
+                case "BufferedReferenceAttitude":
+                    Assert.That(bufferedAngle, Is.InRange(0.9f, 1.5f));
+                    return;
+                case "BufferedPeerPosition":
+                    AssertPosition(peer.transform.position, frame.UnityPosition + frame.UnityRotation * peerOffset, 0.01f);
+                    return;
+                case "AcceptsFutureAcceleration":
+                    Assert.That(extrapolation.GetComponent<Spatial>().HasAcceleration, Is.True,
+                        "Accepted future acceleration must remain raw input without changing an earlier capped playback pose.");
+                    return;
+            }
+
+            // Act. Move the playback clock past the last pose sample.
             TestGhost clock = _source.Publish("newer-clock");
             clock.gameObject.AddComponent<Spatial>().SetGeographicPosition(latest, new Timestamp(1010, 0));
             // Use this newer observation as the shared clock, without changing the followed frame origin.
             SpatialSetup.For(_realm).Timing.ClockReference = SpatialSetup.Source(_realm, clock.Key);
             _realm.Update();
 
-            // Assert
-            Assert.That(bufferedRootsVisible, Is.True);
-            Assert.That(bufferedDistance, Is.InRange(90, 150));
-            Assert.That(bufferedAngle, Is.InRange(0.9f, 1.5f));
-            AssertPosition(bufferedPeer, frame.UnityPosition + frame.UnityRotation * peerOffset, 0.01f);
-            Double3 capped = latest.ToEarthCentered() + latest.ToEarthCenteredVector(
-                velocity) * extrapolation.MaximumExtrapolation;
-            Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, capped), Is.LessThan(0.001));
-            Assert.That(extrapolation.GetComponent<Spatial>().HasAcceleration, Is.True,
-                "Accepted future acceleration must remain raw input without changing an earlier capped playback pose.");
-            AssertRotation(ProjectionTestValues.Source(_realm, frame).Rotation, Quaternion.Euler(0, 2.05f, 0));
-            Assert.That(
-                ProjectionTestValues.Local(_realm, frame)
-                    .TryToUnityPosition(peerSpatial.Position, out Vector3 heldPeer), Is.True);
-            AssertPosition(peer.transform.position, heldPeer, 0.001f);
-            AssertPosition(reference.transform.position, frame.UnityPosition);
-            AssertPosition(part.transform.position, reference.transform.position + reference.transform.rotation * partOffset);
-            Assert.That(referenceSpatial.Position, Is.EqualTo(latest.ToEarthCentered()));
-            Assert.That(referenceSpatial.PositionTime, Is.EqualTo(new Timestamp(1002, 0)));
-            Assert.That(referenceSpatial.RotationTime, Is.EqualTo(new Timestamp(1002, 0)));
+            // Assert the result after the shared clock advances.
+            switch (observation)
+            {
+                case "CappedReferencePosition":
+                    Double3 capped = latest.ToEarthCentered() + latest.ToEarthCenteredVector(velocity) *
+                        extrapolation.MaximumExtrapolation;
+                    Assert.That(
+                        Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, capped),
+                        Is.LessThan(0.001));
+                    break;
+                case "CappedReferenceAttitude":
+                    AssertRotation(ProjectionTestValues.Source(_realm, frame).Rotation, Quaternion.Euler(0, 2.05f, 0));
+                    break;
+                case "HeldPeerCanBeProjected":
+                    Assert.That(
+                        ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(peerSpatial.Position, out _), Is.True);
+                    break;
+                case "HeldPeerUsesReference":
+                    ProjectionTestValues.Local(_realm, frame).TryToUnityPosition(peerSpatial.Position, out Vector3 heldPeer);
+                    AssertPosition(peer.transform.position, heldPeer, 0.001f);
+                    break;
+                case "ReferenceAtFrameOrigin":
+                    AssertPosition(reference.transform.position, frame.UnityPosition);
+                    break;
+                case "AttachmentUsesReference":
+                    AssertPosition(
+                        part.transform.position,
+                        reference.transform.position + reference.transform.rotation * partOffset);
+                    break;
+                case "PreservesRawPosition":
+                    Assert.That(referenceSpatial.Position, Is.EqualTo(latest.ToEarthCentered()));
+                    break;
+                case "PreservesPositionTime":
+                    Assert.That(referenceSpatial.PositionTime, Is.EqualTo(new Timestamp(1002, 0)));
+                    break;
+                case "PreservesRotationTime":
+                    Assert.That(referenceSpatial.RotationTime, Is.EqualTo(new Timestamp(1002, 0)));
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(observation));
+            }
         }
 
         /// <summary>
         /// Crosses a forward-and-reverse SDK maneuver in one projection interval while both endpoint velocities are zero and a
         /// later velocity remains buffered.
         /// </summary>
+        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that holds rendering until the full maneuver reaches playback time.</returns>
         [UnityTest]
-        public IEnumerator BufferedManeuver_PreservesMotionAcrossZeroVelocityEndpoints()
+        public IEnumerator BufferedManeuver_PreservesMotionAcrossZeroVelocityEndpoints(
+            [ValueSource(nameof(PreservesMotionAcrossZeroVelocityEndpointsObservations))] string observation)
         {
             // Arrange. Store a rapid maneuver followed by a large velocity that playback has not reached yet.
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e9, 0, 0) };
@@ -226,11 +342,21 @@ namespace Emas.Tests
             while (Time.realtimeSinceStartupAsDouble < deadline);
 
             _realm.Update();
-            Vector3 afterManeuver = ghost.transform.position;
+            if (observation == "CrossesBufferedMidpoint")
+            {
+                AssertPosition(ghost.transform.position, new Vector3(5, 0, 0), 0.02f);
+                yield break;
+            }
+
+            if (observation != "HoldsLatestPosition")
+            {
+                throw new ArgumentOutOfRangeException(nameof(observation));
+            }
+
+            // Act. Continue projecting while the later velocity remains buffered.
             yield return AdvanceSmoothing(0.06);
 
             // Assert
-            AssertPosition(afterManeuver, new Vector3(5, 0, 0), 0.02f);
             AssertPosition(ghost.transform.position, new Vector3(5, 0, 0), 0.02f);
         }
 
@@ -238,9 +364,11 @@ namespace Emas.Tests
         /// Keeps a stationary smoothed pose stationary when independently timed acceleration starts during its extrapolation gap
         /// or recorded playback.
         /// </summary>
+        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that crosses an acceleration timestamp while the accepted velocity remains zero.</returns>
         [UnityTest]
-        public IEnumerator BufferedAcceleration_DoesNotChangeEarlierStationaryMotion()
+        public IEnumerator BufferedAcceleration_DoesNotChangeEarlierStationaryMotion(
+            [ValueSource(nameof(DoesNotChangeEarlierStationaryMotionObservations))] string observation)
         {
             // Arrange
             _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e9, 0, 0) };
@@ -271,7 +399,11 @@ namespace Emas.Tests
             TestGhost clock = _source.Publish("gap clock");
             clock.gameObject.AddComponent<Spatial>().SetCartesianPosition(position, new Timestamp(2, 25000000));
             _realm.Update();
-            Vector3 duringGap = ghost.transform.position;
+            if (observation == "GapHoldsStationaryPosition")
+            {
+                AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
+                yield break;
+            }
 
             // Restart with positions spanning the buffered target.
             SpatialSetup.For(_realm).ResetTime();
@@ -293,8 +425,14 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertPosition(duringGap, Vector3.zero, 0.001f);
-            AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
+            switch (observation)
+            {
+                case "FutureAccelerationDoesNotMoveHeldPosition":
+                    AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         // Generate independent observations at the same time and preserve the peer's known body offset.

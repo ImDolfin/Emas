@@ -9,13 +9,40 @@ namespace Emas.Tests
     /// <summary>Checks pose smoothing, motion assistance and history recovery.</summary>
     public sealed class SmoothingPresentationTests : SpatialTestFixture
     {
+        private static readonly string[] UsesIndependentHalfLivesWhileGameTimeIsPausedObservations =
+        {
+            "PositionsUseTheirHalfLife",
+            "VerticalPositionUsesItsHalfLife",
+            "RotationUsesShortestArcAndOwnHalfLife",
+        };
+
+        private static readonly string[] DisablingOneChannelPreservesTheOtherObservations =
+        {
+            "DisabledRotationSnaps",
+            "PositionKeepsSmoothing",
+            "DisabledPositionSnaps",
+            "RotationKeepsSmoothing",
+        };
+
+        private static readonly string[] UsesVelocityOnlyWhenNewObservationsArriveObservations =
+        {
+            "TracksSuppliedVelocity",
+            "UnsuppliedVelocityLags",
+            "HeldObservationStaysStill",
+            "CorrectionBlends",
+        };
+
         /// <summary>
         /// Position and rotation use their own half-lives while game time is paused.
         /// </summary>
+        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator Smoothing_UsesIndependentHalfLivesWhileGameTimeIsPaused()
+        public IEnumerator Smoothing_UsesIndependentHalfLivesWhileGameTimeIsPaused(
+            [ValueSource(nameof(UsesIndependentHalfLivesWhileGameTimeIsPausedObservations))] string observation)
         {
+            bool checkedObservation = false;
+
             // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
             // Start both filters at the first sample.
@@ -46,28 +73,57 @@ namespace Emas.Tests
                 // Assert. Each channel uses its own half-life and rotation crosses zero along the shortest arc.
                 double expectedPositionProgress = 1d - Math.Pow(0.5d,
                     (clock.ElapsedTime - positionStarted) / smoothing.PositionHalfLife);
-                Assert.That(ghost.transform.position.x / 10d, Is.EqualTo(expectedPositionProgress).Within(0.002));
-                Assert.That(ghost.transform.position.y / 2d, Is.EqualTo(expectedPositionProgress).Within(0.002));
+                switch (observation)
+                {
+                    case "PositionsUseTheirHalfLife":
+                        checkedObservation = true;
+                        Assert.That(ghost.transform.position.x / 10d, Is.EqualTo(expectedPositionProgress).Within(0.002));
+                        break;
+                    case "VerticalPositionUsesItsHalfLife":
+                        checkedObservation = true;
+                        Assert.That(ghost.transform.position.y / 2d, Is.EqualTo(expectedPositionProgress).Within(0.002));
+                        break;
+                }
                 double expectedRotationProgress = 1d - Math.Pow(1d - expectedPositionProgress,
                     smoothing.PositionHalfLife / smoothing.RotationHalfLife);
                 Quaternion expectedRotation = Quaternion.Slerp(initialRotation, targetRotation, (float)expectedRotationProgress);
-                Assert.That(Quaternion.Angle(ghost.transform.rotation, expectedRotation), Is.LessThan(0.05f));
+                if (observation == "RotationUsesShortestArcAndOwnHalfLife")
+                {
+                    checkedObservation = true;
+                    Assert.That(Quaternion.Angle(ghost.transform.rotation, expectedRotation), Is.LessThan(0.05f));
+                }
             }
             finally
             {
                 Time.timeScale = timeScale;
+            }
+
+            if (!checkedObservation)
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
             }
         }
 
         /// <summary>Invalid half-lives leave the configured duration intact.</summary>
         /// <param name="rotation">Whether to test the rotation half-life.</param>
         /// <param name="invalid">The invalid duration in seconds.</param>
-        [TestCase(false, -1f)]
-        [TestCase(false, float.NaN)]
-        [TestCase(true, -1f)]
-        [TestCase(true, float.NaN)]
-        [TestCase(true, float.PositiveInfinity)]
-        public void Smoothing_InvalidHalfLifePreservesTheCurrentSetting(bool rotation, float invalid)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(false, -1f, "RejectsInvalidHalfLife")]
+        [TestCase(false, float.NaN, "RejectsInvalidHalfLife")]
+        [TestCase(true, -1f, "RejectsInvalidHalfLife")]
+        [TestCase(true, float.NaN, "RejectsInvalidHalfLife")]
+        [TestCase(true, float.PositiveInfinity, "RejectsInvalidHalfLife")]
+        [TestCase(false, -1f, "RetainsPositionHalfLife")]
+        [TestCase(false, float.NaN, "RetainsPositionHalfLife")]
+        [TestCase(true, -1f, "RetainsPositionHalfLife")]
+        [TestCase(true, float.NaN, "RetainsPositionHalfLife")]
+        [TestCase(true, float.PositiveInfinity, "RetainsPositionHalfLife")]
+        [TestCase(false, -1f, "RetainsRotationHalfLife")]
+        [TestCase(false, float.NaN, "RetainsRotationHalfLife")]
+        [TestCase(true, -1f, "RetainsRotationHalfLife")]
+        [TestCase(true, float.NaN, "RetainsRotationHalfLife")]
+        [TestCase(true, float.PositiveInfinity, "RetainsRotationHalfLife")]
+        public void Smoothing_InvalidHalfLifePreservesTheCurrentSetting(bool rotation, float invalid, string observation)
         {
             // Arrange
             Smoothing smoothing = _source.Publish("settings").gameObject.AddComponent<Smoothing>();
@@ -87,15 +143,29 @@ namespace Emas.Tests
             };
 
             // Assert
-            Assert.Throws<ArgumentOutOfRangeException>(change);
-            Assert.That(smoothing.PositionHalfLife, Is.EqualTo(2));
-            Assert.That(smoothing.RotationHalfLife, Is.EqualTo(0.5f));
+            Exception rejectedInput = CaptureException(change);
+            switch (observation)
+            {
+                case "RejectsInvalidHalfLife":
+                    Assert.That(rejectedInput, Is.TypeOf<ArgumentOutOfRangeException>());
+                    break;
+                case "RetainsPositionHalfLife":
+                    Assert.That(smoothing.PositionHalfLife, Is.EqualTo(2));
+                    break;
+                case "RetainsRotationHalfLife":
+                    Assert.That(smoothing.RotationHalfLife, Is.EqualTo(0.5f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Disabling one smoothing channel preserves the other channel's correction.</summary>
+        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that advances the active correction.</returns>
         [UnityTest]
-        public IEnumerator Smoothing_DisablingOneChannelPreservesTheOther()
+        public IEnumerator Smoothing_DisablingOneChannelPreservesTheOther(
+            [ValueSource(nameof(DisablingOneChannelPreservesTheOtherObservations))] string observation)
         {
             // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
@@ -127,18 +197,33 @@ namespace Emas.Tests
             yield return AdvanceSmoothing(0.3, clock);
 
             // Assert
-            AssertRotation(position.transform.rotation, target);
-            Assert.That(position.transform.position.x, Is.LessThan(9.9f));
-            AssertPosition(rotation.transform.position, new Vector3(10, 0, 0));
-            Assert.That(Quaternion.Angle(rotation.transform.rotation, target), Is.GreaterThan(0.1f));
+            switch (observation)
+            {
+                case "DisabledRotationSnaps":
+                    AssertRotation(position.transform.rotation, target);
+                    break;
+                case "PositionKeepsSmoothing":
+                    Assert.That(position.transform.position.x, Is.LessThan(9.9f));
+                    break;
+                case "DisabledPositionSnaps":
+                    AssertPosition(rotation.transform.position, new Vector3(10, 0, 0));
+                    break;
+                case "RotationKeepsSmoothing":
+                    Assert.That(Quaternion.Angle(rotation.transform.rotation, target), Is.GreaterThan(0.1f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Supplied velocity avoids smoothing lag on new observations, while held samples stay still and corrections blend.
         /// </summary>
+        /// <param name="observation">The behavior to check for this scenario.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator Smoothing_UsesVelocityOnlyWhenNewObservationsArrive()
+        public IEnumerator Smoothing_UsesVelocityOnlyWhenNewObservationsArrive(
+            [ValueSource(nameof(UsesVelocityOnlyWhenNewObservationsArriveObservations))] string observation)
         {
             // Arrange
             SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
@@ -190,17 +275,33 @@ namespace Emas.Tests
             yield return AdvanceSmoothing(0.08, clock);
 
             // Assert
-            Assert.That(maximumTrackingError, Is.LessThan(0.05d));
-            Assert.That(unassistedLag, Is.GreaterThan(20d));
-            Assert.That(heldPresentation, Is.EqualTo(heldPosition.X).Within(0.05d));
-            Assert.That(ghost.transform.position.z, Is.LessThan(heldPosition.X).And.GreaterThan(corrected.X + 1));
+            switch (observation)
+            {
+                case "TracksSuppliedVelocity":
+                    Assert.That(maximumTrackingError, Is.LessThan(0.05d));
+                    break;
+                case "UnsuppliedVelocityLags":
+                    Assert.That(unassistedLag, Is.GreaterThan(20d));
+                    break;
+                case "HeldObservationStaysStill":
+                    Assert.That(heldPresentation, Is.EqualTo(heldPosition.X).Within(0.05d));
+                    break;
+                case "CorrectionBlends":
+                    Assert.That(ghost.transform.position.z, Is.LessThan(heldPosition.X).And.GreaterThan(corrected.X + 1));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Range culling retains history when only the smoothed pose is outside the frame.
         /// </summary>
-        [Test]
-        public void Smoothing_PresentationCullingRetainsHistory()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("CullsDistantPose")]
+        [TestCase("RestoresRange")]
+        [TestCase("RetainsSmoothingHistory")]
+        public void Smoothing_PresentationCullingRetainsHistory(string observation)
         {
             // Arrange. Moving the reference can put the smoothed pose outside range while the raw position stays inside.
             ReferenceFrame frame = new ReferenceFrame { Position = default(Double3), MaxDistance = 10 };
@@ -223,16 +324,30 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(culled, Is.True);
-            Assert.That(spatial.IsInRange, Is.True);
-            Assert.That(ghost.transform.position.x, Is.LessThan(-10));
+            switch (observation)
+            {
+                case "CullsDistantPose":
+                    Assert.That(culled, Is.True);
+                    break;
+                case "RestoresRange":
+                    Assert.That(spatial.IsInRange, Is.True);
+                    break;
+                case "RetainsSmoothingHistory":
+                    Assert.That(ghost.transform.position.x, Is.LessThan(-10));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>Smoothing starts from the next eligible observation after its history is cleared.</summary>
         /// <param name="reset">Whether to reset explicitly instead of leaving range.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void Smoothing_RecoveringFromDiscardedHistoryUsesTheCurrentPose(bool reset)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(false, "RestoresRange")]
+        [TestCase(true, "RestoresRange")]
+        [TestCase(false, "StartsFromCurrentPose")]
+        [TestCase(true, "StartsFromCurrentPose")]
+        public void Smoothing_RecoveringFromDiscardedHistoryUsesTheCurrentPose(bool reset, string observation)
         {
             // Arrange
             _realm.ReferenceFrame = new ReferenceFrame { Position = default(Double3), MaxDistance = 10 };
@@ -255,8 +370,17 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            Assert.That(spatial.IsInRange, Is.True);
-            AssertPosition(ghost.transform.position, new Vector3(7, 0, 0));
+            switch (observation)
+            {
+                case "RestoresRange":
+                    Assert.That(spatial.IsInRange, Is.True);
+                    break;
+                case "StartsFromCurrentPose":
+                    AssertPosition(ghost.transform.position, new Vector3(7, 0, 0));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
     }

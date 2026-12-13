@@ -19,8 +19,15 @@ namespace Emas.Tests
         private static readonly Kind VehicleKind = new Kind("tests.spatial.worker.basis");
 
         /// <summary>Retains the raw Cartesian attitude but excludes it from projection after geographic input resumes.</summary>
-        [Test]
-        public void BurstPositionBasisRoundTrip_KeepsCartesianAttitudeOutOfGeographicProjection()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("GeographicSourceAvailable")]
+        [TestCase("LatestGeographicPositionTime")]
+        [TestCase("IncompatibleRotationExcluded")]
+        [TestCase("RawRotationAvailable")]
+        [TestCase("RawRotationRetained")]
+        [TestCase("FreshRotationRecovers")]
+        [TestCase("RecoveryRotationTime")]
+        public void BurstPositionBasisRoundTrip_KeepsCartesianAttitudeOutOfGeographicProjection(string observation)
         {
             // Arrange. Start in geographic space with an accepted geographic attitude.
             var origin = new GeoPosition(52, 13, 1000);
@@ -65,13 +72,32 @@ namespace Emas.Tests
                 SpatialSource recovered = source.Observe();
 
                 // Assert. Projection ignores the raw Cartesian attitude until compatible input arrives.
-                Assert.That(snapshot.IsAvailable, Is.True);
-                Assert.That(snapshot.PositionTime, Is.EqualTo(Timestamp.FromSeconds(805)));
-                Assert.That(snapshot.HasRotation, Is.False);
-                Assert.That(hasRawRotation, Is.True);
-                Assert.That(Quaternion.Angle(rawRotation, cartesianAttitude), Is.LessThan(0.01f));
-                Assert.That(recovered.HasRotation, Is.True);
-                Assert.That(recovered.RotationTime, Is.EqualTo(recoveryTime));
+                switch (observation)
+                {
+                    case "GeographicSourceAvailable":
+                        Assert.That(snapshot.IsAvailable, Is.True);
+                        break;
+                    case "LatestGeographicPositionTime":
+                        Assert.That(snapshot.PositionTime, Is.EqualTo(Timestamp.FromSeconds(805)));
+                        break;
+                    case "IncompatibleRotationExcluded":
+                        Assert.That(snapshot.HasRotation, Is.False);
+                        break;
+                    case "RawRotationAvailable":
+                        Assert.That(hasRawRotation, Is.True);
+                        break;
+                    case "RawRotationRetained":
+                        Assert.That(Quaternion.Angle(rawRotation, cartesianAttitude), Is.LessThan(0.01f));
+                        break;
+                    case "FreshRotationRecovers":
+                        Assert.That(recovered.HasRotation, Is.True);
+                        break;
+                    case "RecoveryRotationTime":
+                        Assert.That(recovered.RotationTime, Is.EqualTo(recoveryTime));
+                        break;
+                    default:
+                        throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+                }
             }
         }
     }

@@ -11,10 +11,14 @@ namespace Emas.Tests
         /// Singer follows an independently integrated decay curve through the constant velocity and acceleration limits.
         /// </summary>
         /// <param name="maneuverTime">The acceleration decay time constant in seconds.</param>
-        [TestCase(0.2f)]
-        [TestCase(float.MaxValue)]
-        [TestCase(float.Epsilon)]
-        public void Singer_DecaysAccelerationAndPreservesStableLimitingCases(float maneuverTime)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(0.2f, "PredictsPosition")]
+        [TestCase(float.MaxValue, "PredictsPosition")]
+        [TestCase(float.Epsilon, "PredictsPosition")]
+        [TestCase(0.2f, "PredictsRotation")]
+        [TestCase(float.MaxValue, "PredictsRotation")]
+        [TestCase(float.Epsilon, "PredictsRotation")]
+        public void Singer_DecaysAccelerationAndPreservesStableLimitingCases(float maneuverTime, string observation)
         {
             // Arrange. Advance the clock past the prediction limit so the expected prediction time stays fixed.
             Double3 origin = new Double3(1e9, 0, 0);
@@ -55,31 +59,57 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertPosition(
-                ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.0001f);
-            AssertRotation(ghost.transform.rotation, attitude * Quaternion.Euler(0, (float)(90 * horizon), 0));
+            switch (observation)
+            {
+                case "PredictsPosition":
+                    AssertPosition(
+                        ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.0001f);
+                    break;
+                case "PredictsRotation":
+                    AssertRotation(ghost.transform.rotation, attitude * Quaternion.Euler(0, (float)(90 * horizon), 0));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>An invalid maneuver time constant leaves the current value intact.</summary>
         /// <param name="maneuverTime">The invalid time constant in seconds.</param>
-        [TestCase(0f)]
-        [TestCase(float.NaN)]
-        public void Singer_RejectsInvalidTimeConstants(float maneuverTime)
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase(0f, "RejectsInvalidConstant")]
+        [TestCase(float.NaN, "RejectsInvalidConstant")]
+        [TestCase(0f, "RetainsConstant")]
+        [TestCase(float.NaN, "RetainsConstant")]
+        public void Singer_RejectsInvalidTimeConstants(float maneuverTime, string observation)
         {
             // Arrange
             SingerExtrapolation strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.2f };
 
             // Act and assert
-            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.ManeuverTimeConstant = maneuverTime);
-            Assert.That(strategy.ManeuverTimeConstant, Is.EqualTo(0.2f));
+            Exception rejectedInput = CaptureException(() => strategy.ManeuverTimeConstant = maneuverTime);
+            switch (observation)
+            {
+                case "RejectsInvalidConstant":
+                    Assert.That(rejectedInput, Is.TypeOf<ArgumentOutOfRangeException>());
+                    break;
+                case "RetainsConstant":
+                    Assert.That(strategy.ManeuverTimeConstant, Is.EqualTo(0.2f));
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
 
         /// <summary>
         /// Singer uses only motion available at the buffered geographic position time; clearing optional channels restores
         /// velocity-only motion or a held pose.
         /// </summary>
-        [Test]
-        public void Singer_RespectsIndependentChannelsAndOptionalMotionInGeographicPlayback()
+        /// <param name="observation">The behavior to check for this scenario.</param>
+        [TestCase("PredictsWithoutAcceleration")]
+        [TestCase("UsesAcceleration")]
+        [TestCase("ClearingAccelerationRestoresBaseline")]
+        [TestCase("PlaybackUsesBufferedPosition")]
+        public void Singer_RespectsIndependentChannelsAndOptionalMotionInGeographicPlayback(string observation)
         {
             // Arrange. Keep a future acceleration sample, but do not use it to predict from an older position.
             GeoPosition origin = new GeoPosition(48, 11, 1200);
@@ -118,10 +148,23 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertPosition(beforeAcceleration, new Vector3(2, 0, 0), 0.001f);
-            Assert.That(withAcceleration, Is.InRange(2.045f, 2.046f));
-            AssertPosition(afterClearingAcceleration, beforeAcceleration, 0.001f);
-            AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
+            switch (observation)
+            {
+                case "PredictsWithoutAcceleration":
+                    AssertPosition(beforeAcceleration, new Vector3(2, 0, 0), 0.001f);
+                    break;
+                case "UsesAcceleration":
+                    Assert.That(withAcceleration, Is.InRange(2.045f, 2.046f));
+                    break;
+                case "ClearingAccelerationRestoresBaseline":
+                    AssertPosition(afterClearingAcceleration, beforeAcceleration, 0.001f);
+                    break;
+                case "PlaybackUsesBufferedPosition":
+                    AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(observation), observation, "Unknown test case.");
+            }
         }
     }
 }
