@@ -47,6 +47,7 @@ namespace Emas.Editor.Tests
         [UnityTest]
         public IEnumerator GhostInspector_DragReordersComponentsWithUndoAndPrefabPersistence()
         {
+            // Arrange
             GameObject root = new GameObject("trait drag root");
             root.SetActive(false);
             Ghost ghost = root.AddComponent<Ghost>();
@@ -85,6 +86,8 @@ namespace Emas.Editor.Tests
                     "The actual Ghost Inspector must lay out its trait cards.");
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { smoothing, packet, extrapolation }));
                 Component[] fixedComponents = Array.FindAll(root.GetComponents<Component>(), value => !(value is Trait));
+
+                // Act. Drag the first trait to the last row.
                 Drop(window, smoothing, false);
                 Assert.That(ghost.Traits[0], Is.SameAs(smoothing), "Component moves must wait until the GUI pass is complete.");
                 for (int frame = 0; frame < 20 && ghost.Traits[0] == smoothing; frame++)
@@ -92,6 +95,7 @@ namespace Emas.Editor.Tests
                     yield return null;
                 }
 
+                // Assert. Check runtime order and preserved component settings.
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { packet, extrapolation, smoothing }));
                 Assert.That(root.GetComponents<Filter>(), Is.EqualTo(new Filter[] { packet, smoothing }),
                     "The visible card order must change the runtime filter order, not only an Inspector list.");
@@ -102,11 +106,16 @@ namespace Emas.Editor.Tests
                 Assert.That(collider.hideFlags, Is.EqualTo(HideFlags.HideInInspector | HideFlags.DontUnloadUnusedAsset));
                 Assert.That(smoothing.enabled, Is.False);
                 Assert.That(smoothing.PositionHalfLife, Is.EqualTo(0.17f));
+
+                // Act and assert. Undo the drag.
                 Undo.PerformUndo();
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { smoothing, packet, extrapolation }));
+
+                // Act and assert. Redo the drag.
                 Undo.PerformRedo();
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { packet, extrapolation, smoothing }));
 
+                // Act and assert. Drag the same trait back to the first row.
                 Drop(window, smoothing, true);
                 for (int frame = 0; frame < 20 && ghost.Traits[0] != smoothing; frame++)
                 {
@@ -114,15 +123,19 @@ namespace Emas.Editor.Tests
                 }
 
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { smoothing, packet, extrapolation }));
+
+                // Act and assert. Undo the second drag.
                 Undo.PerformUndo();
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { packet, extrapolation, smoothing }));
                 Assert.That(collider.hideFlags, Is.EqualTo(HideFlags.HideInInspector | HideFlags.DontUnloadUnusedAsset));
 
-                // A component dragged from another root cannot migrate into this Ghost.
+                // Act and assert. A component dragged from another root cannot migrate into this Ghost.
                 Drop(window, other, false);
                 yield return null;
                 Assert.That(ghost.Traits, Is.EqualTo(new Trait[] { packet, extrapolation, smoothing }));
                 Assert.That(other.gameObject, Is.SameAs(otherRoot));
+
+                // Act and assert. Save and reload the prefab to check the persisted order.
                 Assert.That(PrefabUtility.SaveAsPrefabAsset(root, prefabPath), Is.Not.Null);
                 contents = PrefabUtility.LoadPrefabContents(prefabPath);
                 Assert.That(contents.GetComponents<Trait>(), Is.EqualTo(new Trait[]

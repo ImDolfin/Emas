@@ -18,6 +18,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator RelativeWorld_PassesStationaryCarsOnBothSides()
         {
+            // Arrange
             yield return Load();
             RealmSetup setup = Find<RealmSetup>();
             Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
@@ -32,6 +33,8 @@ namespace Emas.Tests.Samples
             // Save the stationary target and view to check that later screen motion does not come from source motion or
             // recreation.
             View parkedView = parked.GetComponentInChildren<View>();
+
+            // Assert. Check the initial parked car, reference pose, and query results.
             Assert.That(parkedView, Is.Not.Null);
             Assert.That(parked.transform.position.x, Is.EqualTo(-6f).Within(0.001f));
             Assert.That(parked.transform.position.z, Is.EqualTo(24f).Within(0.001f));
@@ -44,9 +47,11 @@ namespace Emas.Tests.Samples
             Assert.That(bird.Key.Kind, Is.EqualTo(Emas.RelativeWorld.GeoSource.BirdKind));
             Assert.That(queries.BirdDistanceMeters, Is.EqualTo(System.Math.Sqrt(4 * 4 + 3.2 * 3.2)).Within(0.01));
 
+            // Act. Advance past the first parking bay.
             source.Advance(5.0);
             realm.Update();
-            // Check that the followed origin stays in place while the stationary roadside target moves behind it.
+
+            // Assert. Check that the followed origin stays in place while the stationary roadside target moves behind it.
             AssertOriginPose(origin);
             Assert.That(Double3.Distance(initialOrigin, originSpatial.Position), Is.EqualTo(40.0).Within(0.001));
             Assert.That(Double3.Distance(parkedSpatial.Position, parkedPosition), Is.LessThan(0.000001));
@@ -55,6 +60,7 @@ namespace Emas.Tests.Samples
             AssertProjectedTarget(realm, parked, parkedSpatial);
             Assert.That(parked.GetComponentInChildren<View>(), Is.SameAs(parkedView));
 
+            // Act and assert. Leave the first parking bay's tracked range.
             source.Advance(1.0);
             realm.Update();
             Assert.That(realm.TryGetGhost(new Key("relative-world", CarKind, "parked-0"), out IGhost removed), Is.False);
@@ -62,6 +68,8 @@ namespace Emas.Tests.Samples
             Assert.That(realm.Query().OfKind(CarKind).Count, Is.EqualTo(1));
             Assert.That(queries.AvailableCarCount, Is.EqualTo(1));
             Assert.That(queries.ParkedCarCount, Is.Zero, "Observer departures remove the previously reported parked car.");
+
+            // Act and assert. Advance until the next parking bay enters the query.
             source.Advance(3.0);
             realm.Update();
             Ghost right = Car(realm, "parked-1");
@@ -69,20 +77,26 @@ namespace Emas.Tests.Samples
             Assert.That(right.transform.position.x, Is.EqualTo(3f).Within(0.001f));
             Assert.That(right.transform.position.z, Is.EqualTo(32f).Within(0.001f));
             Double3 rightPosition = right.GetComponent<Spatial>().Position;
+
+            // Act and assert. Pass the second bay while its source position stays fixed.
             source.Advance(5.0);
             realm.Update();
             Assert.That(right.transform.position.z, Is.EqualTo(-8f).Within(0.001f));
             Assert.That(Double3.Distance(right.GetComponent<Spatial>().Position, rightPosition), Is.LessThan(0.000001));
             AssertOriginPose(origin);
 
+            // Act and assert. Change speed and check travel distance.
             AssertTravelAfterSpeedChanges(source, realm, originSpatial);
 
+            // Act and assert. Disable the setup and clear the query results.
             setup.gameObject.SetActive(false);
             Assert.That(queries.AvailableCarCount, Is.Zero);
             Assert.That(queries.ParkedCarCount, Is.Zero);
             Assert.That(queries.Bird, Is.Null);
             Assert.That(queries.BirdDistanceMeters, Is.Null);
             Assert.That(realm.Query().Count, Is.Zero);
+
+            // Act and assert. Restart and repopulate the queries.
             setup.gameObject.SetActive(true);
             yield return null;
             yield return null;
@@ -103,18 +117,24 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator RelativeWorld_RoadTracksTravelWithoutAccumulatingPassedCars()
         {
+            // Arrange
             yield return Load();
             RealmSetup setup = Find<RealmSetup>();
             Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
             Emas.RelativeWorld.RoadMotion road = Find<Emas.RelativeWorld.RoadMotion>();
             Transform marking = road.transform.Find("Distance Marker 0 m");
             Assert.That(marking, Is.Not.Null);
+
+            // Act. Move the source a short distance and let the scene update.
             source.Advance(0.25);
             setup.Realm.Update();
             yield return null;
+
+            // Assert
             Assert.That(marking.localPosition.z, Is.EqualTo(-2f).Within(0.001f));
+
+            // Act and assert. Jump forward and check that only nearby cars remain.
             source.Advance(3600.0);
-            // Jump forward in time and check that only nearby cars remain, rather than every car passed.
             setup.Realm.Update();
             Assert.That(setup.Realm.Query().OfKind(CarKind).Count, Is.InRange(1, 2));
             Assert.That(setup.Realm.TryGetGhost(new Key("relative-world", CarKind, "parked-0"), out IGhost removed), Is.False);
@@ -134,6 +154,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator RelativeWorld_BirdAndFeetMoveTogetherAndDetachToWorldPoses()
         {
+            // Arrange
             yield return Load();
             Realm realm = Find<RealmSetup>().Realm;
             Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
@@ -146,6 +167,8 @@ namespace Emas.Tests.Samples
             Ghost rightFoot = Foot(realm, "bird-right-foot");
             View leftView = leftFoot.GetComponentInChildren<View>();
             View rightView = rightFoot.GetComponentInChildren<View>();
+
+            // Assert. Check the initial bird and foot poses.
             Assert.That(leftView, Is.Not.Null);
             Assert.That(rightView, Is.Not.Null);
             AssertFeetAttached(bird, leftFoot, rightFoot);
@@ -153,6 +176,8 @@ namespace Emas.Tests.Samples
             Assert.That(Vector3.Distance(bird.transform.position, new Vector3(4f, 3.2f, 0f)), Is.LessThan(0.001f));
             Quaternion heading = bird.transform.rotation;
             Double3 worldPosition = spatial.Position;
+
+            // Act and assert. Advance to a quarter turn.
             source.Advance(2.0);
             realm.Update();
             Assert.That(Vector3.Distance(bird.transform.position, new Vector3(0f, 3.2f, 4f)), Is.LessThan(0.001f));
@@ -161,6 +186,8 @@ namespace Emas.Tests.Samples
             AssertProjectedTarget(realm, bird, spatial);
             AssertFeetAttached(bird, leftFoot, rightFoot);
             AssertOriginPose(Car(realm, "origin"));
+
+            // Act and assert. Complete the turn and preserve the bird view.
             source.Advance(6.0);
             realm.Update();
             Assert.That(Vector3.Distance(bird.transform.position, new Vector3(4f, 3.2f, 0f)), Is.LessThan(0.001f));
@@ -170,7 +197,8 @@ namespace Emas.Tests.Samples
             AssertFeetAttached(bird, leftFoot, rightFoot);
 
             Vector3 releasePosition = leftFoot.transform.position;
-            // Detach at the current SDK pose, then move the reference and check the released foot's screen position.
+
+            // Act and assert. Detach the feet at their current poses.
             source.SetBirdFeetAttached(false);
             realm.Update();
             Spatial leftSpatial = leftFoot.GetComponent<Spatial>();
@@ -182,15 +210,17 @@ namespace Emas.Tests.Samples
             AssertProjectedTarget(realm, leftFoot, leftSpatial);
             AssertProjectedTarget(realm, rightFoot, rightSpatial);
 
+            // Act and assert. Move the reference while the detached foot stays fixed in world space.
             source.Advance(1.0);
             realm.Update();
             Assert.That(leftSpatial.Position, Is.EqualTo(releasedWorldPosition));
             Assert.That(Vector3.Distance(leftFoot.transform.position, releasePosition), Is.EqualTo(8f).Within(0.001f));
             Assert.That(Vector3.Distance(leftFoot.transform.position, bird.transform.position), Is.GreaterThan(2f));
             AssertProjectedTarget(realm, leftFoot, leftSpatial);
+
+            // Act and assert. Reattach the feet and reuse their roots and views.
             source.SetBirdFeetAttached(true);
             realm.Update();
-            // Reattach and check that placement changes while roots and requested views are reused.
             Assert.That(Foot(realm, "bird-left-foot"), Is.SameAs(leftFoot));
             Assert.That(Foot(realm, "bird-right-foot"), Is.SameAs(rightFoot));
             Assert.That(leftFoot.GetComponentInChildren<View>(), Is.SameAs(leftView));

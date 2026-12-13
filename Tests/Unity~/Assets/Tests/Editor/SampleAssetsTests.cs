@@ -24,13 +24,15 @@ namespace Emas.Tests.Samples
         [TestCase("AircraftFormation")]
         public void ImportedSample_MatchesPackage(string sample)
         {
+            // Arrange
             PackageInfo package = PackageInfo.FindForAssembly(typeof(Realm).Assembly);
             Assert.That(package, Is.Not.Null);
             string source = Path.Combine(package.resolvedPath, "Samples~", sample);
             string imported = Path.Combine(Application.dataPath, "Samples", sample);
             Assert.That(Directory.Exists(imported), Is.True, imported);
             string[] expected = RelativeFiles(source);
-            // Compare file lists first so missing assets or metadata are caught before comparing contents.
+
+            // Act and assert. Compare file lists first so missing assets or metadata are caught before comparing contents.
             Assert.That(RelativeFiles(imported), Is.EquivalentTo(expected), "Reimport the updated sample.");
             foreach (string relative in expected)
             {
@@ -52,11 +54,14 @@ namespace Emas.Tests.Samples
         [TestCase("AircraftFormation", "AircraftFormation.unity")]
         public void SampleScene_UsesAuthoredTrackingAssets(string sample, string sceneFile)
         {
+            // Arrange
             string directory = "Assets/Samples/" + sample + "/";
+
+            // Act
             Scene scene = EditorSceneManager.OpenScene(directory + sceneFile, OpenSceneMode.Additive);
             try
             {
-                // Check the shared setup first, then check each entity and view asset.
+                // Assert. Check the shared setup first, then check each entity and view asset.
                 RealmSetup[] setups = scene.GetRootGameObjects()
                     .SelectMany(root => root.GetComponentsInChildren<RealmSetup>(true)).ToArray();
                 Assert.That(setups, Has.Length.EqualTo(1));
@@ -97,7 +102,8 @@ namespace Emas.Tests.Samples
                 }
 
                 SerializedProperty blueprints = serializedSetup.FindProperty("_blueprints");
-                // Check every Kind's root and variant views to make sure the imported sample has all its assets.
+
+                // Assert. Check the root and variant assets for every Kind.
                 Assert.That(blueprints.arraySize, Is.GreaterThan(0));
                 for (int index = 0; index < blueprints.arraySize; index++)
                 {

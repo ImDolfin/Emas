@@ -32,6 +32,7 @@ namespace Emas.Tests
         [Test]
         public void ComponentLifetime_RebindsFramesAndPreservesLiveOriginEdits()
         {
+            // Arrange
             _host = new GameObject("framed realm");
             _host.SetActive(false);
             RealmSetup setup = _host.AddComponent<RealmSetup>();
@@ -47,22 +48,32 @@ namespace Emas.Tests
             first.GetOrCreateAnchor("source", source);
             Ghost root = source.Arrive();
             root.gameObject.AddComponent<Spatial>().SetCartesianPosition(new Double3(105, 0, 0));
+
+            // Act
             first.Update();
+
+            // Assert
             Assert.That(root.transform.position.x, Is.EqualTo(5).Within(0.001));
 
+            // Act and assert. Disable the frame and project directly.
             component.enabled = false;
             Assert.That(first.ReferenceFrame, Is.Null);
             first.Update();
             Assert.That(root.transform.position.x, Is.EqualTo(105).Within(0.001));
+
+            // Act and assert. Re-enable the frame and recover its edited origin.
             component.enabled = true;
             Assert.That(first.ReferenceFrame, Is.SameAs(frame));
             Assert.That(frame.Position, Is.EqualTo(new Double3(100, 0, 0)));
             first.Update();
             Assert.That(root.transform.position.x, Is.EqualTo(5).Within(0.001));
 
+            // Act and assert. Stop the Realm and verify disposal.
             setup.StopRealm();
             Assert.Throws<ObjectDisposedException>(() => SpatialSetup.For(first));
             Assert.Throws<ObjectDisposedException>(firstRuntime.Update);
+
+            // Act and assert. Restart the Realm and project with the same edited origin.
             setup.StartRealm();
             Assert.That(setup.Realm, Is.Not.SameAs(first));
             SpatialSetup.For(setup.Realm).Timing.Playback = new SynchronousPlayback();
@@ -75,6 +86,7 @@ namespace Emas.Tests
             setup.Realm.Update();
             Assert.That(next.transform.position.x, Is.EqualTo(7).Within(0.001));
 
+            // Act and assert. Destroy the frame component and project directly again.
             UnityEngine.Object.DestroyImmediate(component);
             Assert.That(setup.Realm.ReferenceFrame, Is.Null);
             setup.Realm.Update();

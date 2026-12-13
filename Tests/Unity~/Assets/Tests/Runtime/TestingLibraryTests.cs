@@ -64,7 +64,10 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator Build_PublishesGeographicMarkerThroughNormalTracking()
         {
+            // Arrange
             GeographicDetector detector = new GeographicDetector();
+
+            // Act. Build the Realm and start tracking the marker.
             using (Realm realm = new TestRealmBuilder()
                 .AddAnchor("test", detector)
                 .AddInitializer(MarkerKind, new GeographicInitializer())
@@ -83,12 +86,14 @@ namespace Emas.Tests.Samples
                     yield return null;
                 }
 
+                // Assert
                 Assert.That(marker.IsAvailable, Is.True, marker.LastError?.ToString());
                 Assert.That(realm.Query().OfKind(MarkerKind).Count, Is.EqualTo(1));
                 Transform root = marker.Root.transform;
                 Assert.That(Vector3.Distance(root.position, Vector3.up * 10), Is.LessThan(0.001f));
                 Assert.That(Vector3.Angle(root.forward, Vector3.right), Is.LessThan(0.01f));
 
+                // Act and assert. Remove the marker and check that it leaves the query.
                 detector.Remove(MarkerKind, MarkerId);
                 realm.Update();
                 Assert.That(realm.Query().OfKind(MarkerKind).Count, Is.Zero);
@@ -99,6 +104,7 @@ namespace Emas.Tests.Samples
         [Test]
         public void Build_FailedDetectorStartupDisposesPartialRealm()
         {
+            // Arrange
             TestDetector detector = new TestDetector();
             FailingDetector failing = new FailingDetector();
             Realm partial = null;
@@ -107,9 +113,14 @@ namespace Emas.Tests.Samples
                 .AddAnchor("first", detector)
                 .AddAnchor("second", failing);
 
+            // Act and assert. Check that the build reports the original startup exception.
             Assert.That(Assert.Throws<InvalidOperationException>(() => builder.Build()), Is.SameAs(failing.Failure));
+
+            // Assert. Check that the failed build released both detectors.
             Assert.That(detector.IsAttached, Is.False);
             Assert.That(failing.IsAttached, Is.False);
+
+            // Act and assert. Confirm the partial Realm is disposed.
             Assert.Throws<ObjectDisposedException>(() => partial.GetOrCreateAnchor("late"));
         }
     }

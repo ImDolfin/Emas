@@ -135,24 +135,27 @@ namespace Emas.Tests
         [Test]
         public void NestedRealms_OwnIndependentPopulations()
         {
-            // Each setup owns its own tracked objects, even when the setups are nested in the scene.
+            // Arrange. Each setup owns its own tracked objects, even when the setups are nested in the scene.
             RealmSetup environment = CreateRealm("environment");
             RealmSetup screen = CreateRealm("screen");
             screen.transform.SetParent(environment.transform, false);
             CreateAnchor(environment, () => new PublishingDetector());
             CreateAnchor(screen, () => new PublishingDetector());
+
+            // Act
             environment.gameObject.SetActive(true);
             screen.gameObject.SetActive(true);
             environment.StartRealm();
             screen.StartRealm();
 
+            // Assert
             Assert.That(environment.Realm, Is.Not.SameAs(screen.Realm));
             Assert.That(environment.Realm, Is.Not.SameAs(Realm.Default));
             Assert.That(environment.Realm.Query().Count, Is.EqualTo(1));
             Assert.That(screen.Realm.Query().Count, Is.EqualTo(1));
             Assert.That(Query.All().OfKind(TestKind).Count, Is.EqualTo(2));
 
-            // Stopping the outer Realm must leave the inner Realm and its query results working.
+            // Act and assert. Stopping the outer Realm must leave the inner Realm and its query results working.
             environment.StopRealm();
             Assert.That(environment.Realm, Is.Null);
             Assert.That(screen.Realm.Query().Count, Is.EqualTo(1));
@@ -165,26 +168,32 @@ namespace Emas.Tests
         [Test]
         public void EnabledAnchor_ConfiguresPresenceOncePerRealmLifetime()
         {
+            // Arrange
             RealmSetup setup = CreateRealm("on-demand source");
             TestProvider provider = CreateAnchor(setup, () => new ReadingDetector());
             TestConfigurator configurator = provider.gameObject.AddComponent<TestConfigurator>();
             provider.gameObject.SetActive(false);
+
+            // Act
             setup.gameObject.SetActive(true);
             setup.StartRealm();
 
+            // Assert. The inactive source has not configured a presence.
             Assert.That(configurator.Calls, Is.Zero);
-            // An inactive source joins the running Realm when its GameObject is enabled.
+
+            // Act and assert. An inactive source joins the running Realm when its GameObject is enabled.
             provider.gameObject.SetActive(true);
             AssertConfiguredPresence(setup.Realm);
             Assert.That(configurator.Calls, Is.EqualTo(1));
 
+            // Act and assert. Reattach in the same Realm without configuring the presence again.
             provider.gameObject.SetActive(false);
             Assert.That(setup.Realm.Query().Count, Is.Zero);
             provider.gameObject.SetActive(true);
             AssertConfiguredPresence(setup.Realm);
             Assert.That(configurator.Calls, Is.EqualTo(1));
 
-            // Starting a new Realm runs setup again. Toggling a source in the same Realm does not.
+            // Act and assert. Starting a new Realm runs setup again. Toggling a source in the same Realm does not.
             setup.StopRealm();
             setup.StartRealm();
             AssertConfiguredPresence(setup.Realm);
@@ -198,13 +207,18 @@ namespace Emas.Tests
         [Test]
         public void ReparentedAnchor_ReenableTransfersOwnership()
         {
+            // Arrange
             RealmSetup first = CreateRealm("original realm");
             RealmSetup second = CreateRealm("next realm");
             TestProvider provider = CreateAnchor(first, () => new PublishingDetector());
             AnchorSetup anchorSetup = provider.GetComponent<AnchorSetup>();
             ContextInitializer initializer = provider.gameObject.AddComponent<ContextInitializer>();
+
+            // Assert. The inactive initializer has no Realm or Anchor.
             Assert.That(initializer.Anchor, Is.Null);
             Assert.That(initializer.Realm, Is.Null);
+
+            // Act and assert. Start the first Realm and confirm the original binding.
             first.gameObject.SetActive(true);
             first.StartRealm();
             Anchor original = anchorSetup.Anchor;
@@ -212,7 +226,8 @@ namespace Emas.Tests
             Assert.That(initializer.Anchor, Is.SameAs(original));
             Assert.That(initializer.Realm, Is.SameAs(first.Realm));
             second.gameObject.SetActive(true);
-            // Changing the scene parent must not move a running detector or its initializer to another Realm.
+
+            // Act and assert. Changing the scene parent must not move a running detector or its initializer to another Realm.
             provider.transform.SetParent(second.transform, false);
             second.StartRealm();
 
@@ -224,7 +239,7 @@ namespace Emas.Tests
             Assert.That(first.Realm.Query().Count, Is.EqualTo(1));
             Assert.That(second.Realm.Query().Count, Is.Zero);
 
-            // Disable to leave the old Realm. Enable again to join the Realm at the new scene location.
+            // Act and assert. Disable the anchor and release the old attachment.
             anchorSetup.enabled = false;
             Assert.That(anchorSetup.Anchor, Is.Null);
             Assert.That(initializer.Anchor, Is.Null);
@@ -233,15 +248,21 @@ namespace Emas.Tests
             Assert.That(originalDetector.Realm, Is.Null);
             Assert.That(first.Realm.Anchors, Is.Empty);
             Assert.That(first.Realm.Query().Count, Is.Zero);
+
+            // Act and assert. Enable the anchor under its new Realm.
             anchorSetup.enabled = true;
             Assert.That(anchorSetup.Anchor.Realm, Is.SameAs(second.Realm));
             Assert.That(initializer.Anchor, Is.SameAs(anchorSetup.Anchor));
             Assert.That(initializer.Realm, Is.SameAs(second.Realm));
             Assert.That(anchorSetup.Anchor.Detectors[0].Anchor, Is.SameAs(anchorSetup.Anchor));
             Assert.That(anchorSetup.Anchor.Detectors[0].Realm, Is.SameAs(second.Realm));
+
+            // Act and assert. Stop the old Realm and keep the new attachment.
             first.StopRealm();
             Assert.That(second.Realm.Query().Count, Is.EqualTo(1));
             Assert.That(initializer.Realm, Is.SameAs(second.Realm));
+
+            // Act and assert. Stop the new Realm and release the initializer.
             second.StopRealm();
             Assert.That(initializer.Anchor, Is.Null);
             Assert.That(initializer.Realm, Is.Null);
@@ -253,17 +274,19 @@ namespace Emas.Tests
         [Test]
         public void StartupFailure_ReleasesRealmAndAllowsRetry()
         {
+            // Arrange
             RealmSetup setup = CreateRealm("retry");
             bool fail = true;
             TestProvider provider = CreateAnchor(setup,
                 () => fail ? (PresenceDetector)new FailingDetector() : new PublishingDetector());
             setup.gameObject.SetActive(true);
 
+            // Act and assert. Reject startup and release the partial Realm.
             Assert.Throws<InvalidOperationException>(() => setup.StartRealm());
             Assert.That(setup.Realm, Is.Null);
             Assert.That(provider.GetComponent<AnchorSetup>().Anchor, Is.Null);
 
-            // Fix the provider and retry the same setup, using the same prefab.
+            // Act and assert. Fix the provider and retry the same setup, using the same prefab.
             fail = false;
             setup.StartRealm();
             Assert.That(setup.Realm.Query().Count, Is.EqualTo(1));
@@ -276,20 +299,26 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator EnabledPrefab_AutomaticallyStartsUpdatesAndStops()
         {
+            // Arrange
             RealmSetup setup = CreateRealm("automatic lifecycle");
             string currentId = "first";
             TestProvider provider = CreateAnchor(setup, () => new CurrentEntityDetector(() => currentId));
+
+            // Act. Let Unity start and update the components.
             setup.gameObject.SetActive(true);
             yield return null;
 
-            // Let Unity start, update and stop the components. The test must not call Realm.Update itself.
+            // Assert. Verify the first entity was published on startup.
             Realm realm = setup.Realm;
             Assert.That(realm, Is.Not.Null);
             Assert.That(realm.Query().Single().Key.EntityId, Is.EqualTo("first"));
+
+            // Act and assert. Let the next Unity frame update the detector.
             currentId = "second";
             yield return null;
             Assert.That(realm.Query().Single().Key.EntityId, Is.EqualTo("second"));
 
+            // Act and assert. Disable the setup and verify that Unity stops it.
             setup.gameObject.SetActive(false);
             Assert.That(setup.Realm, Is.Null);
             Assert.That(provider.GetComponent<AnchorSetup>().Anchor, Is.Null);
@@ -303,13 +332,19 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator StopBeforeFirstUpdate_CancelsAutomaticStart()
         {
+            // Arrange
             RealmSetup setup = CreateRealm("pending");
             CreateAnchor(setup, () => new PublishingDetector());
+
+            // Act. Cancel automatic startup before Unity's first update.
             setup.gameObject.SetActive(true);
             setup.StopRealm();
             yield return null;
 
+            // Assert
             Assert.That(setup.Realm, Is.Null);
+
+            // Act and assert. Confirm explicit startup still works.
             setup.StartRealm();
             Assert.That(setup.Realm.Query().Count, Is.EqualTo(1));
         }

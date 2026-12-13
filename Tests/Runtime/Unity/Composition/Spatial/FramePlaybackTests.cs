@@ -36,6 +36,7 @@ namespace Emas.Tests
         [Test]
         public void NoOuterFrame_ProcessesLocalAndDirectInputsWithTheSameProvider()
         {
+            // Arrange
             Source grouped = new Source();
             Source direct = new Source();
             Anchor local = Realm.GetOrCreateAnchor("local", grouped);
@@ -49,18 +50,19 @@ namespace Emas.Tests
             b.GetComponent<Spatial>().ResetPresentation();
             Realm.Update();
 
-            // Advance the injected clock before checking the first untimed observation.
+            // Act. Advance the injected clock before checking the first untimed observation.
             strategy.Calls = 0;
             Clock.ElapsedTime += 0.25;
             Realm.Update();
 
+            // Assert
             AssertPosition(a.transform, new Vector3(52, 0, 0));
             AssertPosition(b.transform, new Vector3(11, 0, 0), 0.02f);
             Assert.That(strategy.Calls, Is.EqualTo(1));
             Assert.That(strategy.PositionSeconds, Is.EqualTo(0.25).Within(0.005));
             Assert.That(strategy.Velocity, Is.EqualTo(new Double3(4, 0, 0)));
 
-            // A root that gains Spatial later uses the same clock for its receipt age.
+            // Act and assert. A root that gains Spatial later uses the same clock for its receipt age.
             Ghost lateRoot = grouped.ArriveBare("late");
             Spatial late = lateRoot.gameObject.AddComponent<Spatial>();
             late.SetCartesianPosition(new Double3(3, 0, 0));
@@ -70,6 +72,8 @@ namespace Emas.Tests
             Clock.ElapsedTime += 0.25;
             Realm.Update();
             AssertPosition(lateRoot.transform, new Vector3(53.5f, 0, 0), 0.02f);
+
+            // Act and assert. Add a shared prediction lead.
             SpatialSetup.For(Realm).Timing.PredictionTime = 0.2f;
             Realm.Update();
             Assert.That(strategy.PositionSeconds, Is.EqualTo(0.7).Within(0.005),
@@ -80,6 +84,7 @@ namespace Emas.Tests
         [Test]
         public void BufferedPlayback_SamplesEachSourceOnceAtOneCoherentTarget()
         {
+            // Arrange
             Source sources = new Source();
             Source grouped = new Source();
             Source direct = new Source();
@@ -105,7 +110,7 @@ namespace Emas.Tests
             origin.gameObject.AddComponent<Extrapolation>().Strategy = strategy;
             Realm.Update();
 
-            // The second batch brackets the delayed target for the origin and both population routes.
+            // Act. The second batch brackets the delayed target for the origin and both population routes.
             Clock.ElapsedTime += 1;
             Timestamp next = new Timestamp(long.MaxValue - 9, 0);
             SetPose(origin, new Double3(10, 0, 0), Quaternion.identity, next);
@@ -114,6 +119,7 @@ namespace Emas.Tests
             strategy.Calls = 0;
             Realm.Update();
 
+            // Assert
             Assert.That(runtime.Tick.SourceTime.Value.ElapsedSince(start), Is.EqualTo(1).Within(1e-8));
             Assert.That(runtime.ProjectedTime.Value.ElapsedSince(start), Is.EqualTo(0.5).Within(1e-8));
             ProjectionContext context;
@@ -122,6 +128,8 @@ namespace Emas.Tests
             AssertPosition(a.transform, new Vector3(3, 0, 0));
             AssertPosition(b.transform, new Vector3(25, 0, 0));
             Assert.That(strategy.Calls, Is.EqualTo(1));
+
+            // Act and assert. Read the observed pose without sampling again.
             Pose observed;
             Assert.That(b.GetComponent<Spatial>().TryGetObservedUnityPose(out observed), Is.True);
             Assert.That(observed.position.x, Is.EqualTo(35).Within(0.001));

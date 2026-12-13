@@ -39,22 +39,31 @@ namespace Emas.Tests
         [Test]
         public void Registration_DisallowsCyclesAndKeepsReplacementOwnership()
         {
+            // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
             {
                 ReferenceFrame definition = new ReferenceFrame { Position = new Double3(1, 2, 3) };
                 FrameRegistration first = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
                 FrameRegistration other = runtime.RegisterFrame(new ReferenceFrame { Position = new Double3(4, 5, 6) },
                     SpatialInputBasis.FrameLocal);
+
+                // Act and assert. Connect the frames and reject the reverse edge.
                 runtime.Connect(first, other);
                 Assert.Throws<InvalidOperationException>(() => runtime.Connect(other, first));
+
+                // Act. Replace the first registration and dispose its old handle again.
                 first.Dispose();
                 FrameRegistration replacement = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
                 first.Dispose();
                 runtime.Update();
+
+                // Assert
                 Assert.That(first.IsActive, Is.False);
                 Assert.That(replacement.IsActive, Is.True);
                 Assert.That(replacement.IsAvailable, Is.True);
                 Assert.That(replacement.Id, Is.Not.EqualTo(first.Id));
+
+                // Act and assert. Reject connections from the old handle.
                 Assert.Throws<InvalidOperationException>(() => runtime.Connect(first, replacement));
                 replacement.Dispose();
                 other.Dispose();
@@ -65,6 +74,7 @@ namespace Emas.Tests
         [Test]
         public void SourceCallback_ValidatesQueuedGraphChangesBeforePublication()
         {
+            // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
             {
                 FrameSource source = new FrameSource();
@@ -91,9 +101,15 @@ namespace Emas.Tests
                     }
                     source.Sampled = null;
                 };
+
+                // Act. Apply the queued edges.
                 runtime.Update();
+
+                // Assert
                 Assert.That(called, Is.True);
                 Assert.That(rejected, Is.True, "The second queued edge must be rejected during the callback.");
+
+                // Act and assert. Check that the published graph still rejects the reverse edge.
                 runtime.Update();
                 Assert.Throws<InvalidOperationException>(() => runtime.Connect(b, a));
             }

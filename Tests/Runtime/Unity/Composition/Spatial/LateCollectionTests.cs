@@ -123,6 +123,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator LateCollection_AppliesCompletionWithoutRepeatingRealmWork()
         {
+            // Observe normal late collection and check that Realm work runs once per update.
             return ObserveLateCollection(false);
         }
 
@@ -131,11 +132,13 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator LateCollection_RejectsReplacedPredictionSettings()
         {
+            // Change prediction settings during the frame and check that the old pose is discarded.
             return ObserveLateCollection(true);
         }
 
         private IEnumerator ObserveLateCollection(bool replaceSettings)
         {
+            // Arrange
             SimulatedTimeSource time = new SimulatedTimeSource();
             Realm realm = new Realm(time);
             GameObject driverObject = null;
@@ -182,6 +185,7 @@ namespace Emas.Tests
                 driver.ChangedPrediction = prediction;
                 _activeDriver = driver;
 
+                // Act and assert. Advance frames and check that late collection does not repeat Realm work.
                 for (int frame = 0; frame < 120 && driver.LateCount < 60; frame++)
                 {
                     yield return null;
@@ -190,6 +194,8 @@ namespace Emas.Tests
                     Assert.That(detector.UpdateCount, Is.EqualTo(baselineDetectorUpdates + driver.UpdateCount));
                 }
                 driver.enabled = false;
+
+                // Assert. Check whether late collection applied the captured poses.
                 Assert.That(driver.LateCount, Is.GreaterThanOrEqualTo(60));
                 if (replaceSettings)
                 {

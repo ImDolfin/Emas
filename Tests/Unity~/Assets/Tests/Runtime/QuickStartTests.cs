@@ -49,17 +49,21 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator MinimalPrefab_AutomaticallyStartsAndRestarts()
         {
+            // Arrange
             yield return Load("Assets/Samples/Minimal/QuickStart.unity");
             RealmSetup setup = Find<RealmSetup>();
             AnchorSetup anchor = Find<AnchorSetup>();
             Realm originalRealm = setup.Realm;
-            // Wait for the automatic view before testing disable and restart of the tracking prefab.
+
+            // Assert. Verify the initial automatic start and view.
             AssertView(originalRealm, "quick-start");
 
+            // Act and assert. Disable the setup and release its tracking.
             setup.gameObject.SetActive(false);
             Assert.That(anchor.Anchor, Is.Null);
             Assert.That(originalRealm.Query().Count, Is.Zero);
 
+            // Act and assert. Re-enable the setup and check its replacement Realm.
             setup.gameObject.SetActive(true);
             yield return null;
             yield return null;
@@ -75,6 +79,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator Example_SourceReplacementPreservesConsumerContracts()
         {
+            // Arrange
             yield return Load("Assets/Samples/Example/Scenes/Example.unity");
             Emas.Sample.CarSource source = Find<Emas.Sample.CarSource>();
             Emas.Sample.SampleStatus status = Find<Emas.Sample.SampleStatus>();
@@ -96,11 +101,13 @@ namespace Emas.Tests.Samples
             Assert.That(smallCar.Variant, Is.EqualTo(Emas.Sample.CarVariants.SmallCar));
             AssertCarView(smallCar);
             Assert.That(realm.Anchors.Count, Is.EqualTo(1));
+
+            // Act. Replace the source and allow the scene to update.
             source.ReplaceCarSource();
-            // Let the new detector and views read the data after handover.
             yield return null;
             yield return null;
 
+            // Assert
             Assert.That(cars.Count, Is.EqualTo(roots.Count));
             Assert.That(status.AvailableCarCount, Is.EqualTo(roots.Count));
             Assert.That(status.SmallCarCount, Is.EqualTo(1));
@@ -111,18 +118,24 @@ namespace Emas.Tests.Samples
                 AssertCarView(ghost);
             }
 
+            // Act and assert. Disable the query consumer and verify that it clears its matches.
             RealmSetup setup = Find<RealmSetup>();
             status.enabled = false;
-            // Check that disabling the consumer clears its matches, while restarting the setup creates a new Realm.
             Assert.That(status.AvailableCarCount, Is.Zero);
             Assert.That(status.SmallCarCount, Is.Zero);
             Assert.That(status.FirstSmallCar, Is.Null);
+
+            // Act and assert. Re-enable the query consumer and restore its matches.
             status.enabled = true;
             yield return null;
             Assert.That(status.AvailableCarCount, Is.EqualTo(roots.Count));
+
+            // Act and assert. Stop the Realm and clear its population.
             setup.gameObject.SetActive(false);
             Assert.That(realm.Query().Count, Is.Zero);
             Assert.That(status.AvailableCarCount, Is.Zero);
+
+            // Act and assert. Restart and restore the original SDK source.
             setup.gameObject.SetActive(true);
             yield return null;
             yield return null;

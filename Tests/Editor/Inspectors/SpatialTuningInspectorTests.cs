@@ -113,7 +113,7 @@ namespace Emas.Editor.Tests
         [Test]
         public void SerializedVisibilityRange_RequiresPositiveFiniteSharedUnits()
         {
-            // Check that invalid visibility settings prevent the Realm from starting.
+            // Arrange. Configure a nonpositive visibility range.
             RealmSetup setup = CreateRealm();
             SerializedObject settings = new SerializedObject(setup);
             SerializedObject frameSettings = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
@@ -122,10 +122,13 @@ namespace Emas.Editor.Tests
             settings.ApplyModifiedPropertiesWithoutUndo();
             frameSettings.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
+
+            // Act and assert. Reject startup with a zero range.
             Assert.That(Assert.Throws<InvalidOperationException>(() => setup.StartRealm()).Message,
                 Does.Contain("positive and finite"));
             Assert.That(setup.Realm, Is.Null);
 
+            // Act and assert. Reject startup with an infinite range.
             settings.Update();
             frameSettings.FindProperty("_maxDistance").doubleValue = double.PositiveInfinity;
             settings.ApplyModifiedPropertiesWithoutUndo();
@@ -136,7 +139,8 @@ namespace Emas.Editor.Tests
 
             settings.Update();
             frameSettings.FindProperty("_maxDistance").doubleValue = 100;
-            // Fix the range, then check invalid playback delays using the same setup.
+
+            // Act and assert. Fix the range, then check invalid playback delays using the same setup.
             foreach (float invalidDelay in new[] { -0.1f, float.NaN })
             {
                 settings.FindProperty("_playbackDelay").floatValue = invalidDelay;
@@ -147,12 +151,14 @@ namespace Emas.Editor.Tests
                 Assert.That(setup.Realm, Is.Null);
             }
 
+            // Act. Save a valid playback delay and start the Realm.
             settings.FindProperty("_bufferedPlayback").boolValue = true;
             settings.FindProperty("_playbackDelay").floatValue = 0.1f;
-            // Start successfully and check that the Realm uses the delay saved through Unity.
             settings.ApplyModifiedPropertiesWithoutUndo();
             frameSettings.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
+
+            // Assert
             Assert.That(((BufferedInterpolation)SpatialSetup.For(setup.Realm).Timing.Playback).Delay, Is.EqualTo(0.1f));
         }
 
@@ -166,6 +172,7 @@ namespace Emas.Editor.Tests
         [UnityTest]
         public IEnumerator SerializedLiveTuning_MatchesPropertyEditsAndPreservesSharedPresentation()
         {
+            // Arrange
             yield return new EnterPlayMode();
             using (Realm realm = new Realm())
             {
@@ -181,7 +188,8 @@ namespace Emas.Editor.Tests
                 SpatialSetup.For(realm).Timing.ClockReference = realm.ReferenceFrame.Source;
                 realm.GetOrCreateAnchor("live tuning", source);
                 double started = Time.realtimeSinceStartupAsDouble;
-                // Move the source first so the filters have history, then stop source updates before editing settings.
+
+                // Arrange. Build filter history before exercising live edits.
                 for (int index = 0; index < 3; index++)
                 {
                     yield return null;
@@ -189,11 +197,13 @@ namespace Emas.Editor.Tests
                     AssertLiveTuningUpdate(realm, source, "Moving before tuning");
                 }
 
+                // Act and assert. Edit shared timing and verify the resulting presentation.
                 yield return AssertSharedTimingTuning(realm, source, started);
 
+                // Act and assert. Edit tuning while the source holds its last sample.
                 yield return AssertHeldSampleTuning(realm, source);
 
-                // Edit sliders repeatedly and check that both moving and held input stay smooth.
+                // Act and assert. Edit sliders repeatedly and check that both moving and held input stay smooth.
                 yield return DragLiveTuningWhileMoving(realm, source);
                 yield return HoldLiveTuningSample(realm, source, 0.35);
                 AssertLiveTuningTarget(realm, source, source.Control.GetComponent<Extrapolation>().MaximumExtrapolation);

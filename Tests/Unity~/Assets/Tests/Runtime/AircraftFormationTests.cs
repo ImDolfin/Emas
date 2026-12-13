@@ -30,6 +30,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator CleanFlight_EqualSpeedAndCameraRelativeProjectionThroughManeuvers()
         {
+            // Arrange
             yield return Load(false);
             RealmSetup setup = Find<RealmSetup>();
             Realm realm = setup.Realm;
@@ -49,9 +50,10 @@ namespace Emas.Tests.Samples
             Double3 previousPosition = reference.Position;
             Quaternion firstRotation = reference.Rotation;
             float maximumTurn = 0;
+
+            // Act and assert. Advance the source at varying steps and check the formation after each update.
             for (int index = 0; index < 540; index++)
             {
-                // Vary the source time steps and check that formation offsets stay fixed in simulation axes.
                 double step = steps[index % steps.Length];
                 source.Advance(step);
                 realm.Update();
@@ -84,6 +86,8 @@ namespace Emas.Tests.Samples
                     Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.True);
                 }
             }
+
+            // Assert. Verify that the recorded maneuver covered a combined turn.
             Assert.That(maximumTurn, Is.GreaterThan(35), "The scenario must actually exercise combined angular motion.");
         }
 
@@ -94,6 +98,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator DelayedFlight_IndependentTimestampsAndBoundedAngularPresentation()
         {
+            // Arrange
             yield return Load(true);
             Realm realm = Find<RealmSetup>().Realm;
             FlightSource source = Find<FlightSource>();
@@ -115,9 +120,10 @@ namespace Emas.Tests.Samples
             float maximumTurn = 0;
             double deadline = Time.realtimeSinceStartupAsDouble + 7;
             int frames = 0;
+
+            // Act and assert. Record flight observations at varying intervals and check each stream.
             do
             {
-                // Vary how often updates run while the SDK and Realm both use real time.
                 yield return new WaitForSecondsRealtime(frames % 3 == 0 ? 0.031f : frames % 3 == 1 ? 0.005f : 0.017f);
                 frames++;
                 maximumTurn = Mathf.Max(maximumTurn, Quaternion.Angle(initial, FrameSource(realm).Rotation));
@@ -155,6 +161,8 @@ namespace Emas.Tests.Samples
             while (Time.realtimeSinceStartupAsDouble < deadline);
             TestContext.WriteLine("Noisy Mach 1: frames=" + frames + "; max bearing error=" + maximumBearingError
                 + " deg; capture ages=" + minimumAge + ".." + maximumAge + " s; max turn=" + maximumTurn + " deg");
+
+            // Assert
             Assert.That(fresh, Has.All.GreaterThan(25));
             Assert.That(independentCaptures, Is.True);
             Assert.That(maximumAge - minimumAge, Is.GreaterThan(0.02), "Transport age must vary across streams and frames.");

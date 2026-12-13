@@ -43,6 +43,7 @@ namespace Emas.Tests
         [Test]
         public void GeographicMotion_ReusesStorageForFreshAndHeldObservations()
         {
+            // Arrange. Check that the allocation recorder can distinguish an allocation from an empty call.
             Assert.That(CountAllocations(() => { }), Is.Zero);
             byte[] probe = null;
             Assert.That(CountAllocations(() => probe = new byte[4096]), Is.GreaterThan(0));
@@ -103,15 +104,21 @@ namespace Emas.Tests
                     clock.ElapsedTime += 1d / 90d;
                     realm.Update();
                 };
+
+                // Arrange. Warm both update paths before measuring.
                 for (int index = 0; index < 160; index++)
                 {
                     fresh();
                 }
+
+                // Act and assert. Measure fresh and held allocations repeatedly.
                 for (int index = 0; index < 8; index++)
                 {
                     Assert.That(CountAllocations(fresh), Is.Zero, "Fresh source updates must reuse warmed storage.");
                     Assert.That(CountAllocations(held), Is.Zero, "Held source updates must reuse warmed storage.");
                 }
+
+                // Assert. Check that all sources remained usable.
                 Assert.That(realm.Query().Count, Is.EqualTo(8));
                 Assert.That(source.LastError, Is.Null);
             }

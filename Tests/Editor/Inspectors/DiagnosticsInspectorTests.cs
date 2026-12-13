@@ -41,7 +41,7 @@ namespace Emas.Editor.Tests
         [UnityTest]
         public IEnumerator DiagnosticsAndOverlay_ObserveWithoutAdvancingTracking()
         {
-            // Update the Realm manually so an extra update from the Editor can be detected.
+            // Arrange. Update the Realm manually so an extra update from the Editor can be detected.
             yield return new EnterPlayMode();
             using (Realm realm = new Realm())
             {
@@ -59,7 +59,8 @@ namespace Emas.Editor.Tests
                     Emas.Editor.RealmOverlay overlay = new Emas.Editor.RealmOverlay();
                     window.rootVisualElement.Add(overlay.CreatePanelContent());
                     Selection.activeGameObject = ghost.gameObject;
-                    // Activate the Scene tool and pin the root before clearing selection.
+
+                    // Act. Activate the Scene tool and pin the root before clearing selection.
                     ToolManager.SetActiveTool(tool);
                     Assert.That(ToolManager.activeToolType, Is.EqualTo(typeof(Emas.Editor.PoseTool)));
                     using (SerializedObject settings = new SerializedObject(tool))
@@ -75,7 +76,8 @@ namespace Emas.Editor.Tests
                     }
                     yield return null;
                     yield return null;
-                    // Let the UI repaint, then check that it did not read sources, move roots or create scene objects.
+
+                    // Assert. Check that the repainted UI leaves tracking and scene state intact.
                     Assert.That(detector.Updates, Is.Zero);
                     Assert.That(realm.Anchors.Count, Is.EqualTo(1));
                     // Graphics-backed Scene handles lazily create hidden editor meshes.

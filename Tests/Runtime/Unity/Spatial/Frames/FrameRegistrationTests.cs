@@ -85,6 +85,7 @@ namespace Emas.Tests
         [Test]
         public void DisposeDuringSampling_InvalidatesPendingFrameRegistration()
         {
+            // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new TimeSource()))
             {
                 Source source = new Source();
@@ -98,13 +99,17 @@ namespace Emas.Tests
                     runtime.Dispose();
                 };
 
+                // Act
                 runtime.Update();
 
+                // Assert
                 Assert.That(source.Samples, Is.EqualTo(1));
                 Assert.That(pending, Is.Not.Null);
                 Assert.That(existing.IsActive, Is.False);
                 Assert.That(pending.IsActive, Is.False);
                 Assert.That(pending.IsAvailable, Is.False);
+
+                // Act and assert. Check operations on the disposed runtime and pending registration.
                 Assert.Throws<ObjectDisposedException>(() => runtime.Update());
                 Assert.DoesNotThrow(() => pending.Dispose());
             }
@@ -116,14 +121,17 @@ namespace Emas.Tests
         [Test]
         public void Dispose_ReleasesCapturedFrameSources()
         {
+            // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new TimeSource()))
             {
                 WeakReference source = CaptureAndDispose(runtime);
 
+                // Act. Collect the source after disposal.
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
 
+                // Assert
                 Assert.That(source.IsAlive, Is.False);
                 GC.KeepAlive(runtime);
             }
@@ -133,6 +141,7 @@ namespace Emas.Tests
         [Test]
         public void ResetCallback_PreservesTheLatestRequestedParentConnection()
         {
+            // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new TimeSource()))
             {
                 Source source = new Source();
@@ -168,9 +177,11 @@ namespace Emas.Tests
                     runtime.Connect(a, b);
                 };
 
+                // Act
                 runtime.Update();
                 runtime.Update();
 
+                // Assert
                 Assert.That(resetCalled, Is.True);
                 Assert.That(nestedUpdateRejected, Is.True);
                 Assert.That(runtime.Tick.Number, Is.EqualTo(2));
@@ -186,6 +197,7 @@ namespace Emas.Tests
         [Test]
         public void TrackingSources_ReleaseRemovedPortsAndReuseLivePorts()
         {
+            // Arrange
             using (Realm realm = new Realm(new TimeSource()))
             {
                 Detector detector = new Detector();
@@ -194,20 +206,29 @@ namespace Emas.Tests
                 ISpatialSource held = SpatialSetup.Source(realm, heldKey);
                 realm.ReferenceFrame = new ReferenceFrame { Source = held };
                 SpatialSetup.For(realm).Timing.ClockReference = held;
+
+                // Act. Publish the initial observation.
                 PublishPosition(detector, "held", 10);
                 realm.Update();
+
+                // Assert
                 Assert.That(held.Observe().Position.X, Is.EqualTo(10));
 
+                // Act and assert. Remove the held observation and check that the port becomes unavailable.
                 detector.Leave("held");
                 realm.Update();
                 Assert.That(held.Observe().IsAvailable, Is.False);
+
+                // Arrange. Capture weak references to a removed port and an active port.
                 WeakReference removed = CaptureRemovedPort(realm, detector);
                 WeakReference active = CaptureActivePort(realm, detector);
 
+                // Act. Collect any released ports.
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
 
+                // Assert
                 Assert.That(removed.IsAlive, Is.False);
                 Assert.That(active.IsAlive, Is.True);
                 Assert.That(
@@ -215,6 +236,7 @@ namespace Emas.Tests
                     Is.SameAs(active.Target));
                 realm.Update();
 
+                // Act and assert. Republish through the held port.
                 PublishPosition(detector, "held", 20);
                 realm.Update();
                 Assert.That(SpatialSetup.Source(realm, heldKey), Is.SameAs(held));

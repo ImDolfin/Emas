@@ -18,6 +18,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator RelativeWorld_PredictsAndSmoothsDelayedNoisyPackets()
         {
+            // Arrange
             yield return Load(true);
             Realm realm = Find<RealmSetup>().Realm;
             SpatialTiming timing = SpatialSetup.For(realm).Timing;
@@ -35,7 +36,8 @@ namespace Emas.Tests.Samples
             bool sawMeasurementJitter = false;
             bool sawDelayedObservation = false;
             bool sawProcessedPresentation = false;
-            // Measure real frame times while the SDK sends delayed samples with random measurement error.
+
+            // Act and assert. Measure real frame times while the SDK sends delayed samples with random measurement error.
             do
             {
                 yield return null;
@@ -107,26 +109,31 @@ namespace Emas.Tests.Samples
             }
             while (elapsed < 1.2);
 
+            // Assert. Check that delay, measurement noise, and presentation processing occurred.
             Assert.That(firstOrigin, Is.Not.Null);
             Assert.That(sawDelayedObservation, Is.True, "Capture timestamps must survive delivery delay.");
             Assert.That(sawMeasurementJitter, Is.True, "The parked cars must receive metre-scale measurement noise.");
             Assert.That(sawProcessedPresentation, Is.True, "The saved behaviors process raw SDK observations.");
             Timestamp heldSample = firstOrigin.GetRequired<Spatial>().PositionTime.Value;
             Double3 beforeHold = FrameContext(realm).Source.Position;
-            // Pause SDK updates so the check also works when frames are slower than packets.
+
+            // Act and assert. Pause SDK updates so the check also works when frames are slower than packets.
             yield return null;
             realm.Update();
             Assert.That(firstOrigin.GetRequired<Spatial>().PositionTime.Value, Is.EqualTo(heldSample));
             Assert.That(Double3.Distance(beforeHold, FrameContext(realm).Source.Position), Is.GreaterThan(0.00001),
                 "Presentation continues between packets without refreshing the raw timestamp.");
+
+            // Act and assert. Switch to clean transport and expose the latest sample immediately.
             source.SimulateJitterAndDelay = false;
-            // Switch transport mode and check that the delayed sample is replaced immediately while objects are reused.
             realm.Update();
             Assert.That(firstOrigin.GetRequired<Spatial>().PositionTime.Value.ElapsedSince(new Timestamp(0, 0)),
                 Is.EqualTo(elapsed).Within(0.000001), "Clean mode immediately exposes the latest observation.");
 
             Ghost left = Foot(realm, "bird-left-foot");
             Timestamp beforeDetach = left.GetRequired<Spatial>().PositionTime.Value;
+
+            // Act and assert. Detach the feet while the source is paused.
             source.SetBirdFeetAttached(false);
             realm.Update();
             Assert.That(left.GetRequired<Spatial>().AttachedTo, Is.Null);
@@ -134,11 +141,14 @@ namespace Emas.Tests.Samples
             Assert.That(left.GetRequired<Spatial>().HasVelocity, Is.True);
             Assert.That(left.GetRequired<Spatial>().Velocity, Is.EqualTo(default(Double3)),
                 "A paused manual detach must replace the attached bird velocity immediately.");
+
+            // Act and assert. Reattach the feet and check their poses.
             source.SetBirdFeetAttached(true);
             realm.Update();
             Ghost attachedBird = (Ghost)realm.Query().OfKind(Emas.RelativeWorld.GeoSource.BirdKind).FirstOrDefault();
             AssertFeetAttached(attachedBird, left, Foot(realm, "bird-right-foot"));
 
+            // Act and assert. Restart the source and verify fresh tracking.
             AssertSourceRestart(source, realm);
         }
 

@@ -38,6 +38,7 @@ namespace Emas.Editor.Tests
         [UnityTest]
         public IEnumerator GhostAuthoring_HidesOwnedTraitsAndKeepsSettingsEditable()
         {
+            // Arrange
             GameObject root = new GameObject("ghost authoring");
             Track(root);
             root.SetActive(false);
@@ -51,12 +52,14 @@ namespace Emas.Editor.Tests
             smoothing.hideFlags = HideFlags.DontUnloadUnusedAsset;
             yield return WaitForTraitVisibility(root, false);
 
-            // Add a Ghost and check that traits move into its Inspector without changing other component flags.
+            // Act. Add the Ghost and open its Inspector.
             InspectorGhost ghost = root.AddComponent<InspectorGhost>();
             UnityEditor.Editor inspector = null;
             try
             {
                 inspector = UnityEditor.Editor.CreateEditor(ghost);
+
+                // Assert
                 Assert.That(smoothing.hideFlags, Is.EqualTo(HideFlags.DontUnloadUnusedAsset),
                     "Creating an Inspector must not rebuild its component cards " +
                     "before Unity finishes creating the editor list.");
@@ -67,8 +70,8 @@ namespace Emas.Editor.Tests
                 Assert.That(smoothing.hideFlags & HideFlags.DontUnloadUnusedAsset, Is.EqualTo(HideFlags.DontUnloadUnusedAsset));
                 AssertTraitSettingsSupportUndo(smoothing, extrapolation, custom);
 
+                // Act and assert. Remove and add the custom trait through Unity's Undo API.
                 Undo.DestroyObjectImmediate(custom);
-                // Undo component changes and check that the trait list and visibility update without enabling traits.
                 Assert.That(ghost.Traits, Is.EquivalentTo(new Trait[] { smoothing, extrapolation }));
                 custom = Undo.AddComponent<InspectorTrait>(root);
                 custom.enabled = false;
@@ -76,13 +79,14 @@ namespace Emas.Editor.Tests
                 Assert.That(ghost.Traits, Has.Member(custom));
                 Assert.That(custom.enabled, Is.False);
 
+                // Act and assert. Remove the Ghost and restore visibility to the remaining traits.
                 UnityEngine.Object.DestroyImmediate(inspector);
                 inspector = null;
                 Undo.DestroyObjectImmediate(ghost);
-                // Remove the Ghost and check that its remaining traits can be inspected again.
                 yield return WaitForTraitVisibility(root, false);
                 Assert.That(smoothing.hideFlags, Is.EqualTo(HideFlags.DontUnloadUnusedAsset));
 
+                // Act and assert. Add the Ghost back and verify the trait rows and flags.
                 ghost = Undo.AddComponent<InspectorGhost>(root);
                 yield return WaitForTraitVisibility(root, true);
                 Assert.That(ghost.Traits, Is.EquivalentTo(new Trait[] { smoothing, extrapolation, custom }));
@@ -113,6 +117,7 @@ namespace Emas.Editor.Tests
         [Test]
         public void ExtrapolationAuthoring_MultiObjectLayoutKeepsCompatibleSettingsEditable()
         {
+            // Arrange
             GameObject first = new GameObject("first strategy root");
             GameObject second = new GameObject("second strategy root");
             Track(first);
@@ -129,18 +134,22 @@ namespace Emas.Editor.Tests
                 new UnityEngine.Object[] { firstExtrapolation, secondExtrapolation }))
             using (SerializedObject single = new SerializedObject(firstExtrapolation))
             {
+                // Act. Measure the layout for compatible strategy selections.
                 SerializedProperty strategy = settings.FindProperty("_strategy");
                 float singleHeight = drawer.GetPropertyHeight(single.FindProperty("_strategy"), GUIContent.none);
+
+                // Assert
                 Assert.That(singleHeight, Is.GreaterThan(EditorGUIUtility.singleLineHeight));
                 Assert.That(drawer.GetPropertyHeight(strategy, GUIContent.none), Is.EqualTo(singleHeight));
                 Assert.That(strategy.FindPropertyRelative("_maneuverTimeConstant").hasMultipleDifferentValues, Is.True);
 
+                // Act and assert. Use different strategy types and hide the shared settings.
                 secondExtrapolation.Strategy = new NoExtrapolation();
-                // Hide settings for different strategy types, but allow edits when only their values differ.
                 settings.Update();
                 strategy = settings.FindProperty("_strategy");
                 Assert.That(drawer.GetPropertyHeight(strategy, GUIContent.none), Is.EqualTo(EditorGUIUtility.singleLineHeight));
 
+                // Act and assert. Restore compatible types with different values.
                 secondExtrapolation.Strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.6f };
                 settings.Update();
                 Assert.That(drawer.GetPropertyHeight(settings.FindProperty("_strategy"), GUIContent.none),
@@ -156,6 +165,7 @@ namespace Emas.Editor.Tests
         [UnityTest]
         public IEnumerator GhostAuthoring_PersistsTraitSettingsInPrefabs()
         {
+            // Arrange
             GameObject root = new GameObject("ghost trait prefab");
             Track(root);
             root.SetActive(false);
@@ -169,20 +179,25 @@ namespace Emas.Editor.Tests
             UnityEditor.Editor inspector = null;
             try
             {
+                // Act. Apply Inspector edits before saving the prefab.
                 inspector = UnityEditor.Editor.CreateEditor(ghost);
                 yield return WaitForTraitVisibility(root, true);
                 SetSerializedTraitSettings(smoothing, extrapolation, false);
+
+                // Act and assert. Save the edited prefab.
                 Assert.That(PrefabUtility.SaveAsPrefabAsset(root, path), Is.Not.Null);
                 UnityEngine.Object.DestroyImmediate(inspector);
                 inspector = null;
 
+                // Act. Reopen the prefab contents in a new Inspector.
                 contents = PrefabUtility.LoadPrefabContents(path);
-                // Create a fresh prefab instance to check saved values rather than values still in memory.
                 Ghost restored = contents.GetComponent<Ghost>();
                 Smoothing restoredSmoothing = contents.GetComponent<Smoothing>();
                 Extrapolation restoredExtrapolation = contents.GetComponent<Extrapolation>();
                 inspector = UnityEditor.Editor.CreateEditor(restored);
                 yield return WaitForTraitVisibility(contents, true);
+
+                // Assert. Check the loaded values and visibility.
                 Assert.That(
                     restored.Traits,
                     Is.EquivalentTo(
@@ -204,6 +219,8 @@ namespace Emas.Editor.Tests
                 inspector = null;
                 PrefabUtility.UnloadPrefabContents(contents);
                 contents = null;
+
+                // Act and assert. Round-trip Singer settings.
                 using (SerializedObject settings = new SerializedObject(extrapolation))
                 {
                     SerializedProperty strategy = settings.FindProperty("_strategy");
@@ -221,6 +238,8 @@ namespace Emas.Editor.Tests
 
                 PrefabUtility.UnloadPrefabContents(contents);
                 contents = null;
+
+                // Act and assert. Round-trip the spline strategy.
                 using (SerializedObject settings = new SerializedObject(extrapolation))
                 {
                     settings.FindProperty("_strategy").managedReferenceValue = new SplineExtrapolation();
@@ -237,6 +256,8 @@ namespace Emas.Editor.Tests
 
                 PrefabUtility.UnloadPrefabContents(contents);
                 contents = null;
+
+                // Act and assert. Round-trip constant-turn acceleration settings.
                 using (SerializedObject settings = new SerializedObject(extrapolation))
                 {
                     settings.FindProperty("_strategy").managedReferenceValue = new ConstantTurnAccelerationExtrapolation
@@ -262,6 +283,8 @@ namespace Emas.Editor.Tests
 
                 PrefabUtility.UnloadPrefabContents(contents);
                 contents = null;
+
+                // Act and assert. Round-trip constant-turn climb acceleration settings.
                 using (SerializedObject settings = new SerializedObject(extrapolation))
                 {
                     settings.FindProperty("_strategy").managedReferenceValue = new ConstantTurnClimbAccelerationExtrapolation

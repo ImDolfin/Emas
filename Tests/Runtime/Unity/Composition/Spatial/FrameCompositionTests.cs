@@ -12,6 +12,7 @@ namespace Emas.Tests
         [Test]
         public void MixedGroups_CancelSharedOriginAndPreserveIndependentFrames()
         {
+            // Arrange
             Double3 origin = new Double3(1000000000000, -2000000000000, 3000000000000);
             Quaternion heading = Quaternion.AngleAxis(37, Vector3.up);
             Realm.ReferenceFrame = new ReferenceFrame { Position = origin, Rotation = heading };
@@ -36,8 +37,10 @@ namespace Emas.Tests
             SetPose(localB, new Double3(5, 0, 0), Quaternion.identity);
             SetPose(shared, origin + new Double3(7, 0, 0), heading);
 
+            // Act
             Realm.Update();
 
+            // Assert
             AssertPosition(localA.transform, new Vector3(2.25f, 3, 4), 0.002f);
             AssertRotation(localA.transform, Quaternion.AngleAxis(20, Vector3.right));
             AssertPosition(a.Transform, Vector3.zero, 0.002f);
@@ -46,12 +49,13 @@ namespace Emas.Tests
             AssertRotation(shared.transform, Quaternion.identity);
             Assert.That(localA.transform.parent, Is.SameAs(a.Transform));
 
-            // Moving one group's frame only shifts that group's presented pose.
+            // Act and assert. Moving one group's frame only shifts that group's presented pose.
             b.ReferenceFrame.Position = origin + new Double3(110, 0, 0);
             Realm.Update();
             AssertPosition(localB.transform, Quaternion.Inverse(heading) * new Vector3(115, 0, 0), 0.002f);
             AssertPosition(localA.transform, new Vector3(2.25f, 3, 4), 0.002f);
 
+            // Act and assert. Move the outer frame and retain the original local observation.
             Realm.ReferenceFrame.Position = origin + new Double3(1, 0, 0);
             Realm.Update();
             AssertPosition(localA.transform, new Vector3(2.25f, 3, 4) - Quaternion.Inverse(heading) * Vector3.right, 0.002f);
@@ -66,6 +70,7 @@ namespace Emas.Tests
         [Test]
         public void MissingSource_RecoversWithoutReinterpretingRetainedLocalOffsets()
         {
+            // Arrange
             Source sources = new Source();
             Source grouped = new Source();
             Realm.GetOrCreateAnchor("sources", sources);
@@ -77,14 +82,21 @@ namespace Emas.Tests
             local.ReferenceFrame = frame;
             Ghost a = grouped.Arrive("a");
             SetPose(a, new Double3(2, 0, 0), Quaternion.identity);
+
+            // Act
             Realm.Update();
+
+            // Assert
             Assert.That(a.IsAvailable, Is.True);
             Assert.That(a.GetComponent<Spatial>().IsInRange, Is.False);
 
+            // Act and assert. Publish the missing origin and project the retained local offset.
             Ghost origin = sources.Arrive("origin");
             SetPose(origin, new Double3(10, 0, 0), Quaternion.identity);
             Realm.Update();
             AssertPosition(a.transform, new Vector3(12, 0, 0));
+
+            // Act and assert. Remove the origin and hold its last position.
             sources.Leave("origin");
             Realm.Update();
             AssertPosition(a.transform, new Vector3(12, 0, 0));
@@ -92,12 +104,13 @@ namespace Emas.Tests
             Assert.That(SpatialSetup.For(Realm).TryGetFrameContext(frame, out held), Is.True);
             Assert.That(held.Source.IsAvailable, Is.False);
 
+            // Act and assert. Replace the missing source with a manual origin.
             frame.Source = null;
             frame.Position = new Double3(20, 0, 0);
             Realm.Update();
             AssertPosition(a.transform, new Vector3(22, 0, 0));
 
-            // An incompatible attitude cannot relabel a Cartesian source or stop its SDK attachment.
+            // Act and assert. An incompatible attitude cannot relabel a Cartesian source or stop its SDK attachment.
             origin = sources.Arrive("origin");
             SetPose(origin, new Double3(30, 0, 0), Quaternion.identity);
             frame.Source = SpatialSetup.Source(Realm, origin.Key);
@@ -109,13 +122,19 @@ namespace Emas.Tests
             Assert.That(SpatialSetup.For(Realm).TryGetFrameContext(frame, out held), Is.True);
             Assert.That(held.Source.IsAvailable, Is.False);
             AssertPosition(a.transform, new Vector3(32, 0, 0));
+
+            // Act and assert. Restore the compatible attitude.
             origin.GetComponent<Spatial>().SetSourceRotation(Quaternion.identity);
             Realm.Update();
             Assert.That(SpatialSetup.For(Realm).TryGetFrameContext(frame, out held), Is.True);
             Assert.That(held.Source.IsAvailable, Is.True);
+
+            // Act and assert. Remove the frame and wait for an observation in the new space.
             local.ReferenceFrame = null;
             Realm.Update();
             Assert.That(a.GetComponent<Spatial>().IsInRange, Is.False);
+
+            // Act and assert. Publish in the new space and resume projection.
             SetPose(a, new Double3(32, 0, 0), Quaternion.identity);
             Realm.Update();
             AssertPosition(a.transform, new Vector3(32, 0, 0));
@@ -128,6 +147,7 @@ namespace Emas.Tests
         [Test]
         public void GeographicGroup_PreservesLocalPoseAndRawMotionWhenOriginsMatch()
         {
+            // Arrange
             GeoPosition origin = new GeoPosition(52.52, 13.405, 45);
             ReferenceFrame outer = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
             outer.SetGeographicRotation(40, 10, 5);
@@ -141,7 +161,11 @@ namespace Emas.Tests
             Quaternion rotation = Quaternion.Euler(7, 15, 3);
             SetPose(a, new Double3(0.125, 3, 4), rotation);
             a.GetComponent<Spatial>().SetCartesianVelocity(new Double3(1, 2, 3));
+
+            // Act
             Realm.Update();
+
+            // Assert
             AssertPosition(a.transform, new Vector3(0.125f, 3, 4), 0.0001f);
             AssertRotation(a.transform, rotation);
             Assert.That(a.GetComponent<Spatial>().Velocity, Is.EqualTo(new Double3(1, 2, 3)));
@@ -152,6 +176,7 @@ namespace Emas.Tests
         [Test]
         public void CrossFrameAttachment_BypassesChildFrameAndIgnoresSceneAnchorNesting()
         {
+            // Arrange
             Realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(100, 0, 0) };
             Source first = new Source();
             Source second = new Source();
@@ -166,14 +191,19 @@ namespace Emas.Tests
             SetPose(parent, new Double3(2, 0, 0), Quaternion.AngleAxis(90, Vector3.up));
             SetPose(child, new Double3(7, 0, 0), Quaternion.identity);
             Spatial spatial = child.GetComponent<Spatial>();
+
+            // Act. Attach across frames.
             spatial.Attach(parent.Key, Vector3.forward);
             Realm.Update();
+
+            // Assert
             AssertPosition(parent.transform, new Vector3(102, 0, 0));
             AssertPosition(child.transform, new Vector3(103, 0, 0));
             AssertRotation(child.transform, parent.transform.rotation);
             Assert.That(child.transform.parent, Is.SameAs(b.Transform));
             AssertPosition(b.Transform, new Vector3(400, 0, 0));
 
+            // Act and assert. Detach and project the child's retained local pose.
             spatial.Detach();
             Realm.Update();
             AssertPosition(child.transform, new Vector3(407, 0, 0));

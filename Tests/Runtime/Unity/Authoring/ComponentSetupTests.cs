@@ -162,6 +162,7 @@ namespace Emas.Tests
         [Test]
         public void Initializer_BindsAuthoredTraitsAndRebindsSource()
         {
+            // Arrange. Confirm the fixture starts detached.
             Assert.That(_initializer.Anchor, Is.Null);
             Assert.That(_initializer.Realm, Is.Null);
             Assert.That(_source.Anchor, Is.Null);
@@ -169,9 +170,12 @@ namespace Emas.Tests
             string observed = null;
             using (_setup.Realm.Query().OnAvailable(ghost => observed = ((Ghost)ghost).GetComponent<TextTrait>().Value))
             {
+                // Act. Enable the authored source and process its first observation.
                 _source.gameObject.SetActive(true);
                 _setup.Realm.Update();
             }
+
+            // Assert
             Assert.That(observed, Is.EqualTo("first"));
             Assert.That(_initializer.Anchor, Is.SameAs(_source.Anchor));
             Assert.That(_initializer.Realm, Is.SameAs(_setup.Realm));
@@ -180,13 +184,14 @@ namespace Emas.Tests
             Assert.That(_source.Detector.Realm, Is.SameAs(_setup.Realm));
             Presence presence = _source.Current;
             TextTrait trait = presence.Root.GetComponent<TextTrait>();
-            // Update the detector before reading traits, so traits see the new value in the same update.
+
+            // Act and assert. Update the source before reading traits in the same Realm update.
             _source.BeforeRead = () => _source.Source.Value = "updated";
             _setup.Realm.Update();
             Assert.That(trait.Value, Is.EqualTo("updated"));
             Assert.That(_initializer.Calls, Is.EqualTo(1));
 
-            // Use the replacement source with the same Ghost and trait.
+            // Act and assert. Use the replacement source with the same Ghost and trait.
             _source.BeforeRead = null;
             _source.Source = new Reading { Value = "replacement" };
             _source.Publish();
@@ -202,20 +207,27 @@ namespace Emas.Tests
         [Test]
         public void LocalMapping_DoesNotReplaceRealmRegistration()
         {
+            // Arrange
             _setup.Realm.RegisterPresenceInitializer<TextGhost>(TestKind,
                 (presence, root) => root.GetComponent<TextTrait>().Bind(() => "realm mapping"));
+
+            // Act
             _source.gameObject.SetActive(true);
             _setup.Realm.GetOrCreateAnchor("code").AddDetector(new CodeDetector());
             Ghost code = (Ghost)_setup.Realm.Query().InAnchor("code").Single();
+
+            // Assert
             Assert.That(code.GetComponent<TextTrait>().Value, Is.EqualTo("realm mapping"));
             Assert.That(_source.Current.Root.GetComponent<TextTrait>().Value, Is.EqualTo("first"));
 
-            // Disable the local initializer so the next attachment uses the Realm's initializer.
+            // Act and assert. Detach the source and verify that it releases its context.
             _source.gameObject.SetActive(false);
             Assert.That(_initializer.Anchor, Is.Null);
             Assert.That(_initializer.Realm, Is.Null);
             Assert.That(_source.Anchor, Is.Null);
             Assert.That(_source.Realm, Is.Null);
+
+            // Act and assert. Reattach without the local initializer and use the Realm initializer.
             _initializer.enabled = false;
             _source.gameObject.SetActive(true);
             Assert.That(_source.Current.Root.GetComponent<TextTrait>().Value, Is.EqualTo("realm mapping"));
@@ -230,10 +242,12 @@ namespace Emas.Tests
         [Test]
         public void Restart_UsesTheExistingDetectorLifecycle()
         {
+            // Arrange
             _source.gameObject.SetActive(true);
             Presence original = _source.Current;
             Action<Action> stale = _source.Captured;
-            // Restart must ignore old queued work and old saved dispatchers.
+
+            // Act. Restart must ignore old queued work and old saved dispatchers.
             _source.Queue(() => _source.Source.Value = "stale queued work");
             _source.GetComponent<AnchorSetup>().Anchor.RestartDetector(_source.Detector);
             int called = 0;
@@ -241,6 +255,8 @@ namespace Emas.Tests
             _source.Captured(() => called++);
             _source.Queue(() => called++);
             _setup.Realm.Update();
+
+            // Assert
             Assert.That(called, Is.EqualTo(2));
             Assert.That(_source.Current, Is.SameAs(original));
             Assert.That(_source.Current.Root.GetComponent<TextTrait>().Value, Is.EqualTo("first"));
@@ -250,7 +266,8 @@ namespace Emas.Tests
             Assert.That(_source.Anchor, Is.SameAs(_source.GetComponent<AnchorSetup>().Anchor));
             Assert.That(_initializer.Anchor, Is.SameAs(_source.Anchor));
             Assert.That(_initializer.Realm, Is.SameAs(_setup.Realm));
-            // Keep the owner available during stop and restart callbacks. Clear it when finally removed.
+
+            // Act and assert. Dispose the anchor and verify that both components release their context.
             _source.Anchor.Dispose();
             Assert.That(_source.Anchor, Is.Null);
             Assert.That(_source.Realm, Is.Null);
@@ -262,17 +279,26 @@ namespace Emas.Tests
         [Test]
         public void ComponentActivation_StartsAndReleasesItsAnchor()
         {
+            // Arrange
             _setup.StopRealm();
             _initializer.enabled = false;
             _source.enabled = false;
             _source.gameObject.SetActive(true);
+
+            // Act and assert. Start the Realm with the detector disabled.
             _setup.StartRealm();
             Assert.That(_setup.Realm.Anchors, Is.Empty);
+
+            // Act and assert. Enable the detector and publish its presence.
             _source.enabled = true;
             Assert.That(_setup.Realm.Query().Count, Is.EqualTo(1));
+
+            // Act and assert. Disable the detector and release the anchor.
             _source.enabled = false;
             Assert.That(_setup.Realm.Anchors, Is.Empty);
             Assert.That(_source.Stops, Is.EqualTo(1));
+
+            // Act and assert. Destroy the re-enabled detector and release the anchor again.
             _source.enabled = true;
             PresenceDetector detector = _source.Detector;
             UnityEngine.Object.DestroyImmediate(_source);
@@ -284,12 +310,19 @@ namespace Emas.Tests
         [Test]
         public void Disappear_UsesConfiguredGraceAndRebindsOnReturn()
         {
+            // Arrange
             _source.Detector.DisappearanceGracePeriod = TimeSpan.FromMinutes(1);
             _source.gameObject.SetActive(true);
             Presence original = _source.Current;
+
+            // Act
             _source.Remove();
+
+            // Assert
             Assert.That(_setup.Realm.Query().Count, Is.Zero);
             Assert.That(original.Source, Is.Null);
+
+            // Act and assert. Republish within the grace period.
             _source.Publish();
             _setup.Realm.Update();
             Assert.That(_source.Current, Is.SameAs(original));
@@ -301,15 +334,21 @@ namespace Emas.Tests
         [Test]
         public void UpdateFailure_StopsAndCanRestart()
         {
+            // Arrange
             _source.gameObject.SetActive(true);
             _source.BeforeRead = () => throw new InvalidOperationException("component update failed");
             LogAssert.Expect(LogType.Exception, new Regex("component update failed"));
+
+            // Act
             _setup.Realm.Update();
+
+            // Assert
             Assert.That(_source.Detector.IsActive, Is.False);
             Assert.That(_source.Detector.LastError, Is.TypeOf<InvalidOperationException>());
             Assert.That(_setup.Realm.Query().Count, Is.Zero);
             Assert.That(_source.Stops, Is.EqualTo(1));
-            // Fixing the error does not restart the detector. The application must restart it.
+
+            // Act and assert. Clear the update error and explicitly restart the detector.
             _source.BeforeRead = null;
             _source.GetComponent<AnchorSetup>().Anchor.RestartDetector(_source.Detector);
             Assert.That(_source.Detector.LastError, Is.Null);
@@ -323,10 +362,13 @@ namespace Emas.Tests
         [Test]
         public void InitializerFailure_RetainsDiagnosticsUntilNewAttachment()
         {
+            // Arrange
             _source.gameObject.SetActive(true);
             _initializer.Fail = true;
             Anchor anchor = _source.GetComponent<AnchorSetup>().Anchor;
             Presence original = _source.Current;
+
+            // Act and assert. Restart with an initializer error and inspect the retained diagnostics.
             ExpectedErrors.Verify(() => anchor.RestartDetector(_source.Detector), "Initialize Ghost.*mapping failed");
             Assert.That(_source.Detector.IsActive, Is.True);
             Assert.That(_source.Detector.LastError, Is.Null);
@@ -334,6 +376,8 @@ namespace Emas.Tests
             Assert.That(original.LastErrorContext, Does.Contain("Initialize Ghost"));
             Assert.That(_setup.Realm.Query().Count, Is.Zero);
             Assert.That(_source.Stops, Is.EqualTo(1));
+
+            // Act and assert. Restart successfully and verify that the diagnostics clear.
             _initializer.Fail = false;
             anchor.RestartDetector(_source.Detector);
             _setup.Realm.Update();

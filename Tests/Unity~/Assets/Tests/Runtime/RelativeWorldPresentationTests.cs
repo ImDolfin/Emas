@@ -153,6 +153,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator RelativeWorld_BufferedPresentationFiltersNoiseAndPacketTiming()
         {
+            // Arrange
             int targetFrameRate = Application.targetFrameRate;
             int verticalSync = QualitySettings.vSyncCount;
             try
@@ -166,17 +167,22 @@ namespace Emas.Tests.Samples
                 Assert.That(source.SpeedKilometersPerHour, Is.EqualTo(360));
                 Assert.That(source.SimulateJitterAndDelay, Is.True);
                 SampleMotionMetrics immediate = new SampleMotionMetrics();
-                // Measure the same repeatable source with two playback settings, then compare their errors.
                 SampleMotionMetrics buffered = new SampleMotionMetrics();
+
+                // Act. Measure the same source with immediate and buffered playback.
                 yield return MeasureSampleMotion(realm, source, 0, immediate);
                 yield return MeasureSampleMotion(realm, source, 0.1f, buffered);
                 immediate.WriteReport("Immediate timeline");
                 buffered.WriteReport("100 ms shared buffer");
+
+                // Assert. Compare presentation errors under the two playback settings.
                 Assert.That(buffered.VelocityError, Is.LessThan(immediate.VelocityError * 0.5),
                     "A shared playback timeline must substantially reduce visible packet-cadence ripple.");
                 Assert.That(buffered.DistanceError, Is.LessThan(buffered.RawDistanceError * 0.7),
                     "Residual smoothing must reduce positional measurement error, independently of packet stepping.");
                 Assert.That(buffered.MaximumRelativeDistance, Is.LessThan(25));
+
+                // Act and assert. Verify buffered playback through stop and restart.
                 yield return AssertBufferedStopAndRestart(realm, source);
             }
             finally
@@ -194,6 +200,7 @@ namespace Emas.Tests.Samples
         [UnityTest]
         public IEnumerator RelativeWorld_FastMotionDoesNotDegradeOverTimeOrExtrapolateHeldBirdPackets()
         {
+            // Arrange
             int targetFrameRate = Application.targetFrameRate;
             int verticalSync = QualitySettings.vSyncCount;
             try
@@ -228,10 +235,15 @@ namespace Emas.Tests.Samples
                     extrapolation.MaximumExtrapolation = 0.05f;
                     ghost.GetRequired<Smoothing>().PositionHalfLife = 0.3f;
                 }
+
+                // Act and assert. Measure how fast motion behaves over time.
                 yield return AssertFastMotionRemainsStable(realm, bird, origin, sdkStarted);
-                // Disable bird prediction without restarting the source, then pause on one packet.
+
+                // Act and assert. Disable prediction for the bird and check how it presents fresh samples.
                 bird.GetRequired<Extrapolation>().enabled = false;
                 yield return AssertMovingBirdWithoutExtrapolation(realm, source, bird, origin);
+
+                // Act and assert. Hold one packet and check that the bird only settles toward it.
                 yield return AssertHeldBirdPacketOnlySettles(realm, source, bird);
             }
             finally
