@@ -2455,6 +2455,9 @@ namespace Emas.Tests
         [Test]
         public void ExtrapolationStrategies_ControlEstimatedMotionWithoutChangingInterpolation()
         {
+            // Hold receipt time fixed so buffered playback reads the exact midpoint.
+            ReplaceRealmWithSimulatedClock();
+
             // Use two timestamped poses to estimate motion. Check the application strategy at the prediction limit.
             TestGhost ghost = _source.Publish("estimated-strategy");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
