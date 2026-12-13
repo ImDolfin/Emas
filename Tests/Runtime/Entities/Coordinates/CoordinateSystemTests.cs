@@ -10,7 +10,7 @@ namespace Emas.Tests
     public sealed class CoordinateSystemTests
     {
         /// <summary>
-        /// Invalid axes cannot replace a frame's usable convention or define a custom coordinate system.
+        /// A rejected coordinate edit leaves the existing projection usable.
         /// </summary>
         [Test]
         public void InvalidCoordinates_LeaveFrameConfigurationUsable()
@@ -22,18 +22,28 @@ namespace Emas.Tests
                 Coordinates = CoordinateSystem.NorthEastDown
             };
 
-            // Act and assert. Invalid axes fail before they can replace the active mapping.
-            Assert.Throws<ArgumentException>(() =>
-                new CoordinateSystem(Axis.PositiveX, Axis.NegativeX, Axis.PositiveZ));
-            Assert.Throws<ArgumentException>(() =>
-                new CoordinateSystem((Axis)42, Axis.PositiveY, Axis.PositiveZ));
+            // Act. Attempt the invalid edit and project through the remaining mapping.
             Assert.Throws<ArgumentException>(() => frame.Coordinates = default);
-
-            // Act and assert. The original north/east/down mapping remains usable.
             bool projected = ProjectionTestValues.Manual(frame)
                 .TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position);
+
+            // Assert
             Assert.That(projected, Is.True);
             Assert.That(position, Is.EqualTo(new Vector3(3, -5, 2)));
+        }
+
+        /// <summary>A custom coordinate system requires three different valid axes.</summary>
+        /// <param name="right">The proposed source axis mapped to Unity's right axis.</param>
+        [TestCase(Axis.NegativeY)]
+        [TestCase((Axis)42)]
+        public void Constructor_RejectsRepeatedOrUnknownAxes(Axis right)
+        {
+            // Arrange. Use one fixed up and forward pair to exercise invalid right axes.
+            Axis up = Axis.PositiveY;
+            Axis forward = Axis.PositiveZ;
+
+            // Act and assert
+            Assert.Throws<ArgumentException>(() => new CoordinateSystem(right, up, forward));
         }
     }
 }

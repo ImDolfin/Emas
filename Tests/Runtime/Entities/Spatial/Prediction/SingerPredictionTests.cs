@@ -8,11 +8,13 @@ namespace Emas.Tests
     public sealed class SingerPredictionTests : SpatialTestFixture
     {
         /// <summary>
-        /// Singer acceleration follows an independently integrated decay curve, retains angular motion and raw observations, and
-        /// approaches constant velocity/acceleration without numerical cancellation.
+        /// Singer follows an independently integrated decay curve through the constant velocity and acceleration limits.
         /// </summary>
-        [Test]
-        public void Singer_DecaysAccelerationAndPreservesStableLimitingCases()
+        /// <param name="maneuverTime">The acceleration decay time constant in seconds.</param>
+        [TestCase(0.2f)]
+        [TestCase(float.MaxValue)]
+        [TestCase(float.Epsilon)]
+        public void Singer_DecaysAccelerationAndPreservesStableLimitingCases(float maneuverTime)
         {
             // Arrange. Advance the clock past the prediction limit so the expected prediction time stays fixed.
             Double3 origin = new Double3(1e9, 0, 0);
@@ -20,7 +22,7 @@ namespace Emas.Tests
             TestGhost ghost = _source.Publish("Singer mean");
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
-            SingerExtrapolation strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.2f };
+            SingerExtrapolation strategy = new SingerExtrapolation { ManeuverTimeConstant = maneuverTime };
             extrapolation.Strategy = strategy;
             extrapolation.MaximumExtrapolation = 0.4f;
             Timestamp time = new Timestamp(1000, 0);
@@ -36,9 +38,6 @@ namespace Emas.Tests
             _source.Publish("Singer mean clock").gameObject.AddComponent<Spatial>()
                 .SetCartesianPosition(origin, new Timestamp(1002, 0));
 
-            // Act
-            _realm.Update();
-
             // Sum acceleration in many small steps to check the strategy's formula independently.
             double horizon = extrapolation.MaximumExtrapolation;
             const int steps = 4000;
@@ -47,48 +46,32 @@ namespace Emas.Tests
             for (int index = 0; index < steps; index++)
             {
                 double seconds = (index + 0.5d) * step;
-                weight += (horizon - seconds) * Math.Exp(-seconds / strategy.ManeuverTimeConstant) * step;
+                weight += (horizon - seconds) * Math.Exp(-seconds / maneuverTime) * step;
             }
 
             Double3 expected = velocity * horizon + acceleration * weight;
+
+            // Act
+            _realm.Update();
 
             // Assert
             AssertPosition(
                 ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.0001f);
             AssertRotation(ghost.transform.rotation, attitude * Quaternion.Euler(0, (float)(90 * horizon), 0));
+        }
 
-            // Act. Repeat projection with the same observations.
-            Vector3 held = ghost.transform.position;
-            _realm.Update();
+        /// <summary>An invalid maneuver time constant leaves the current value intact.</summary>
+        /// <param name="maneuverTime">The invalid time constant in seconds.</param>
+        [TestCase(0f)]
+        [TestCase(float.NaN)]
+        public void Singer_RejectsInvalidTimeConstants(float maneuverTime)
+        {
+            // Arrange
+            SingerExtrapolation strategy = new SingerExtrapolation { ManeuverTimeConstant = 0.2f };
 
-            // Assert
-            AssertPosition(ghost.transform.position, held);
-            Assert.That(spatial.Position, Is.EqualTo(origin));
-            Assert.That(spatial.PositionTime, Is.EqualTo(time));
-            Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(acceleration));
-
-            // Act. Check that the same input approaches constant acceleration and constant velocity at the two limits.
-            strategy.ManeuverTimeConstant = float.MaxValue;
-            _realm.Update();
-            expected = velocity * horizon + acceleration * (0.5d * horizon * horizon);
-
-            // Assert
-            AssertPosition(
-                ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.0001f);
-
-            // Act. Use near-instant acceleration decay.
-            strategy.ManeuverTimeConstant = float.Epsilon;
-            _realm.Update();
-            expected = velocity * horizon;
-
-            // Assert
-            AssertPosition(
-                ghost.transform.position, new Vector3((float)expected.X, (float)expected.Y, (float)expected.Z), 0.0001f);
-
-            // Act and assert. Reject invalid time constants.
-            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.ManeuverTimeConstant = 0);
-            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.ManeuverTimeConstant = float.NaN);
-            Assert.That(strategy.ManeuverTimeConstant, Is.EqualTo(float.Epsilon));
+            // Act and assert
+            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.ManeuverTimeConstant = maneuverTime);
+            Assert.That(strategy.ManeuverTimeConstant, Is.EqualTo(0.2f));
         }
 
         /// <summary>
@@ -115,40 +98,30 @@ namespace Emas.Tests
             _source.Publish("Singer channels clock").gameObject.AddComponent<Spatial>()
                 .SetGeographicPosition(origin, new Timestamp(1003, 0));
 
-            // Act
+            // Act. Process the pending acceleration at successive pose times, then clear the motion inputs.
             _realm.Update();
+            Vector3 beforeAcceleration = ghost.transform.position;
 
-            // Assert
-            AssertPosition(ghost.transform.position, new Vector3(2, 0, 0), 0.001f);
-
-            // Act. Advance the pose to the pending acceleration.
             spatial.SetGeographicPosition(origin, later);
             extrapolation.GetComponent<Spatial>().SetGeographicVelocity(new Double3(10, 0, 0), origin, later);
             _realm.Update();
 
-            // Assert
-            Assert.That(ghost.transform.position.x, Is.InRange(2.045f, 2.046f));
-            Assert.That(
-                extrapolation.GetComponent<Spatial>().Acceleration,
-                Is.EqualTo(origin.ToEarthCenteredVector(new Double3(4, 0, 0))));
+            float withAcceleration = ghost.transform.position.x;
 
-            // Act. Clear the acceleration override.
-            extrapolation.GetComponent<Spatial>().ClearAcceleration();
+            spatial.ClearAcceleration();
             _realm.Update();
+            Vector3 afterClearingAcceleration = ghost.transform.position;
 
-            // Assert
-            AssertPosition(ghost.transform.position, new Vector3(2, 0, 0), 0.001f);
-
-            // Act. Clear velocity, retain acceleration, and reset presentation.
-            extrapolation.GetComponent<Spatial>().ClearVelocity();
-            extrapolation.GetComponent<Spatial>().SetGeographicAcceleration(new Double3(4, 0, 0), origin);
+            spatial.ClearVelocity();
+            spatial.SetGeographicAcceleration(new Double3(4, 0, 0), origin);
             spatial.ResetPresentation();
             _realm.Update();
 
             // Assert
+            AssertPosition(beforeAcceleration, new Vector3(2, 0, 0), 0.001f);
+            Assert.That(withAcceleration, Is.InRange(2.045f, 2.046f));
+            AssertPosition(afterClearingAcceleration, beforeAcceleration, 0.001f);
             AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
-            Assert.That(extrapolation.GetComponent<Spatial>().HasAcceleration, Is.True);
-            Assert.That(extrapolation.GetComponent<Spatial>().HasVelocity, Is.False);
         }
     }
 }

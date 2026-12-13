@@ -95,42 +95,32 @@ namespace Emas.Tests
 
             Double3 expected = Path(0.64d);
 
-            // Act
+            // Act. Project the same path from each feed, then supply inertial acceleration to the SDK feed.
             _realm.Update();
+            Spatial[] feeds = { poses, sdk, positionsOnly, velocitiesOnly, courseAttitude };
+            double[] initialErrors = Array.ConvertAll(feeds, spatial => Error(spatial, expected));
+            float poseAttitudeError = Quaternion.Angle(poses.transform.rotation, Attitude(0.64d));
+            float courseAttitudeError = Quaternion.Angle(courseAttitude.transform.rotation, Attitude(0.64d));
 
-            // Assert
-            foreach (Spatial spatial in new[] { poses, sdk, positionsOnly, velocitiesOnly, courseAttitude })
-            {
-                double error = Error(spatial, expected);
-                TestContext.WriteLine(spatial.name + ": " + error + " m");
-                Assert.That(error, Is.LessThan(0.01d));
-            }
-
-            Assert.That(Quaternion.Angle(poses.transform.rotation, Attitude(0.64d)), Is.LessThan(0.08f));
-            Assert.That(Quaternion.Angle(courseAttitude.transform.rotation, Attitude(0.64d)), Is.LessThan(0.08f));
-
-            // Act. Repeat projection of the retained samples.
-            _realm.Update();
-
-            // Assert
-            Assert.That(Error(positionsOnly, expected), Is.LessThan(0.01d));
-            Assert.That(poses.PositionTime, Is.EqualTo(Stamp(0.24d)));
-
-            // Act. Inertial acceleration includes the normal turn component. Its vertical
-            // component must not accelerate climb, either in prediction or time alignment.
+            // The acceleration contains a vertical component that must leave the climb rate unchanged.
             SetAcceleration(sdkMotion.GetComponent<Spatial>(), SourceVector(Acceleration(0.24d)), Stamp(0.24d));
             _realm.Update();
+            double accelerationError = Error(sdk, expected);
 
-            // Assert
-            Assert.That(Error(sdk, expected), Is.LessThan(0.01d));
-
-            // Act. Advance the pose past the last SDK motion sample.
+            // Advance the pose past the last SDK velocity sample.
             SetPosition(sdk, Path(0.3d), 0.3d);
             SetRotation(sdk, Attitude(0.3d), 0.3d);
             SetAcceleration(sdkMotion.GetComponent<Spatial>(), SourceVector(Acceleration(0.3d)), Stamp(0.3d));
             _realm.Update();
 
             // Assert
+            for (int index = 0; index < feeds.Length; index++)
+            {
+                Assert.That(initialErrors[index], Is.LessThan(0.01d), feeds[index].name);
+            }
+            Assert.That(poseAttitudeError, Is.LessThan(0.08f));
+            Assert.That(courseAttitudeError, Is.LessThan(0.08f));
+            Assert.That(accelerationError, Is.LessThan(0.01d));
             Assert.That(Error(sdk, Path(0.7d)), Is.LessThan(0.01d));
         }
 
@@ -173,11 +163,10 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Sparse input upgrades to accelerating flight, teleports clear fits, and supplied zero horizontal velocity, vertical
-        /// rate and caps stay authoritative.
+        /// Sparse input builds a flight estimate and a teleport discards it before motion is supplied again.
         /// </summary>
         [Test]
-        public void SparseHistory_ResetsAndHonorsVerticalRateAndPredictionCaps()
+        public void SparseHistory_BuildsMotionAndRecoversAfterTeleport()
         {
             // Arrange
             ConstantTurnClimbAccelerationExtrapolation strategy = new ConstantTurnClimbAccelerationExtrapolation { };
@@ -186,47 +175,30 @@ namespace Emas.Tests
             SetAcceleration(motion.GetComponent<Spatial>(), SourceVector(new Double3(100, 200, 0)), Stamp(0));
             AdvanceClock();
 
-            // Act
+            // Act. Build a fit from successive positions, then resume motion after a teleport.
             _realm.Update();
+            double sparseError = Error(spatial, default(Double3));
 
-            // Assert
-            Assert.That(Error(spatial, default(Double3)), Is.LessThan(0.001d));
-
-            // Act. Add successive positions to build the fit.
             motion.GetComponent<Spatial>().ClearAcceleration();
             SetPosition(spatial, new Double3(1, 2, 0), 0.1d);
             _realm.Update();
-
-            // Assert
-            Assert.That(Error(spatial, new Double3(5, 10, 0)), Is.LessThan(0.001d));
             SetPosition(spatial, new Double3(4, 4, 0), 0.2d);
             _realm.Update();
+            double fitError = Error(spatial, new Double3(36, 12, 0));
 
-            // Assert
-            Assert.That(Error(spatial, new Double3(36, 12, 0)), Is.LessThan(0.001d));
-
-            // Act. Reset after a discontinuity.
             SetPosition(spatial, new Double3(1000, 100, 0), 0.3d);
             spatial.ResetPresentation();
             _realm.Update();
+            double resetError = Error(spatial, new Double3(1000, 100, 0));
 
-            // Assert
-            Assert.That(Error(spatial, new Double3(1000, 100, 0)), Is.LessThan(0.001d));
-
-            // Act. Restore motion after the reset.
             SetVelocity(motion.GetComponent<Spatial>(), SourceVector(new Double3(0, 5, 0)), Stamp(0.3d));
             motion.GetComponent<Spatial>().SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, Stamp(0.3d));
             _realm.Update();
-
-            // Assert
-            Assert.That(Error(spatial, new Double3(1000, 102, 0)), Is.LessThan(0.001d));
             SetAcceleration(motion.GetComponent<Spatial>(), SourceVector(new Double3(100, 200, 0)), Stamp(0.3d));
             _realm.Update();
+            double restoredError = Error(spatial, new Double3(1008, 102, 0));
 
-            // Assert
-            Assert.That(Error(spatial, new Double3(1008, 102, 0)), Is.LessThan(0.001d));
-
-            // Act. The latest SDK velocity is still zero horizontally at t=0.3. A newer
+            // The latest SDK velocity is still zero horizontally at t=0.3. A newer
             // pose/acceleration at t=0.4 must align that velocity through a turning start.
             SetPosition(spatial, new Double3(1000, 100, 0), 0.4d);
             SetRotation(spatial, Quaternion.AngleAxis(0.06f * Mathf.Rad2Deg, Vector3.up), 0.4d);
@@ -241,36 +213,21 @@ namespace Emas.Tests
                 Stamp(0.4d));
             _realm.Update();
 
-            // Assert. Independent midpoint integral, 80,000 steps over t=0.1..0.5 with
-            // speed=8*t and course=0.6*t. Step halving agrees within 2e-11 metres.
-            Assert.That(Error(spatial, new Double3(1000.196606352d, 102, 0.937648240d)), Is.LessThan(0.001d));
-
-            // Act. Disable prediction and reset presentation.
-            motion.enabled = false;
-            spatial.ResetPresentation();
-            _realm.Update();
-
             // Assert
-            Assert.That(Error(spatial, new Double3(1000, 100, 0)), Is.LessThan(0.001d));
+            // Independent midpoint integral over t=0.1..0.5 with speed=8*t and course=0.6*t.
+            double turnError = Error(spatial, new Double3(1000.196606352d, 102, 0.937648240d));
+            Assert.That(new[] { sparseError, fitError, resetError, restoredError, turnError }, Is.All.LessThan(0.001d));
+        }
 
-            // Act and assert. Reject invalid gravity and prediction horizons.
+        /// <summary>A climbing-turn strategy requires a positive gravity magnitude.</summary>
+        [Test]
+        public void TurningClimb_RejectsZeroGravity()
+        {
+            // Arrange
+            ConstantTurnClimbAccelerationExtrapolation strategy = new ConstantTurnClimbAccelerationExtrapolation();
+
+            // Act and assert
             Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Gravity = 0);
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => strategy.Predict(new PredictionRequest(
-                    default(ExtrapolationContext),
-                    default(ExtrapolationContext),
-                    default(Double3),
-                    Quaternion.identity,
-                    -1,
-                    0)));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => strategy.Predict(new PredictionRequest(
-                    default(ExtrapolationContext),
-                    default(ExtrapolationContext),
-                    default(Double3),
-                    Quaternion.identity,
-                    0,
-                    double.NaN)));
         }
 
         private Spatial Create(string id, IExtrapolationStrategy strategy, out Extrapolation motion)

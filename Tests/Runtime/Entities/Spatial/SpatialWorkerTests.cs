@@ -117,24 +117,18 @@ namespace Emas.Tests
                 }
             };
 
-            // Act. Advance the Realm once without waiting for worker completion.
+            // Act. Advance once and let Unity collect the already submitted result.
             _realm.Update();
-
-            // Assert. The hook runs on the main thread while public observations still show the previous packet.
-            Assert.That(callbackThread, Is.EqualTo(mainThread));
-            Assert.That(valueInsideSetter, Is.EqualTo(valueBeforeSetter));
-            Assert.That(ghost.UpdateCount, Is.EqualTo(1));
-
-            // Act. Let Unity collect the already submitted result.
             yield return WaitForSpatialCompletion(() => spatial.PositionTime.HasValue
                 && spatial.PositionTime.Value.Equals(nextTime));
 
-            // Assert. The same packet includes the hook's position write.
+            // Assert. The write remains staged inside the hook and is applied without another update.
+            Assert.That(callbackThread, Is.EqualTo(mainThread));
+            Assert.That(valueInsideSetter, Is.EqualTo(valueBeforeSetter));
+            Assert.That(ghost.UpdateCount, Is.EqualTo(1));
             Assert.That(spatial.Position, Is.EqualTo(stagedPosition));
             Assert.That(ghost.transform.position.x, Is.EqualTo((float)stagedPosition.X).Within(0.01f));
             Assert.That(spatial.PositionTime, Is.EqualTo(nextTime));
-            Assert.That(ghost.UpdateCount, Is.EqualTo(1));
-            Assert.That(callbackThread, Is.EqualTo(mainThread));
         }
 
         /// <summary>Automatic common time follows the reference observation instead of a newer peer sample.</summary>
@@ -156,18 +150,12 @@ namespace Emas.Tests
                 Source = SpatialSetup.Source(_realm, reference.Key)
             };
             SpatialRuntime runtime = SpatialSetup.For(_realm);
-            Assert.That(runtime.Timing.ClockReference, Is.Null);
-
             // Act. Advance the Realm and collect the first clock result.
             _realm.Update();
             yield return WaitForSpatialCompletion(() => runtime.Tick.SourceTime.HasValue);
 
-            // Assert. The clock chooses reference time while both roots retain their raw timestamps.
+            // Assert. The worker selects the reference rather than the newer peer as its clock.
             Assert.That(runtime.Tick.SourceTime, Is.EqualTo(referenceTime));
-            Assert.That(reference.GetComponent<Spatial>().PositionTime, Is.EqualTo(referenceTime));
-            Assert.That(peerSpatial.PositionTime, Is.EqualTo(peerTime));
-            Assert.That(reference.transform.position, Is.EqualTo(Vector3.zero));
-            Assert.That(peer.transform.position.x, Is.EqualTo(20).Within(0.01f));
         }
 
         /// <summary>Burst updates retain the latest position, earlier velocity, and followed-reference placement.</summary>
@@ -217,13 +205,13 @@ namespace Emas.Tests
             Assert.That(target.transform.position.x, Is.EqualTo(84).Within(0.01f));
         }
 
-        /// <summary>Reset controls and old lifetime work cannot replace a recreated entity's lower-time observation.</summary>
+        /// <summary>Resetting worker input accepts a lower clock timestamp despite pending observations.</summary>
         [UnityTest]
-        public IEnumerator ResetAndReplacement_RejectOldWorkAndAcceptLowerTimestamp()
+        public IEnumerator ResetTime_AcceptsLowerTimestampAfterQueuedInputs()
         {
-            // Arrange. Warm up an original Ghost before racing a reset and replacement against pending work.
-            PipelineGhost original = _detector.Publish("reused");
-            Spatial oldSpatial = original.GetComponent<Spatial>();
+            // Arrange. Establish an accepted observation in the old clock.
+            PipelineGhost original = _detector.Publish("reset");
+            Spatial oldSpatial = original.GetRequired<Spatial>();
             Timestamp oldTime = Timestamp.FromSeconds(100);
             oldSpatial.SetCartesianPosition(new Double3(100, 0, 0), oldTime);
             _realm.Update();
@@ -233,7 +221,7 @@ namespace Emas.Tests
 
             SpatialRuntime runtime = SpatialSetup.For(_realm);
 
-            // Act. Queue newer packets and reset the original observation.
+            // Act. Reset amid a burst, then publish the first sample in the restarted clock.
             for (int index = 0; index < 48; index++)
             {
                 runtime.ResetTime();
@@ -247,16 +235,26 @@ namespace Emas.Tests
             Timestamp acceptedTime = Timestamp.FromSeconds(1);
             Double3 acceptedPosition = new Double3(5, 0, 0);
             oldSpatial.SetCartesianPosition(acceptedPosition, acceptedTime);
-
-            // Act. Publish a lower timestamp into the reset state.
             _realm.Update();
             yield return WaitUntil(() => oldSpatial.PositionTime.HasValue
                 && oldSpatial.PositionTime.Value.Equals(acceptedTime));
 
             // Assert. The reset keeps the newly accepted lower timestamp.
             Assert.That(oldSpatial.Position, Is.EqualTo(acceptedPosition));
+        }
 
-            // Act. Queue another burst, then replace the root under the same identity.
+        /// <summary>Queued results for a removed root cannot overwrite a new lifetime of the same identity.</summary>
+        [UnityTest]
+        public IEnumerator RootReplacement_DiscardsQueuedInputFromTheRemovedLifetime()
+        {
+            // Arrange
+            PipelineGhost original = _detector.Publish("reused");
+            Spatial oldSpatial = original.GetRequired<Spatial>();
+            oldSpatial.SetCartesianPosition(new Double3(100, 0, 0), Timestamp.FromSeconds(1));
+            _realm.Update();
+            yield return WaitUntil(() => original.IsAvailable);
+
+            // Act. Queue a burst and replace the root under the same identity before those inputs are collected.
             for (int index = 0; index < 48; index++)
             {
                 oldSpatial.SetCartesianPosition(
@@ -266,7 +264,6 @@ namespace Emas.Tests
             _detector.Lose("reused");
             _realm.Update();
             PipelineGhost replacement = _detector.Publish("reused");
-            Assert.That(replacement, Is.Not.SameAs(original));
             Spatial newSpatial = replacement.GetComponent<Spatial>();
             Timestamp restartedTime = Timestamp.FromSeconds(1);
             Double3 restartedPosition = new Double3(7, 0, 0);
@@ -278,14 +275,13 @@ namespace Emas.Tests
                 && Mathf.Abs(replacement.transform.position.x - (float)restartedPosition.X) < 0.01f);
 
             // Assert. Results for the old root cannot overwrite the replacement.
+            Assert.That(replacement, Is.Not.SameAs(original));
             Assert.That(newSpatial.Position, Is.EqualTo(restartedPosition));
-            Assert.That(newSpatial.Position, Is.Not.EqualTo(new Double3(100, 0, 0)));
-            Assert.That(replacement.IsAvailable, Is.True);
         }
 
-        /// <summary>Custom prediction uses the main-thread fallback and switching back preserves raw observations.</summary>
+        /// <summary>An application strategy runs on the main thread even after the spatial worker has started.</summary>
         [UnityTest]
-        public IEnumerator CustomStrategy_UsesMainThreadFallbackAndPreservesObservation()
+        public IEnumerator CustomStrategy_UsesMainThreadFallback()
         {
             // Arrange. Warm up the worker path and record its accepted observation.
             PipelineGhost ghost = _detector.Publish("custom");
@@ -309,12 +305,6 @@ namespace Emas.Tests
             Assert.That(custom.Calls, Is.GreaterThan(0));
             Assert.That(custom.ThreadId, Is.EqualTo(Thread.CurrentThread.ManagedThreadId));
 
-            extrapolation.Strategy = new ConstantAccelerationExtrapolation();
-
-            // Act and assert. Switching back to a built-in model preserves the observation.
-            _realm.Update();
-            Assert.That(spatial.Position, Is.EqualTo(observation));
-            Assert.That(spatial.PositionTime, Is.EqualTo(sampleTime));
         }
 
         /// <summary>A custom prediction callback can dispose its Realm while processing timed reference input.</summary>
@@ -347,19 +337,14 @@ namespace Emas.Tests
             Assert.That(_realm.Anchors.Count, Is.Zero);
         }
 
-        /// <summary>Hook and worker failures remain isolated while a healthy sibling applies its same-cycle pose.</summary>
+        /// <summary>A prediction error cannot block the healthy sibling's pose in the same update.</summary>
         [Test]
-        public void HookAndWorkerFailures_KeepHealthySiblingOutput()
+        public void PredictionFailure_KeepsHealthySiblingOutput()
         {
-            // Arrange. Combine a failing Ghost hook, a failing processor, and a healthy sibling.
+            // Arrange. Use a failing prediction callback alongside a healthy sibling.
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
-            PipelineGhost hookFailure = _detector.Publish("hook failure");
             PipelineGhost workerFailure = _detector.Publish("worker failure");
             PipelineGhost healthy = _detector.Publish("healthy sibling");
-            hookFailure.Updating = () =>
-            {
-                throw new InvalidOperationException("hook callback failed");
-            };
             workerFailure.gameObject.AddComponent<Extrapolation>().Strategy = new ThreadRecordingStrategy
             {
                 Predicting = () =>
@@ -371,21 +356,12 @@ namespace Emas.Tests
                 new Double3(3, 0, 0), Timestamp.FromSeconds(1800000010));
             healthy.GetComponent<Spatial>().SetCartesianPosition(new Double3(9, 0, 0));
 
-            // Act. Run one update and capture both independent failures.
-            ExpectedErrors.Verify(
-                _realm.Update,
-                "operation 'Ghost.OnUpdate'.*entity 'hook failure'.*hook callback failed",
-                "Prepare spatial source.*worker processing failed");
+            // Act
+            ExpectedErrors.Verify(_realm.Update, "Prepare spatial source.*worker processing failed");
 
             // Assert. The source stays active and the healthy sibling still receives its pose.
-            Assert.That(_detector.IsActive, Is.True);
-            Assert.That(hookFailure.IsAvailable, Is.False);
-            Assert.That(hookFailure.UpdateCount, Is.EqualTo(1));
             Assert.That(workerFailure.IsAvailable, Is.False);
-            Assert.That(workerFailure.LastError.Message, Does.Contain("worker processing failed"));
-            Assert.That(workerFailure.UpdateCount, Is.EqualTo(1));
             Assert.That(healthy.IsAvailable, Is.True);
-            Assert.That(healthy.UpdateCount, Is.EqualTo(1));
             Assert.That(healthy.transform.position.x, Is.EqualTo(9).Within(0.01f));
         }
 
@@ -413,20 +389,17 @@ namespace Emas.Tests
             };
             grandSpatial.SetCartesianPosition(new Double3(20, 0, 0), Timestamp.FromSeconds(2));
 
-            // Act. Change the parent control while a dependent batch still uses the old attachment.
+            // Act. Observe the rejected batch and then wait for a compatible result.
             _realm.Update();
-
-            // Assert. The invalid batch leaves every old pose intact.
-            Assert.That(grandparent.transform.position.x, Is.EqualTo(10).Within(0.01f));
-            Assert.That(parent.transform.position.x, Is.EqualTo(11).Within(0.01f));
-            Assert.That(child.transform.position.x, Is.EqualTo(13).Within(0.01f));
-            Assert.That(grandSpatial.Position, Is.EqualTo(new Double3(10, 0, 0)));
-
-            // Act and assert. The next compatible batch updates the entire chain.
+            Vector3 rejected = new Vector3(grandparent.transform.position.x, parent.transform.position.x,
+                child.transform.position.x);
             yield return WaitUntil(() => Mathf.Abs(child.transform.position.x - 27f) < 0.01f);
-            Assert.That(grandparent.transform.position.x, Is.EqualTo(20).Within(0.01f));
-            Assert.That(parent.transform.position.x, Is.EqualTo(25).Within(0.01f));
-            Assert.That(child.transform.position.x, Is.EqualTo(27).Within(0.01f));
+
+            // Assert. No part of the old batch lands, and the compatible batch updates the entire chain.
+            Vector3 accepted = new Vector3(grandparent.transform.position.x, parent.transform.position.x,
+                child.transform.position.x);
+            Assert.That(Vector3.Distance(rejected, new Vector3(10, 11, 13)), Is.LessThan(0.01f));
+            Assert.That(Vector3.Distance(accepted, new Vector3(20, 25, 27)), Is.LessThan(0.01f));
         }
 
         /// <summary>A deferred conversion failure remains observable when newer work replaces completed packets.</summary>

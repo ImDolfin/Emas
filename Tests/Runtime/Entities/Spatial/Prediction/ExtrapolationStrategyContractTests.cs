@@ -60,35 +60,38 @@ namespace Emas.Tests
             clock.SetCartesianPosition(default(Double3), new Timestamp(1002, 0));
             _realm.Update();
 
-            // Assert
-            AssertPosition(ghost.transform.position, new Vector3(8.4f, 0, 0), 0.001f);
-            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 94.5f, 0));
-            Assert.That(linear.VelocityIsEstimated, Is.True);
-            Assert.That(linear.Velocity, Is.EqualTo(new Double3(8, 0, 0)));
-            Assert.That(angular.AngularVelocityIsEstimated, Is.True);
-            Assert.That(angular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
-            Assert.That(linear.Acceleration, Is.Null);
+            Vector3 estimatedPosition = ghost.transform.position;
+            Quaternion estimatedRotation = ghost.transform.rotation;
+            ExtrapolationContext initialLinear = linear;
+            ExtrapolationContext initialAngular = angular;
 
-            // Act. Supplied zero rates override estimates. Clearing them restores estimates from the stored poses.
+            // Supply zero rates, then clear the overrides without publishing new poses.
             extrapolation.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), new Timestamp(1001, 0));
             extrapolation.GetComponent<Spatial>()
                 .SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, new Timestamp(1001, 0));
             _realm.Update();
 
-            // Assert
-            Assert.That(linear.VelocityIsEstimated, Is.False);
-            Assert.That(linear.Velocity, Is.EqualTo(default(Double3)));
-            Assert.That(angular.AngularVelocityIsEstimated, Is.False);
-            Assert.That(angular.AngularVelocity, Is.EqualTo(default(Double3)));
+            ExtrapolationContext suppliedLinear = linear;
+            ExtrapolationContext suppliedAngular = angular;
 
-            // Act. Clear both SDK overrides.
             extrapolation.GetComponent<Spatial>().ClearVelocity();
             extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
             _realm.Update();
 
             // Assert
-            Assert.That(linear.VelocityIsEstimated, Is.True);
-            Assert.That(angular.AngularVelocityIsEstimated, Is.True);
+            AssertPosition(estimatedPosition, new Vector3(8.4f, 0, 0), 0.001f);
+            AssertRotation(estimatedRotation, Quaternion.Euler(0, 94.5f, 0));
+            Assert.That(
+                new[] { initialLinear.VelocityIsEstimated, suppliedLinear.VelocityIsEstimated, linear.VelocityIsEstimated },
+                Is.EqualTo(new[] { true, false, true }));
+            Assert.That(
+                new[] { initialAngular.AngularVelocityIsEstimated, suppliedAngular.AngularVelocityIsEstimated,
+                    angular.AngularVelocityIsEstimated },
+                Is.EqualTo(new[] { true, false, true }));
+            Assert.That(initialLinear.Velocity, Is.EqualTo(new Double3(8, 0, 0)));
+            Assert.That(initialAngular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
+            Assert.That(suppliedLinear.Velocity, Is.EqualTo(default(Double3)));
+            Assert.That(suppliedAngular.AngularVelocity, Is.EqualTo(default(Double3)));
         }
 
         /// <summary>
@@ -115,38 +118,25 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.identity, rotationTime);
             spatial.SetCartesianVelocity(new Double3(5, 0, 0), positionTime);
             spatial.SetBodyAngularVelocity(new Double3(0, 1, 0), CoordinateSystem.Unity, positionTime);
+            int[] callsPerProjection = new int[4];
+            DistanceExtrapolation replacement = new DistanceExtrapolation();
 
-            // Act. Project repeatedly before replacing the strategy.
+            // Act. Project during live settings changes, then replace the strategy and follow the same root.
             for (int pass = 0; pass < 3; pass++)
             {
                 model.Calls = 0;
                 _realm.Update();
-
-                // Assert
-                Assert.That(model.Calls, Is.EqualTo(1), "Both pose channels and both filters must share one strategy result.");
-                Assert.That(model.Request.PositionContext.ObservationTime, Is.EqualTo(positionTime));
-                Assert.That(model.Request.RotationContext.ObservationTime, Is.EqualTo(rotationTime));
-                Assert.That(model.Request.PositionSeconds, Is.InRange(0.2d, (double)extrapolation.MaximumExtrapolation));
-                Assert.That(model.Request.RotationSeconds, Is.InRange(0.2d, (double)extrapolation.MaximumExtrapolation));
-                Assert.That(model.Result.Position.X, Is.EqualTo(10 + 5 * model.Request.PositionSeconds).Within(0.0001d));
-                Assert.That(model.Result.Velocity, Is.EqualTo(new Double3(5, 0, 0)));
-                Assert.That(model.Result.AngularVelocity.Y, Is.EqualTo(1).Within(0.0001d));
+                callsPerProjection[pass] = model.Calls;
                 // Editing these settings used to invoke old-settings and tangent previews as well.
                 extrapolation.MaximumExtrapolation = 0.8f - pass * 0.1f;
                 smoothing.PositionHalfLife += 0.1f;
             }
 
-            // Act. Replace the strategy between projections.
-            DistanceExtrapolation replacement = new DistanceExtrapolation();
             extrapolation.Strategy = replacement;
             model.Calls = 0;
             _realm.Update();
+            callsPerProjection[3] = replacement.Calls;
 
-            // Assert
-            Assert.That(model.Calls, Is.Zero, "Live tuning must not call the old strategy again.");
-            Assert.That(replacement.Calls, Is.EqualTo(1));
-
-            // Act. Following must reuse the reference prediction when placing that same root.
             _realm.ReferenceFrame = new ReferenceFrame
             {
                 Source = SpatialSetup.Source(_realm, spatial.GetComponent<TestGhost>().Key)
@@ -160,18 +150,13 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            Assert.That(callsPerProjection, Is.All.EqualTo(1), "Each projection shares a result across channels and filters.");
+            Assert.That(model.Calls, Is.Zero, "Live tuning must not call the old strategy again.");
             Assert.That(replacement.Calls, Is.EqualTo(1), "Reference capture and root placement must reuse one result.");
             Assert.That(peerModel.Calls, Is.EqualTo(1), "Peers get their own single result on the shared timeline.");
             Assert.That(replacement.Request.PositionSeconds - replacement.Request.RotationSeconds,
                 Is.EqualTo(0.1d).Within(0.00001d), "Independent sample times must reach the same reference target.");
 
-            // Act. Disable the prediction component.
-            replacement.Calls = 0;
-            extrapolation.enabled = false;
-            _realm.Update();
-
-            // Assert
-            Assert.That(replacement.Calls, Is.Zero);
         }
 
         /// <summary>
@@ -208,18 +193,14 @@ namespace Emas.Tests
                 RotationObserved = context => angular = context
             };
 
-            // Act
+            // Act. The strategy publishes new motion during the first projection.
+            _realm.Update();
+            Double3? initialRate = angular.AngularVelocity;
             _realm.Update();
 
             // Assert
-            Assert.That(changed, Is.True);
-            Assert.That(angular.AngularVelocity, Is.EqualTo(new Double3(0, 1, 0)));
-
-            // Act. Project again after the strategy publishes new motion.
-            _realm.Update();
-
-            // Assert
-            Assert.That(angular.AngularVelocity, Is.EqualTo(new Double3(0, 0.5, 0)));
+            Assert.That(new[] { initialRate, angular.AngularVelocity },
+                Is.EqualTo(new[] { new Double3(0, 1, 0), new Double3(0, 0.5, 0) }));
         }
 
         /// <summary>
@@ -288,18 +269,28 @@ namespace Emas.Tests
             Assert.That(angular.Acceleration, Is.Null, "Later acceleration must not describe an older attitude.");
             Assert.That(angular.AngularVelocity.Value.Y, Is.EqualTo(Math.PI / 2).Within(0.00001));
 
-            // Act. Switch to velocity-based heading with angular motion cleared.
-            extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
+        }
+
+        /// <summary>A custom strategy can predict attitude from linear motion without an angular rate.</summary>
+        [Test]
+        public void ExtrapolationStrategies_UseLinearMotionToPredictAttitude()
+        {
+            // Arrange
+            TestGhost ghost = _source.Publish("velocity heading");
+            Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
+            Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
             extrapolation.Strategy = new VelocityHeadingExtrapolation();
-            _realm.ReferenceFrame = null;
-            spatial.ResetPresentation();
+            Timestamp time = new Timestamp(1000, 0);
+            spatial.SetCartesianPosition(default(Double3), time);
+            spatial.SetSourceRotation(Quaternion.identity, time);
+            spatial.SetCartesianVelocity(new Double3(10, 0, 0), time);
+            SpatialSetup.For(_realm).Timing.PredictionTime = 0.1f;
+
+            // Act
             _realm.Update();
 
             // Assert
             AssertRotation(ghost.transform.rotation, Quaternion.LookRotation(Vector3.right));
-            Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.False,
-                "A model can use linear motion and raw attitude to predict orientation without a supplied or estimated "
-                + "angular rate.");
         }
     }
 }

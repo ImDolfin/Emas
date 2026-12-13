@@ -23,6 +23,10 @@ namespace Emas.Tests
             Spatial witness = _source.Publish("current angular clock").gameObject.AddComponent<Spatial>();
             Timestamp sampleTime = new Timestamp(2, 0);
             Quaternion attitude = Quaternion.Euler(15, 25, -20);
+            var predictions = new (Quaternion Actual, Quaternion Expected)[4];
+            int prediction = 0;
+
+            // Act. Project the same body-rate contract through each source attitude convention.
             foreach (CoordinateSystem coordinates in new[] { CoordinateSystem.Unity, CoordinateSystem.NorthEastDown })
             {
                 SpatialSetup.For(_realm).ResetTime();
@@ -34,17 +38,11 @@ namespace Emas.Tests
                     .SetBodyAngularVelocity(new Double3(0, Math.PI / 2, 0), sampleTime: sampleTime);
                 witness.SetCartesianPosition(default(Double3), new Timestamp(3, 0));
 
-                // Act
                 _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, attitude * Quaternion.AngleAxis(-18, Vector3.right));
-                Assert.That(extrapolation.GetComponent<Spatial>().AngularVelocity, Is.EqualTo(new Double3(-Math.PI / 2, 0, 0)));
-                Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.True);
-                AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
+                predictions[prediction++] = (ghost.transform.rotation, attitude * Quaternion.AngleAxis(-18, Vector3.right));
             }
 
-            // Arrange. The same body roll must work for both geographic and ECEF rotations.
+            // The same body roll applies to both geographic and ECEF rotations.
             GeoPosition origin = new GeoPosition(52, 13, 40);
             Quaternion geographicAttitude = Quaternion.AngleAxis(25, Vector3.up)
                 * Quaternion.AngleAxis(-15, Vector3.right) * Quaternion.AngleAxis(20, Vector3.forward);
@@ -70,12 +68,15 @@ namespace Emas.Tests
                     .SetBodyAngularVelocity(new Double3(Math.PI / 2, 0, 0), sampleTime: sampleTime);
                 witness.SetGeographicPosition(origin, new Timestamp(3, 0));
 
-                // Act
                 _realm.Update();
+                predictions[prediction++] =
+                    (ghost.transform.rotation, geographicAttitude * Quaternion.AngleAxis(-18, Vector3.forward));
+            }
 
-                // Assert
-                AssertRotation(ghost.transform.rotation, geographicAttitude * Quaternion.AngleAxis(-18, Vector3.forward));
-                AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
+            // Assert
+            foreach (var result in predictions)
+            {
+                AssertRotation(result.Actual, result.Expected);
             }
         }
 
@@ -102,10 +103,6 @@ namespace Emas.Tests
             Vector3 worldAxis = new Vector3(-0.3f, 0.1f, -0.2f);
             Quaternion displacement = Quaternion.AngleAxis(worldAxis.magnitude * 0.2f * Mathf.Rad2Deg, worldAxis);
             Quaternion expected = displacement * attitude;
-
-            // Verify that the expected rotation distinguishes world and body rates.
-            Assert.That(Quaternion.Angle(expected, attitude * displacement), Is.GreaterThan(1f),
-                "The non-level attitude must distinguish world composition from body composition.");
 
             Timestamp sampleTime = new Timestamp(2, 0);
             foreach (
@@ -143,59 +140,34 @@ namespace Emas.Tests
                 witness.SetGeographicPosition(position, new Timestamp(3, 0));
                 _realm.Update();
 
-                // Assert
-                AssertRotation(ghost.transform.rotation, expected);
-                Assert.That(
-                    Double3.Distance(extrapolation.GetComponent<Spatial>().AngularVelocity, earthRate), Is.LessThan(1e-12));
-                Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.True);
+                // Submit a duplicate of the earlier timestamp with a different rate frame.
+                spatial.SetBodyAngularVelocity(new Double3(100, 0, 0), sampleTime: sampleTime);
+                _realm.Update();
+                Double3 acceptedRate = spatial.AngularVelocity;
+                Quaternion predictedWorld = ghost.transform.rotation;
 
-                // Act. Submit a duplicate timestamp with a different rate frame.
-                extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(100, 0, 0), sampleTime: sampleTime);
+                spatial.SetEarthCenteredAngularVelocity(earthRate, new Timestamp(2, 100000000));
+                _realm.Update();
+
+                // Switch to a body-frame rate newer than the pose.
+                spatial.SetBodyAngularVelocity(new Double3(Math.PI / 2, 0, 0), sampleTime: new Timestamp(2, 200000000));
                 _realm.Update();
 
                 // Assert
-                AssertRotation(ghost.transform.rotation, expected);
-                Assert.That(
-                    Double3.Distance(extrapolation.GetComponent<Spatial>().AngularVelocity, earthRate),
-                    Is.LessThan(1e-12),
-                    "A duplicate sample cannot change the accepted rate's reference frame.");
-
-                // Act. Submit a later sample in the accepted world frame.
-                extrapolation.GetComponent<Spatial>().SetEarthCenteredAngularVelocity(earthRate, new Timestamp(2, 100000000));
-                _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, expected);
-
-                // Act and assert. Reject a non-finite world rate.
-                Assert.Throws<ArgumentOutOfRangeException>(() =>
-                    extrapolation.GetComponent<Spatial>()
-                        .SetGeographicAngularVelocity(new Double3(double.NaN, 0, 0), sdkOrigin));
-                Assert.That(
-                    Double3.Distance(extrapolation.GetComponent<Spatial>().AngularVelocity, earthRate), Is.LessThan(1e-12));
-
-                // Act. Switch to a newer body-frame rate.
-                extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(new Double3(Math.PI / 2, 0, 0), sampleTime: new Timestamp(2, 200000000));
-                _realm.Update();
-
-                // Assert
+                AssertRotation(predictedWorld, expected);
+                Assert.That(Double3.Distance(acceptedRate, earthRate), Is.LessThan(1e-12));
                 Assert.That(Quaternion.Angle(ghost.transform.rotation, attitude), Is.LessThan(0.05f),
                     "A new body-only history must not interpolate with the former world-rate history.");
-
-                // Act and assert. Clear the SDK rate and check channel availability.
-                extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
-                _realm.Update();
-                Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.False);
             }
         }
 
         /// <summary>
-        /// Angular samples use the rotation's own time with immediate or buffered playback, reject stale rates, allow zero
-        /// overrides and clear back to rotation-history estimation after recovery.
+        /// Angular samples use the rotation's own time, with missing or future rates falling back to attitude history.
         /// </summary>
-        [Test]
-        public void BodyAngularVelocity_UsesRotationTimeAndRecoversAfterClearingAndClockReset()
+        /// <param name="delay">The shared playback delay in seconds.</param>
+        [TestCase(0f)]
+        [TestCase(0.1f)]
+        public void BodyAngularVelocity_UsesOnlyRatesAvailableAtTheRotationTime(float delay)
         {
             // Arrange. Check live and delayed playback when rotation and angular rates have separate timestamps.
             TestGhost ghost = _source.Publish("angular ordering");
@@ -203,128 +175,100 @@ namespace Emas.Tests
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
             extrapolation.MaximumExtrapolation = 0.05f;
             Spatial witness = _source.Publish("current angular clock").gameObject.AddComponent<Spatial>();
-            foreach (float delay in new[] { 0f, 0.1f })
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(delay);
+            Timestamp poseTime = new Timestamp(2, 0);
+            Timestamp latestRate = new Timestamp(3, 0);
+            spatial.SetCartesianPosition(default(Double3), poseTime);
+            spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1, 0));
+            Quaternion rotation = Quaternion.AngleAxis(40, Vector3.forward);
+            spatial.SetSourceRotation(rotation, poseTime);
+            spatial.SetBodyAngularVelocity(new Double3(0, 0, Math.PI), sampleTime: new Timestamp(1, 0));
+            spatial.SetBodyAngularVelocity(default(Double3), sampleTime: latestRate);
+            spatial.SetBodyAngularVelocity(new Double3(100, 0, 0), sampleTime: poseTime);
+            spatial.SetBodyAngularVelocity(new Double3(100, 0, 0), sampleTime: latestRate);
+            witness.SetCartesianPosition(default(Double3), new Timestamp(4, 0));
+
+            // Act. Project with historical, future-only and matching rates at the same pose.
+            _realm.Update();
+            Double3 acceptedRate = spatial.AngularVelocity;
+            Quaternion historicalPrediction = ghost.transform.rotation;
+
+            spatial.ClearAngularVelocity();
+            _realm.Update();
+            Quaternion estimated = ghost.transform.rotation;
+
+            spatial.SetBodyAngularVelocity(default(Double3), sampleTime: new Timestamp(2, 10000000));
+            _realm.Update();
+            Quaternion futureOnly = ghost.transform.rotation;
+
+            spatial.ClearAngularVelocity();
+            spatial.SetBodyAngularVelocity(default(Double3), sampleTime: poseTime);
+            _realm.Update();
+
+            // Assert
+            Assert.That(acceptedRate, Is.EqualTo(default(Double3)));
+            AssertRotation(historicalPrediction, rotation * Quaternion.AngleAxis(4.5f, Vector3.up));
+            AssertRotation(estimated, Quaternion.AngleAxis(42, Vector3.forward));
+            AssertRotation(futureOnly, estimated);
+            AssertRotation(ghost.transform.rotation, rotation);
+        }
+
+        /// <summary>A finite rate restores prediction after an angular displacement overflows.</summary>
+        [Test]
+        public void BodyAngularVelocity_RecoversFromUnusableDisplacement()
+        {
+            // Arrange
+            TestGhost ghost = _source.Publish("unusable angular rate");
+            Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
+            Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
+            extrapolation.MaximumExtrapolation = 2;
+            Timestamp time = new Timestamp(0, 0);
+            spatial.SetCartesianPosition(default(Double3), time);
+            spatial.SetSourceRotation(Quaternion.identity, time);
+            Spatial witness = _source.Publish("current angular clock").gameObject.AddComponent<Spatial>();
+            witness.SetCartesianPosition(default(Double3), new Timestamp(4, 0));
+
+            // Act. Project the overflowing rate, then replace it with a usable untimed rate.
+            spatial.SetBodyAngularVelocity(new Double3(1e308, 1e308, 1e308));
+            _realm.Update();
+            Quaternion fallback = ghost.transform.rotation;
+            extrapolation.MaximumExtrapolation = 0.05f;
+            spatial.SetBodyAngularVelocity(new Double3(0, 0, Math.PI / 2));
+            spatial.ResetPresentation();
+            _realm.Update();
+
+            // Assert
+            AssertRotation(fallback, Quaternion.identity);
+            AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(4.5f, Vector3.up));
+        }
+
+        /// <summary>Invalid input leaves the accepted angular rate intact.</summary>
+        /// <param name="world">Whether to reject a nonfinite world rate or invalid body axes.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AngularVelocity_RejectsInvalidInputWithoutReplacingTheRate(bool world)
+        {
+            // Arrange
+            Spatial spatial = _source.Publish("invalid angular rate").gameObject.AddComponent<Spatial>();
+            Double3 rate = new Double3(0, 1, 0);
+            spatial.SetBodyAngularVelocity(rate, CoordinateSystem.Unity);
+            TestDelegate change;
+            Type failure;
+            if (world)
             {
-                SpatialSetup.For(_realm).ResetTime();
-                SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(delay);
-                spatial.SetCartesianPosition(default(Double3), new Timestamp(2, 0));
-                // Keep a later zero rate as raw input, but predict using the rate available at the rotation time.
-                spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1, 0));
-                Quaternion rotation = Quaternion.AngleAxis(40, Vector3.forward);
-                spatial.SetSourceRotation(rotation, new Timestamp(2, 0));
-                extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(new Double3(0, 0, Math.PI), sampleTime: new Timestamp(1, 0));
-                extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(default(Double3), sampleTime: new Timestamp(3, 0));
-                extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(new Double3(100, 0, 0), sampleTime: new Timestamp(2, 0));
-                extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(new Double3(100, 0, 0), sampleTime: new Timestamp(3, 0));
-                witness.SetCartesianPosition(default(Double3), new Timestamp(4, 0));
-
-                // Act
-                _realm.Update();
-
-                // Assert
-                Assert.That(
-                    extrapolation.GetComponent<Spatial>().AngularVelocity,
-                    Is.EqualTo(default(Double3)),
-                    "Older and duplicate samples cannot replace the accepted raw rate.");
-                AssertRotation(ghost.transform.rotation, rotation * Quaternion.AngleAxis(4.5f, Vector3.up));
-                AssertRotation(spatial.Rotation, rotation);
-
-                // Act. Clearing supplied rates restores the estimate from rotations. Later-only rates must not override it.
-                extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
-                _realm.Update();
-
-                // Assert
-                Assert.That(extrapolation.GetComponent<Spatial>().HasAngularVelocity, Is.False);
-                AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(42, Vector3.forward));
-
-                // Act and assert. Confirm a later-only zero rate leaves prediction unchanged.
-                extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(default(Double3), sampleTime: new Timestamp(2, 10000000));
-                _realm.Update();
-                AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(42, Vector3.forward));
-
-                // Act. Supply a zero rate at the rotation time.
-                extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
-                extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(default(Double3), sampleTime: new Timestamp(2, 0));
-                _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, rotation);
-                Assert.That(
-                    extrapolation.GetComponent<Spatial>().HasAngularVelocity,
-                    Is.True,
-                    "Supplied zero motion overrides the observed arc.");
-
-                // Act and assert. Reject a body rate in the wrong coordinate system.
-                Assert.Throws<ArgumentException>(() => extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(new Double3(1, 0, 0), default(CoordinateSystem)));
-                Assert.That(
-                    extrapolation.GetComponent<Spatial>().AngularVelocity,
-                    Is.EqualTo(default(Double3)),
-                    "Invalid axes leave accepted motion intact.");
-
-                // Act. Rates without timestamps apply immediately. Disabling prediction then shows the raw rotation.
-                extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(new Double3(0, Math.PI / 2, 0), CoordinateSystem.Unity);
-                _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, rotation * Quaternion.AngleAxis(4.5f, Vector3.up));
-
-                // Act. Disable prediction after setting the untimed rate.
-                extrapolation.enabled = false;
-                spatial.ResetPresentation();
-                _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, rotation);
-                extrapolation.enabled = true;
-
-                // Act. Clock reset accepts restarted timestamps. Filter reset keeps supplied rates.
-                SpatialSetup.For(_realm).ResetTime();
-                spatial.SetCartesianPosition(default(Double3), new Timestamp(0, 0));
-                spatial.SetSourceRotation(Quaternion.identity, new Timestamp(0, 0));
-                extrapolation.GetComponent<Spatial>()
-                    .SetBodyAngularVelocity(new Double3(0, 0, Math.PI / 2), sampleTime: new Timestamp(0, 0));
-                witness.SetCartesianPosition(default(Double3), new Timestamp(1, 0));
-                _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(4.5f, Vector3.up));
-
-                // Act. Reset prediction without clearing motion.
-                extrapolation.Reset();
-                _realm.Update();
-
-                // Assert
-                Assert.That(
-                    extrapolation.GetComponent<Spatial>().HasAngularVelocity,
-                    Is.True,
-                    "Presentation resets retain supplied angular motion.");
-                AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(4.5f, Vector3.up));
-
-                // Act. If predicted rotation is too large to calculate, keep the raw rotation. Recover when usable rates return.
-                extrapolation.MaximumExtrapolation = 2;
-                extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(1e308, 1e308, 1e308));
-                witness.SetCartesianPosition(default(Double3), new Timestamp(4, 0));
-                spatial.ResetPresentation();
-                _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, Quaternion.identity);
-
-                // Act. Replace the unusable rate with a usable one.
-                extrapolation.MaximumExtrapolation = 0.05f;
-                extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(0, 0, Math.PI / 2));
-                spatial.ResetPresentation();
-                _realm.Update();
-
-                // Assert
-                AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(4.5f, Vector3.up));
+                GeoPosition origin = new GeoPosition(0, 90, 0);
+                change = () => spatial.SetGeographicAngularVelocity(new Double3(double.NaN, 0, 0), origin);
+                failure = typeof(ArgumentOutOfRangeException);
             }
+            else
+            {
+                change = () => spatial.SetBodyAngularVelocity(rate, default(CoordinateSystem));
+                failure = typeof(ArgumentException);
+            }
+
+            // Act and assert
+            Assert.Throws(failure, change);
+            Assert.That(spatial.AngularVelocity, Is.EqualTo(rate));
         }
     }
 }

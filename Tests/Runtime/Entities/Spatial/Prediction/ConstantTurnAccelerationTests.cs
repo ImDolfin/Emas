@@ -67,35 +67,26 @@ namespace Emas.Tests
 
             Double3 expected = Path(initial, rate, velocity, acceleration, 0.64d);
 
-            // Act
+            // Act. Predict the common path, then advance one pose beyond its last SDK velocity.
             Realm.Update();
 
-            // Assert
             double poseError = Error(poses, expected);
             double velocityError = Error(supplied, expected);
             double turnError = Error(control, expected);
+            double singleVelocityError = Error(currentOnly, expected);
+            float attitudeError = Quaternion.Angle(poses.transform.rotation, Attitude(initial, rate, 0.64d));
+            SetPose(supplied, Path(initial, rate, velocity, acceleration, 0.3d), Attitude(initial, rate, 0.3d), 0.3d);
+            Realm.Update();
+
+            // Assert
             TestContext.WriteLine(
                 "Accelerating turn: CTA poses=" + poseError + " m; CTA velocities=" + velocityError
                     + " m; CT=" + turnError + " m");
             Assert.That(poseError, Is.LessThan(0.008d));
             Assert.That(velocityError, Is.LessThan(0.008d));
-            Assert.That(Error(currentOnly, expected), Is.LessThan(0.008d));
+            Assert.That(singleVelocityError, Is.LessThan(0.008d));
             Assert.That(turnError, Is.GreaterThan(0.3d));
-            Assert.That(Quaternion.Angle(poses.transform.rotation, Attitude(initial, rate, 0.64d)), Is.LessThan(0.08f));
-
-            // Act. Repeat the same prediction.
-            Realm.Update();
-
-            // Assert
-            Assert.That(Error(poses, expected), Is.LessThan(0.008d));
-            Assert.That(poses.PositionTime, Is.EqualTo(Stamp(0.24d)));
-
-            // Act. SDK velocity predates the new pose. The fit must supply its endpoint value,
-            // rather than starting the next prediction with an old held speed.
-            SetPose(supplied, Path(initial, rate, velocity, acceleration, 0.3d), Attitude(initial, rate, 0.3d), 0.3d);
-            Realm.Update();
-
-            // Assert
+            Assert.That(attitudeError, Is.LessThan(0.08f));
             Assert.That(Error(supplied, Path(initial, rate, velocity, acceleration, 0.7d)), Is.LessThan(0.008d));
         }
 
@@ -133,19 +124,15 @@ namespace Emas.Tests
             SetAcceleration(spatial, default(Double3), Stamp(0.24d));
             Realm.Update();
 
-            // Assert
             Double3 expected = position + Path(observed, rate, currentVelocity, Cross(rate, currentVelocity) * -1d, 0.4d);
-            Assert.That(Error(spatial, expected), Is.LessThan(0.008d));
+            double zeroAccelerationError = Error(spatial, expected);
 
-            // Act. Replace fitted velocity with an explicit zero.
             spatial.ClearVelocity();
             SetVelocity(spatial, default(Double3), Stamp(0.24d));
             Realm.Update();
+            double zeroVelocityError = Error(spatial, position);
 
-            // Assert
-            Assert.That(Error(spatial, position), Is.LessThan(0.002d));
-
-            // Act. The first teleported sample holds position. Later samples recover velocity and acceleration.
+            // Start a new trajectory after a teleport.
             spatial.ClearVelocity();
             spatial.ClearAcceleration();
             spatial.ClearAngularVelocity();
@@ -153,17 +140,17 @@ namespace Emas.Tests
             spatial.ResetPresentation();
             Realm.Update();
 
-            // Assert
-            Assert.That(Error(spatial, new Double3(1000, 0, 0)), Is.LessThan(0.001d));
+            double resetError = Error(spatial, new Double3(1000, 0, 0));
 
-            // Act and assert. Check the initial recovery from the new samples.
             SetPose(spatial, new Double3(1001, 0, 0), Quaternion.identity, 0.4d);
             Realm.Update();
-            Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
-
-            // Act and assert. Check the recovered acceleration on the next sample.
             SetPose(spatial, new Double3(1004, 0, 0), Quaternion.identity, 0.5d);
             Realm.Update();
+
+            // Assert
+            Assert.That(zeroAccelerationError, Is.LessThan(0.008d));
+            Assert.That(zeroVelocityError, Is.LessThan(0.002d));
+            Assert.That(resetError, Is.LessThan(0.001d));
             Assert.That(Error(spatial, new Double3(1036, 0, 0)), Is.LessThan(0.001d));
         }
 
@@ -208,20 +195,16 @@ namespace Emas.Tests
             SetVelocity(spatial, new Double3(7, 0, 0), Stamp(0.1d));
             AdvanceClock();
 
-            // Act
+            // Act. Project with no attitude, then clear the velocity and reset presentation.
             Realm.Update();
-
-            // Assert
-            Assert.That(Double3.Distance(ProjectionTestValues.Local(Realm).ToSimulationPosition(spatial.transform.position),
-                origin + new Double3(5.2d, 0, 0)), Is.LessThan(0.001d));
-
-            // Act. Clear the velocity and reset presentation.
+            Double3 withVelocity = ProjectionTestValues.Local(Realm).ToSimulationPosition(spatial.transform.position);
             spatial.ClearVelocity();
             SetAcceleration(spatial, new Double3(20, 0, 0), Stamp(0.2d));
             spatial.ResetPresentation();
             Realm.Update();
 
             // Assert
+            Assert.That(Double3.Distance(withVelocity, origin + new Double3(5.2d, 0, 0)), Is.LessThan(0.001d));
             Assert.That(
                 Double3.Distance(ProjectionTestValues.Local(Realm).ToSimulationPosition(spatial.transform.position), origin),
                 Is.LessThan(0.001d));

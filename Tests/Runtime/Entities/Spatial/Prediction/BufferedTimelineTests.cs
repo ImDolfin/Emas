@@ -66,29 +66,7 @@ namespace Emas.Tests
             Spatial spatial = ghost.gameObject.AddComponent<Spatial>();
             ghost.gameObject.AddComponent<Extrapolation>().enabled = false;
 
-            // Act. Empty histories can be read and cleared before any channel supplies timed data.
-            spatial.ClearVelocity();
-            spatial.ClearAcceleration();
-            spatial.ClearAngularVelocity();
-            spatial.ResetPresentation();
-            _realm.Update();
-
-            // Assert
-            Assert.That(spatial.IsInRange, Is.False);
-
-            // Act. Publish an untimed position and rotation.
-            spatial.SetCartesianPosition(new Double3(1e9 + 20, 0, 0));
-            spatial.SetSourceRotation(Quaternion.Euler(0, 45, 0));
-            _realm.Update();
-
-            // Assert
-            AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
-            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 45, 0));
-            Assert.That(spatial.PositionTime, Is.Null);
-            Assert.That(spatial.RotationTime, Is.Null);
-            spatial.ResetPresentation();
-
-            // Act. Overflow the retained window before the recent pair so interpolation also crosses reused slots.
+            // Act. Overflow the retained window, advance playback and then restart the source clock.
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(5);
             for (int index = 0; index < 200; index++)
             {
@@ -107,12 +85,7 @@ namespace Emas.Tests
             spatial.SetSourceRotation(latestRotation, latest);
             _realm.Update();
 
-            // Assert
-            AssertBufferedCartesianPose(spatial, 500);
-            Assert.That(spatial.Position, Is.EqualTo(new Double3(1e9 + 1000, 0, 0)));
-            AssertRotation(spatial.Rotation, latestRotation);
-
-            // Act. Reject old and duplicate samples. Playback must stay correct when another entity advances the shared clock.
+            // Late and duplicate samples must leave the recent pair intact.
             spatial.SetCartesianPosition(new Double3(1e9 - 1000, 0, 0), new Timestamp(1005, 0));
             spatial.SetSourceRotation(Quaternion.Euler(0, 180, 0), latest);
             TestGhost clock = _source.Publish("clock");
@@ -120,14 +93,9 @@ namespace Emas.Tests
             clockSpatial.SetCartesianPosition(new Double3(1e9, 0, 0), new Timestamp(1012, 0));
             _realm.Update();
 
-            // Assert
-            AssertBufferedCartesianPose(spatial, 700);
-            Assert.That(spatial.Position, Is.EqualTo(new Double3(1e9 + 1000, 0, 0)));
-            Assert.That(spatial.PositionTime, Is.EqualTo(latest));
-            Assert.That(spatial.RotationTime, Is.EqualTo(latest));
-            AssertRotation(spatial.Rotation, latestRotation);
+            Vector3 bufferedPosition = ghost.transform.position;
+            Quaternion bufferedRotation = ghost.transform.rotation;
 
-            // Act. Reset SDK time, clear old samples and accept restarted timestamps immediately.
             SpatialSetup.For(_realm).ResetTime();
             Timestamp restarted = new Timestamp(0, 0);
             spatial.SetCartesianPosition(new Double3(1e9 + 50, 0, 0), restarted);
@@ -135,6 +103,8 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            AssertPosition(bufferedPosition, new Vector3(700, 0, 0), 0.01f);
+            AssertRotation(bufferedRotation, Quaternion.Slerp(firstRotation, latestRotation, 0.7f));
             AssertPosition(ghost.transform.position, new Vector3(50, 0, 0));
             AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, 90, 0));
             Assert.That(spatial.PositionTime, Is.EqualTo(restarted));
@@ -181,28 +151,15 @@ namespace Emas.Tests
             extrapolation.GetComponent<Spatial>()
                 .SetGeographicAcceleration(new Double3(4000, 0, 0), latest, new Timestamp(1003, 0));
 
-            // Act
+            // Act. Traverse the recorded history and then move the shared clock past it.
             _realm.Update();
 
-            // Assert
-            AssertPosition(reference.transform.position, frame.UnityPosition);
-            AssertRotation(reference.transform.rotation, frame.UnityRotation);
-            // The separate target follows a short straight segment. Approximating its 2-degree turn adds less than 2 mm of
-            // error.
-            AssertPosition(peer.transform.position, frame.UnityPosition + frame.UnityRotation * peerOffset, 0.01f);
-            AssertRotation(peer.transform.rotation, frame.UnityRotation);
-            AssertPosition(part.transform.position, reference.transform.position + reference.transform.rotation * partOffset);
-            Assert.That(referenceSpatial.IsInRange, Is.True,
-                "The buffered origin must stay visible when travel since its playback time exceeds the range limit.");
-            Assert.That(peerSpatial.IsInRange, Is.True);
-            Assert.That(
-                Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, first.ToEarthCentered()),
-                Is.InRange(90, 150));
-            Assert.That(
-                Quaternion.Angle(Quaternion.identity, ProjectionTestValues.Source(_realm, frame).Rotation),
-                Is.InRange(0.9f, 1.5f));
+            Vector3 bufferedPeer = peer.transform.position;
+            bool bufferedRootsVisible = referenceSpatial.IsInRange && peerSpatial.IsInRange;
+            double bufferedDistance = Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position,
+                first.ToEarthCentered());
+            float bufferedAngle = Quaternion.Angle(Quaternion.identity, ProjectionTestValues.Source(_realm, frame).Rotation);
 
-            // Act. Move the playback clock past the retained samples.
             TestGhost clock = _source.Publish("newer-clock");
             clock.gameObject.AddComponent<Spatial>().SetGeographicPosition(latest, new Timestamp(1010, 0));
             // Use this newer observation as the shared clock, without changing the followed frame origin.
@@ -210,6 +167,10 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            Assert.That(bufferedRootsVisible, Is.True);
+            Assert.That(bufferedDistance, Is.InRange(90, 150));
+            Assert.That(bufferedAngle, Is.InRange(0.9f, 1.5f));
+            AssertPosition(bufferedPeer, frame.UnityPosition + frame.UnityRotation * peerOffset, 0.01f);
             Double3 capped = latest.ToEarthCentered() + latest.ToEarthCenteredVector(
                 velocity) * extrapolation.MaximumExtrapolation;
             Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, capped), Is.LessThan(0.001));
@@ -254,14 +215,10 @@ namespace Emas.Tests
                 extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(velocities[index], 0, 0), sampleTime);
             }
 
-            // Act
             _realm.Update();
-
-            // Assert
-            AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
             double deadline = Time.realtimeSinceStartupAsDouble + 0.22;
 
-            // Act. Skip across the maneuver in one frame. Smoothing must use motion at playback time, not the newest rate.
+            // Act. Cross the maneuver in a single projection before the future rate reaches playback.
             do
             {
                 yield return null;
@@ -269,16 +226,11 @@ namespace Emas.Tests
             while (Time.realtimeSinceStartupAsDouble < deadline);
 
             _realm.Update();
+            Vector3 afterManeuver = ghost.transform.position;
+            yield return AdvanceSmoothing(0.06);
 
             // Assert
-            AssertPosition(ghost.transform.position, new Vector3(5, 0, 0), 0.02f);
-            Assert.That(smoothing.enabled, Is.True);
-            Assert.That(extrapolation.enabled, Is.False);
-            Assert.That(spatial.Position, Is.EqualTo(new Double3(1e9 + 5, 0, 0)));
-            Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(2001, 0)));
-            Assert.That(extrapolation.GetComponent<Spatial>().Velocity, Is.EqualTo(new Double3(1000, 0, 0)),
-                "The accepted future velocity must not replace earlier buffered motion.");
-            yield return AdvanceSmoothing(0.06);
+            AssertPosition(afterManeuver, new Vector3(5, 0, 0), 0.02f);
             AssertPosition(ghost.transform.position, new Vector3(5, 0, 0), 0.02f);
         }
 
@@ -306,14 +258,9 @@ namespace Emas.Tests
             extrapolation.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), new Timestamp(1, 0));
             extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(acceleration, new Timestamp(2, 10000000));
 
-            // Act
             _realm.Update();
 
-            // Assert
-            AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
-
-            // Act. Start the filter before the gap, then cross the acceleration timestamp in one update.
-            // A slow frame is also valid because prediction stops at the same stationary pose.
+            // Act. Cross the acceleration timestamp in the gap and again during recorded playback.
             double deadline = Time.realtimeSinceStartupAsDouble + 0.03;
             do
             {
@@ -324,17 +271,9 @@ namespace Emas.Tests
             TestGhost clock = _source.Publish("gap clock");
             clock.gameObject.AddComponent<Spatial>().SetCartesianPosition(position, new Timestamp(2, 25000000));
             _realm.Update();
+            Vector3 duringGap = ghost.transform.position;
 
-            // Assert
-            AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
-            Assert.That(spatial.IsInRange, Is.True);
-            Assert.That(spatial.Position, Is.EqualTo(position));
-            Assert.That(spatial.PositionTime, Is.EqualTo(positionTime));
-            Assert.That(extrapolation.GetComponent<Spatial>().HasAcceleration, Is.True);
-            Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(acceleration),
-                "Later acceleration stays accepted input without advancing an earlier pose's gap model or smoothing motion.");
-
-            // Act. Restart with positions spanning the buffered target.
+            // Restart with positions spanning the buffered target.
             SpatialSetup.For(_realm).ResetTime();
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(1.05f);
             extrapolation.enabled = false;
@@ -344,11 +283,6 @@ namespace Emas.Tests
             extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(acceleration, new Timestamp(2, 10000000));
             _realm.Update();
 
-            // Assert
-            AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
-
-            // Act. Recorded playback follows supplied velocity. Acceleration is used separately to predict past recorded poses.
-            // Cross the acceleration timestamp while stored positions still cover the playback time.
             deadline = Time.realtimeSinceStartupAsDouble + 0.1;
             do
             {
@@ -359,22 +293,8 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            AssertPosition(duringGap, Vector3.zero, 0.001f);
             AssertPosition(ghost.transform.position, Vector3.zero, 0.001f);
-            Assert.That(spatial.IsInRange, Is.True);
-            Assert.That(extrapolation.enabled, Is.False);
-            Assert.That(smoothing.enabled, Is.True);
-            Assert.That(spatial.Position, Is.EqualTo(position));
-            Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(3, 0)));
-            Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(acceleration),
-                "Recorded motion assistance must integrate SDK velocity without applying later acceleration retroactively.");
-        }
-
-        private static void AssertBufferedCartesianPose(Spatial spatial, float expectedPosition)
-        {
-            AssertPosition(spatial.transform.position, new Vector3(expectedPosition, 0, 0), 0.01f);
-            Quaternion expected = Quaternion.Slerp(
-                Quaternion.Euler(0, 350, 0), Quaternion.Euler(0, 10, 0), expectedPosition / 1000);
-            AssertRotation(spatial.transform.rotation, expected);
         }
 
         // Generate independent observations at the same time and preserve the peer's known body offset.

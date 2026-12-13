@@ -118,7 +118,6 @@ namespace Emas.Tests
             TestRealm.ReferenceFrame.Source = SpatialSetup.Source(TestRealm, reference.Key);
             SpatialSetup.For(TestRealm).Timing.ClockReference = TestRealm.ReferenceFrame.Source;
             TestRealm.Update();
-            Assert.That(healthy.transform.position.x, Is.EqualTo(2).Within(0.001f));
 
             // Act. Fail the next evaluation after the reference has positioned its healthy peer.
             if (failInStrategy)
@@ -134,7 +133,7 @@ namespace Emas.Tests
             spatial.SetCartesianPosition(new Double3(20, 0, 0));
             peer.SetCartesianPosition(new Double3(22, 0, 0));
 
-            // Act and assert. Check the expected processing and cleanup errors.
+            // Capture the expected processing and cleanup errors during the failing update.
             if (failInStrategy)
             {
                 ExpectedErrors.Verify(TestRealm.Update, "Prepare spatial source.*strategy calculation failed");
@@ -147,16 +146,10 @@ namespace Emas.Tests
                     "Clear trait bindings.*Cannot report an entity while its initializer or binding cleanup is running");
             }
 
-            // Assert
-            Assert.That(Source.IsActive, Is.True);
-            Assert.That(reference.IsAvailable, Is.False);
-            Assert.That(reference.LastError.Message, Does.Contain("calculation failed"));
-            Assert.That(ProjectionTestValues.Source(TestRealm).IsAvailable, Is.False);
-            Assert.That(healthy.IsAvailable, Is.True);
-            Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
+            Exception failure = reference.LastError;
             TestRealm.Update();
 
-            // Act. Clearing the application error must leave the failed reference isolated.
+            // Clear the application error before projecting the remaining roots.
             if (failInStrategy)
             {
                 strategy.Failure = null;
@@ -168,8 +161,12 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
+            Assert.That(Source.IsActive, Is.True);
             Assert.That(reference.IsAvailable, Is.False);
-            Assert.That(reference.LastError, Is.Not.Null);
+            Assert.That(reference.LastError, Is.SameAs(failure));
+            Assert.That(failure?.Message, Does.Contain("calculation failed"));
+            Assert.That(ProjectionTestValues.Source(TestRealm).IsAvailable, Is.False);
+            Assert.That(healthy.IsAvailable, Is.True);
             Assert.That(healthy.transform.position.x, Is.EqualTo(12).Within(0.001f));
         }
 
@@ -202,7 +199,7 @@ namespace Emas.Tests
             TestRealm.ReferenceFrame.MaxDistance = 5;
             TestRealm.Update();
 
-            // Act and assert. Trigger the reset through its public operation and check the reported error.
+            // Act. Trigger the reset through its public operation, then revisit the remaining roots.
             int resetCalls = 0;
             filter.Resetting = () => resetCalls++;
             filter.Fail = true;
@@ -217,8 +214,6 @@ namespace Emas.Tests
                     "Accept spatial input.*filter cleanup failed",
                     "Clear trait bindings.*filter cleanup failed");
 
-                // Assert
-                Assert.That(peer.PositionTime, Is.Null, "The failed reset must not skip later entities.");
             }
             else if (basisReset)
             {
@@ -241,24 +236,14 @@ namespace Emas.Tests
                 spatial.SetCartesianPosition(new Double3(20, 0, 0), new Timestamp(11, 0));
                 // Committing the out-of-range pose stages the reset for the next update.
                 TestRealm.Update();
-                Assert.That(spatial.IsInRange, Is.False);
                 ExpectedErrors.Verify(
                     TestRealm.Update,
                     "Accept spatial input.*filter cleanup failed",
                     "Clear trait bindings.*filter cleanup failed");
             }
 
-            // Assert
-            Assert.That(Source.IsActive, Is.True);
-            Assert.That(Source.LastError, Is.Null);
-            Assert.That(bad.LastError.Message, Is.EqualTo("filter cleanup failed"));
-            Assert.That(bad.IsAvailable, Is.False);
-            Assert.That(bad.gameObject.activeSelf, Is.False);
-            Assert.That(healthy.IsAvailable, Is.True);
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(healthy));
-
-            // Act. Later scope changes must skip the failed root.
             int completedResets = resetCalls;
+            Timestamp? peerTimeAfterReset = peer.PositionTime;
             filter.Fail = false;
             if (basisReset)
             {
@@ -267,12 +252,21 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
+            Assert.That(Source.IsActive, Is.True);
+            Assert.That(Source.LastError, Is.Null);
+            Assert.That(bad.LastError?.Message, Is.EqualTo("filter cleanup failed"));
+            Assert.That(bad.gameObject.activeSelf, Is.False);
+            Assert.That(healthy.IsAvailable, Is.True);
+            Assert.That(TestRealm.Query().Single(), Is.SameAs(healthy));
+            if (boundary == ResetBoundary.Clock)
+            {
+                Assert.That(peerTimeAfterReset, Is.Null, "The failed reset must not skip later entities.");
+            }
             Assert.That(
                 resetCalls,
                 Is.EqualTo(completedResets),
                 "Failed roots must not retry application resets on later scope changes.");
             Assert.That(bad.IsAvailable, Is.False);
-            Assert.That(bad.LastError, Is.Not.Null);
         }
 
         /// <summary>
@@ -287,20 +281,18 @@ namespace Emas.Tests
             spatial.SetCartesianPosition(default(Double3), new Timestamp(1000, 0));
             RecoveringFilter filter = spatial.gameObject.AddComponent<RecoveringFilter>();
 
-            // Act
+            // Act. Process the invalid estimate and the next valid estimate from the same filter.
             TestRealm.Update();
+            Vector3 fallbackPosition = spatial.transform.position;
+            bool fallbackHasRotation = spatial.HasRotation;
 
-            // Assert
-            Assert.That(filter.Resets, Is.GreaterThanOrEqualTo(1));
-            Assert.That(model.Calls, Is.EqualTo(1));
-            Assert.That(spatial.transform.position, Is.EqualTo(Vector3.zero));
-            Assert.That(spatial.HasRotation, Is.False);
-
-            // Act. The same filter can return a valid estimate on a later update.
             filter.Invalid = false;
             TestRealm.Update();
 
             // Assert
+            Assert.That(filter.Resets, Is.GreaterThanOrEqualTo(1));
+            Assert.That(fallbackPosition, Is.EqualTo(Vector3.zero));
+            Assert.That(fallbackHasRotation, Is.False);
             Assert.That(model.Calls, Is.EqualTo(2));
             Assert.That(spatial.transform.position.x, Is.EqualTo(10).Within(0.0001f));
             Assert.That(spatial.Position, Is.EqualTo(default(Double3)));

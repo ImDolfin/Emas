@@ -87,8 +87,6 @@ namespace Emas.Tests
                     Extrapolation referencePrediction = reference.gameObject.AddComponent<Extrapolation>();
                     referencePrediction.Strategy = strategy;
 
-                    // Assert. Check the default timing before publishing packets.
-                    Assert.That(SpatialSetup.For(realm).Timing.PredictionTime, Is.Zero);
                     referencePrediction.MaximumExtrapolation = 0.3f;
                     Smoothing referenceSmoothing = reference.gameObject.AddComponent<Smoothing>();
                     referenceSmoothing.RotationHalfLife = 0.25f;

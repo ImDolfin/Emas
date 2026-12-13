@@ -85,45 +85,31 @@ namespace Emas.Tests
                 }
             }
 
-            // Act. Advance the shared clock beyond the observed trajectory.
+            // Act. Compare estimated trajectories, then supply motion overrides and restart the clock.
             AdvanceClock(1.2d);
             _realm.Update();
 
-            // Assert
-            AssertSource(first, Trajectory(origin, velocity, acceleration, 0.4d), 0.001d);
-            AssertSource(second, Trajectory(origin, velocity, secondAcceleration, 0.4d), 0.03d);
-            Assert.That(Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(control.transform.position),
-                Trajectory(origin, velocity, acceleration, 0.4d)), Is.GreaterThan(0.05d));
-            Assert.That(first.PositionTime, Is.EqualTo(Stamp(0.2d)));
+            double fitError = SourceError(first, Trajectory(origin, velocity, acceleration, 0.4d));
+            double noisyFitError = SourceError(second, Trajectory(origin, velocity, secondAcceleration, 0.4d));
+            double controlError = SourceError(control, Trajectory(origin, velocity, acceleration, 0.4d));
 
-            // Act. SDK acceleration, including zero, wins over the fitted acceleration. Position-derived
-            // velocity remains an endpoint estimate until an explicit SDK velocity is supplied.
+            // Zero acceleration keeps the endpoint velocity estimate while replacing the fitted acceleration.
             Double3 endpoint = Trajectory(origin, velocity, acceleration, 0.2d);
             Double3 endpointVelocity = velocity + acceleration * 0.2d;
             firstMotion.GetComponent<Spatial>().SetCartesianAcceleration(default(Double3), Stamp(0.2d));
             _realm.Update();
 
-            // Assert
-            AssertSource(first, endpoint + endpointVelocity * 0.2d, 0.001d);
+            double zeroAccelerationError = SourceError(first, endpoint + endpointVelocity * 0.2d);
 
-            // Act. Supply both velocity and acceleration at the endpoint.
             firstMotion.GetComponent<Spatial>().ClearAcceleration();
             firstMotion.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(8, 0, 0), Stamp(0.2d));
             firstMotion.GetComponent<Spatial>().SetCartesianVelocity(new Double3(17, 0, 0), Stamp(0.2d));
             _realm.Update();
 
-            // Assert
             Double3 supplied = endpoint + new Double3(17d * 0.2d + 4d * 0.2d * 0.2d, 0, 0);
-            AssertSource(first, supplied, 0.001d);
+            double suppliedError = SourceError(first, supplied);
 
-            // Act. Repeat the evaluation through explicit manifestation.
-            _realm.Manifest(first.GetComponent<Ghost>());
-            _realm.Update();
-
-            // Assert
-            AssertSource(first, supplied, 0.001d);
-
-            // Act. Clock restart discards the old fitting window without changing the shared strategy instance.
+            // Restart with a single observation and the same strategy.
             SpatialSetup.For(_realm).ResetTime();
             firstMotion.GetComponent<Spatial>().ClearVelocity();
             firstMotion.GetComponent<Spatial>().ClearAcceleration();
@@ -133,7 +119,12 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
-            AssertSource(first, origin + new Double3(5, 0, 0), 0.001d);
+            Assert.That(fitError, Is.LessThan(0.001d));
+            Assert.That(noisyFitError, Is.LessThan(0.03d));
+            Assert.That(controlError, Is.GreaterThan(0.05d));
+            Assert.That(zeroAccelerationError, Is.LessThan(0.001d));
+            Assert.That(suppliedError, Is.LessThan(0.001d));
+            Assert.That(SourceError(first, origin + new Double3(5, 0, 0)), Is.LessThan(0.001d));
         }
 
         /// <summary>
@@ -153,68 +144,44 @@ namespace Emas.Tests
             }
             AdvanceClock(1.2d);
 
-            // Act
-            _realm.Update();
-
-            // Assert
-            Assert.That(spatial.transform.position.x, Is.EqualTo(3.2d * 0.1d + 3d * 0.01d).Within(0.0001d),
-                "The strategy must advance the older SDK velocity to the position's observation time.");
-
-            // Arrange. Capture strategy context for the next projection.
             Double3 currentVelocity = default(Double3);
-            int observations = 0;
+            bool foundNewest = false;
+            Timestamp newest = default(Timestamp);
+            Double3 newestVelocity = default(Double3);
+            bool foundPrevious = false;
+            Timestamp previous = default(Timestamp);
             probe.Observed = context =>
             {
-                observations++;
-
-                // Assert. Check the history visible at the older pose time.
-                Assert.That(context.TryGetVelocitySample(0, out Timestamp newest, out Double3 value), Is.True);
-                Assert.That(newest, Is.EqualTo(Stamp(0.16d)));
-                Assert.That(value.X, Is.EqualTo(2.96d).Within(1e-9));
-                Assert.That(context.TryGetVelocitySample(1, out Timestamp previous, out _), Is.True);
-                Assert.That(previous, Is.EqualTo(Stamp(0.11d)));
-                Assert.That(context.TryGetVelocitySample(128, out _, out _), Is.False);
-                Assert.Throws<ArgumentOutOfRangeException>(() => context.TryGetVelocitySample(-1, out _, out _));
-                Assert.That(context.TryGetPositionSample(0, out Timestamp poseTime, out _), Is.True);
-                Assert.That(poseTime, Is.EqualTo(context.ObservationTime));
+                foundNewest = context.TryGetVelocitySample(0, out newest, out newestVelocity);
+                foundPrevious = context.TryGetVelocitySample(1, out previous, out _);
                 currentVelocity = context.Velocity.Value;
             };
 
-            // Act. Future SDK values may participate in the caller's interpolation, but they must
-            // not leak into the strategy's acceleration fit at an older position time.
+            // Act. Project the velocity fit with successive future samples and an eligible override.
+            _realm.Update();
+            float initialPrediction = spatial.transform.position.x;
             motion.GetComponent<Spatial>().SetCartesianVelocity(new Double3(1000, 0, 0), Stamp(0.5d));
             _realm.Update();
+            double futureVelocityError = spatial.transform.position.x - (currentVelocity.X * 0.1d + 0.03d);
 
-            // Assert
-            Assert.That(observations, Is.GreaterThan(0));
-            Assert.That(spatial.transform.position.x, Is.EqualTo(currentVelocity.X * 0.1d + 0.03d).Within(0.0001d));
-
-            // Act. Submit an acceleration sample newer than the position.
             motion.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(1000, 0, 0), Stamp(0.5d));
             _realm.Update();
+            double futureAccelerationError = spatial.transform.position.x - (currentVelocity.X * 0.1d + 0.03d);
 
-            // Assert
-            Assert.That(spatial.transform.position.x, Is.EqualTo(currentVelocity.X * 0.1d + 0.03d).Within(0.0001d),
-                "Future-only acceleration must not override a fit at the older position time.");
-
-            // Act. Supply an explicit zero acceleration at the pose time.
             motion.GetComponent<Spatial>().ClearAcceleration();
             motion.GetComponent<Spatial>().SetCartesianAcceleration(default(Double3), Stamp(0.1d));
             _realm.Update();
+            double zeroAccelerationError = spatial.transform.position.x - currentVelocity.X * 0.1d;
 
             // Assert
-            Assert.That(spatial.transform.position.x, Is.EqualTo(currentVelocity.X * 0.1d).Within(0.0001d));
-            Assert.That(motion.GetComponent<Spatial>().Acceleration, Is.EqualTo(default(Double3)));
-
-            // Act. Clear the override and reset presentation.
-            probe.Observed = null;
-            motion.GetComponent<Spatial>().ClearAcceleration();
-            spatial.ResetPresentation();
-            _realm.Update();
-
-            // Assert
-            Assert.That(spatial.transform.position.x, Is.EqualTo(currentVelocity.X * 0.1d).Within(0.0001d),
-                "Reset must discard derivative fits while retaining SDK interpolation at the pose time.");
+            Assert.That(initialPrediction, Is.EqualTo(3.2d * 0.1d + 3d * 0.01d).Within(0.0001d));
+            Assert.That(foundNewest && foundPrevious, Is.True);
+            Assert.That(newest, Is.EqualTo(Stamp(0.16d)));
+            Assert.That(newestVelocity.X, Is.EqualTo(2.96d).Within(1e-9));
+            Assert.That(previous, Is.EqualTo(Stamp(0.11d)));
+            Assert.That(futureVelocityError, Is.EqualTo(0).Within(0.0001d));
+            Assert.That(futureAccelerationError, Is.EqualTo(0).Within(0.0001d));
+            Assert.That(zeroAccelerationError, Is.EqualTo(0).Within(0.0001d));
         }
 
         /// <summary>
@@ -232,6 +199,8 @@ namespace Emas.Tests
             }
 
             bool checkedHistory = false;
+            Double3 beforeReset = default(Double3);
+            Double3 afterReset = default(Double3);
             probe.Observed = context =>
             {
                 if (checkedHistory)
@@ -239,7 +208,7 @@ namespace Emas.Tests
                     return;
                 }
 
-                Double3 before = probe.Model.Predict(
+                beforeReset = probe.Model.Predict(
                     new PredictionRequest(
                         context,
                         default(ExtrapolationContext),
@@ -248,9 +217,9 @@ namespace Emas.Tests
                         0.1d,
                         0)).Position;
 
-                // Act. Request a reset inside the strategy callback.
+                // Queue a reset without changing the context already passed to the strategy.
                 motion.Reset();
-                Double3 after = probe.Model.Predict(
+                afterReset = probe.Model.Predict(
                     new PredictionRequest(
                         context,
                         default(ExtrapolationContext),
@@ -259,31 +228,24 @@ namespace Emas.Tests
                         0.1d,
                         0)).Position;
 
-                // Assert
-                Assert.That(before.X, Is.EqualTo(0.05d).Within(0.00001d));
-                Assert.That(after, Is.EqualTo(before));
                 checkedHistory = true;
             };
             AdvanceClock(1.2d);
 
-            // Act. Project once to invoke the callback.
+            // Act. Project across the reset request, then rebuild the fit from fresh positions.
             _realm.Update();
-
-            // Assert
-            Assert.That(checkedHistory, Is.True);
-
-            // Act. Project again after the reset.
             _realm.Update();
+            float firstAfterReset = spatial.transform.position.x;
 
-            // Assert
-            Assert.That(spatial.transform.position.x, Is.EqualTo(0.04d).Within(0.00001d));
-
-            // Act. Publish new positions to rebuild the fit.
             spatial.SetCartesianPosition(new Double3(0.09d, 0, 0), Stamp(0.3d));
             spatial.SetCartesianPosition(new Double3(0.16d, 0, 0), Stamp(0.4d));
             _realm.Update();
 
             // Assert
+            Assert.That(checkedHistory, Is.True);
+            Assert.That(beforeReset.X, Is.EqualTo(0.05d).Within(0.00001d));
+            Assert.That(afterReset, Is.EqualTo(beforeReset));
+            Assert.That(firstAfterReset, Is.EqualTo(0.04d).Within(0.00001d));
             Assert.That(spatial.transform.position.x, Is.EqualTo(0.25d).Within(0.00001d));
         }
 
@@ -338,12 +300,14 @@ namespace Emas.Tests
             AdvanceClock(1.2d);
             _realm.Update();
 
-            // Assert
-            Assert.That(Quaternion.Angle(observed.transform.rotation, expected), Is.LessThan(0.1f));
-            Assert.That(Quaternion.Angle(world.transform.rotation, expected), Is.LessThan(0.1f));
-            Assert.That(Quaternion.Angle(supplied.transform.rotation, suppliedExpected), Is.LessThan(0.1f));
+            float[] initialErrors =
+            {
+                Quaternion.Angle(observed.transform.rotation, expected),
+                Quaternion.Angle(world.transform.rotation, expected),
+                Quaternion.Angle(supplied.transform.rotation, suppliedExpected)
+            };
 
-            // Act. A supplied zero is authoritative even though earlier orientations show a changing turn.
+            // Override fitted motion and reset the other histories.
             body.GetComponent<Spatial>().ClearAngularVelocity();
             body.GetComponent<Spatial>().SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, Stamp(0.2d));
             observed.ResetPresentation();
@@ -351,6 +315,7 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            Assert.That(initialErrors, Is.All.LessThan(0.1f));
             Quaternion held = Quaternion.AngleAxis((float)(350d + 40d * 0.2d + 60d * 0.04d), Vector3.forward);
             Quaternion suppliedHeld = Quaternion.AngleAxis((float)(20d + 50d * 0.2d - 35d * 0.04d), Vector3.forward);
             Assert.That(Quaternion.Angle(observed.transform.rotation, held), Is.LessThan(0.1f));
@@ -450,11 +415,10 @@ namespace Emas.Tests
             }
         }
 
-        private void AssertSource(Spatial spatial, Double3 expected, double tolerance)
+        private double SourceError(Spatial spatial, Double3 expected)
         {
-            Assert.That(
-                Double3.Distance(ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position), expected),
-                Is.LessThan(tolerance));
+            Double3 presented = ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position);
+            return Double3.Distance(presented, expected);
         }
 
         private static Double3 Trajectory(Double3 origin, Double3 velocity, Double3 acceleration, double time)

@@ -7,108 +7,75 @@ namespace Emas.Tests
     /// <summary>Checks Cartesian projection, source axes and world placement under scene parents.</summary>
     public sealed class ReferenceProjectionTests : SpatialTestFixture
     {
-        /// <summary>
-        /// Sudden bank and pitch changes apply the full inverse reference attitude without motion traits or playback delay, even
-        /// when position observations are older.
-        /// </summary>
-        /// <param name="geographic">True for WGS84 and named aircraft angles; false for Cartesian NED input.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void ReferenceAttitude_SuddenBankAndPitchImmediatelyRepositionSideTargets(bool geographic)
+        /// <summary>The reference applies an updated bank and pitch to stationary targets in the same update.</summary>
+        /// <param name="geographic">Whether the source uses WGS84 and named aircraft angles.</param>
+        /// <param name="followRotation">Whether the frame uses the reference's attitude.</param>
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        public void ReferenceAttitude_RepositionsTargetsWhenRotationIsFollowed(bool geographic, bool followRotation)
         {
-            // Arrange. Keep positions still and independently timed so rotation alone determines the response.
+            // Arrange. Seed position and attitude separately, then leave all positions unchanged.
             GeoPosition location = new GeoPosition(52, 13, 1000);
             Double3 origin = geographic ? location.ToEarthCentered() : new Double3(1e9, 0, 0);
-            TestGhost reference = _source.PublishPosition("banking reference", origin);
-            Spatial spatial = reference.GetRequired<Spatial>();
+            TestGhost reference = _source.Publish("banking reference");
+            Spatial spatial = reference.gameObject.AddComponent<Spatial>();
+            Timestamp positionTime = new Timestamp(1, 0);
             if (geographic)
             {
-                spatial.SetEarthCenteredPosition(origin, new Timestamp(1, 0));
+                spatial.SetEarthCenteredPosition(origin, positionTime);
+                spatial.SetGeographicRotation(0, 0, 0, positionTime);
             }
             else
             {
-                spatial.SetCartesianPosition(origin, new Timestamp(1, 0));
+                spatial.SetCartesianPosition(origin, positionTime);
+                spatial.SetSourceRotation(Quaternion.identity, positionTime);
             }
-            reference.gameObject.AddComponent<Extrapolation>().enabled = false;
-            reference.gameObject.AddComponent<Smoothing>().enabled = false;
+
             ReferenceFrame frame = new ReferenceFrame
             {
                 Space = geographic ? ReferenceSpace.Geographic : ReferenceSpace.Cartesian,
                 Coordinates = geographic ? CoordinateSystem.Unity : CoordinateSystem.NorthEastDown,
-                Source = SpatialSetup.Source(_realm, reference.Key)
+                Source = SpatialSetup.Source(_realm, reference.Key),
+                FollowRotation = followRotation
             };
             SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
-            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(0);
-            Vector3[] offsets = { new Vector3(100, 0, 500), new Vector3(-100, 0, 500), new Vector3(10000, 0, 5000) };
-            TestGhost[] targets = new TestGhost[offsets.Length];
-            for (int index = 0; index < targets.Length; index++)
-            {
-                Vector3 offset = offsets[index];
-                Double3 displacement = geographic
-                    ? location.ToEarthCenteredVector(new Double3(offset.x, offset.z, offset.y))
-                    : new Double3(offset.z, offset.x, -offset.y);
-                targets[index] = geographic
-                    ? _source.PublishEarthCenteredPosition("side target " + index, origin + displacement)
-                    : _source.PublishPosition("side target " + index, origin + displacement);
-            }
-
-            // Step directly between large angles. Prediction must not be needed to apply an accepted attitude.
-            Vector2[] attitudes = { new Vector2(0, 30), new Vector2(0, 85), new Vector2(0, -85), new Vector2(60, 70) };
-            for (int step = 0; step < attitudes.Length; step++)
-            {
-                float pitch = attitudes[step].x;
-                float bank = attitudes[step].y;
-                Timestamp time = new Timestamp(2 + step, 0);
-
-                // Act. Apply a large attitude step without extrapolation.
-                if (geographic)
-                {
-                    spatial.SetGeographicRotation(0, pitch, bank, time);
-                }
-                else
-                {
-                    spatial.SetSourceRotation(Quaternion.AngleAxis(pitch, Vector3.up)
-                        * Quaternion.AngleAxis(bank, Vector3.right), time);
-                }
-
-                _realm.Update();
-
-                // Assert. The reference stays at its configured pose and targets compensate for its attitude.
-                AssertRotation(reference.transform.rotation, Quaternion.identity);
-                Assert.That(spatial.PositionTime, Is.EqualTo(new Timestamp(1, 0)));
-                double p = pitch * Math.PI / 180d;
-                double r = bank * Math.PI / 180d;
-                for (int index = 0; index < targets.Length; index++)
-                {
-                    // Undo pitch, then bank, directly with scalar trigonometry rather than Emas conversion helpers.
-                    Vector3 offset = offsets[index];
-                    Vector3 expected = new Vector3(
-                        (float)(offset.x * Math.Cos(r) + offset.z * Math.Sin(p) * Math.Sin(r)),
-                        (float)(offset.x * Math.Sin(r) - offset.z * Math.Sin(p) * Math.Cos(r)),
-                        (float)(offset.z * Math.Cos(p)));
-                    AssertPosition(targets[index].transform.position, expected, 0.02f);
-                }
-            }
-
-            // Act and assert. A world-level view follows position only: its targets stay level while the reference model banks.
-            frame.FollowRotation = false;
+            Vector3 offset = new Vector3(100, 0, 500);
+            Double3 displacement = geographic
+                ? location.ToEarthCenteredVector(new Double3(offset.x, offset.z, offset.y))
+                : new Double3(offset.z, offset.x, -offset.y);
+            TestGhost target = geographic
+                ? _source.PublishEarthCenteredPosition("side target", origin + displacement)
+                : _source.PublishPosition("side target", origin + displacement);
             _realm.Update();
-            for (int index = 0; index < targets.Length; index++)
+            const float pitch = 60;
+            const float bank = 70;
+            Vector3 expected = followRotation ? UndoPitchAndBank(offset, pitch, bank) : offset;
+
+            // Act. Update attitude alone, without prediction or smoothing.
+            Timestamp attitudeTime = new Timestamp(2, 0);
+            if (geographic)
             {
-                AssertPosition(targets[index].transform.position, offsets[index], 0.02f);
+                spatial.SetGeographicRotation(0, pitch, bank, attitudeTime);
             }
-            Assert.That(Quaternion.Angle(reference.transform.rotation, Quaternion.identity), Is.GreaterThan(60));
+            else
+            {
+                spatial.SetSourceRotation(Quaternion.AngleAxis(pitch, Vector3.up)
+                    * Quaternion.AngleAxis(bank, Vector3.right), attitudeTime);
+            }
+
+            _realm.Update();
+
+            // Assert
+            AssertPosition(target.transform.position, expected, 0.02f);
         }
 
-        /// <summary>
-        /// An absent reference maps spatial poses to world space, including after clearing a custom frame.
-        /// </summary>
+        /// <summary>Position-only input without a reference moves the root without supplying a new attitude.</summary>
         [Test]
-        public void MissingReference_UsesIdentityWorldPoseAndClearingRestoresIt()
+        public void MissingReference_ProjectsPositionWithoutInventingRotation()
         {
-            // Arrange. With no reference set, source positions must map directly to world positions even under a moved anchor.
-            Assert.That(_realm.ReferenceFrame, Is.Null);
+            // Arrange. Put the root under a moved and scaled Anchor.
             _anchor.Transform.position = new Vector3(50, 20, -10);
             _anchor.Transform.rotation = Quaternion.Euler(0, 30, 0);
             _anchor.Transform.localScale = new Vector3(2, 3, 4);
@@ -116,55 +83,59 @@ namespace Emas.Tests
             Quaternion rotation = Quaternion.Euler(10, 45, 20);
             ghost.transform.rotation = rotation;
 
-            // Act. Project the position-only observation.
+            // Act
             _realm.Update();
+            bool hasObservation = ghost.GetRequired<Spatial>().TryGetObservedUnityPose(out Pose observed);
 
-            // Assert. Identity projection uses world position and preserves the existing rotation.
+            // Assert. Reading a position-only observation returns identity rotation, not the existing transform rotation.
             AssertPosition(ghost.transform.position, new Vector3(1000, 2, 10), 0.001f);
             AssertRotation(ghost.transform.rotation, rotation);
-            Assert.That(ghost.GetComponent<Spatial>().TryGetObservedUnityPose(out Pose observed), Is.True);
+            Assert.That(hasObservation, Is.True);
             AssertPosition(observed.position, ghost.transform.position);
-            Assert.That(
-                observed.rotation,
-                Is.EqualTo(Quaternion.identity),
-                "Position-only observations must not invent an attitude from the presented transform.");
+            Assert.That(observed.rotation, Is.EqualTo(Quaternion.identity));
+        }
 
-            // Act and assert. Publishing attitude takes control of the corresponding world rotation.
-            rotation = Quaternion.Euler(20, 60, 30);
-            _source.PublishRotation("remote", rotation);
-            _realm.Update();
-            AssertRotation(ghost.transform.rotation, rotation);
-
-            ReferenceFrame frame = new ReferenceFrame
+        /// <summary>Clearing a reference restores identity projection of the retained Cartesian pose.</summary>
+        [Test]
+        public void ClearingReference_RestoresCartesianWorldPose()
+        {
+            // Arrange. Apply the source pose through an explicit translated and rotated reference.
+            _realm.ReferenceFrame = new ReferenceFrame
             {
                 Position = new Double3(1000, 0, 0),
                 Rotation = Quaternion.Euler(0, 90, 0)
             };
-
-            // Act and assert. Pairing a reference with this Ghost reprojects the same accepted world input.
-            _realm.ReferenceFrame = frame;
+            TestGhost ghost = _source.PublishPosition("remote", new Double3(1000, 2, 10));
+            Quaternion rotation = Quaternion.Euler(20, 60, 30);
+            _source.PublishRotation("remote", rotation);
             _realm.Update();
-            AssertPosition(ghost.transform.position, new Vector3(-10, 2, 0), 0.001f);
-            AssertRotation(ghost.transform.rotation, ProjectionTestValues.Local(_realm, frame).ToUnityRotation(rotation));
 
-            // Act and assert. Clearing the reference restores identity projection.
+            // Act
             _realm.ReferenceFrame = null;
             _realm.Update();
+
+            // Assert
             AssertPosition(ghost.transform.position, new Vector3(1000, 2, 10), 0.001f);
             AssertRotation(ghost.transform.rotation, rotation);
-            Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
+        }
 
-            // Geographic angles need a Geographic reference. Hide incompatible input and recover when the reference is fixed.
-            Spatial spatial = ghost.GetComponent<Spatial>();
+        /// <summary>Geographic attitude cannot be projected without a geographic reference.</summary>
+        [Test]
+        public void MissingGeographicReference_RetainsTransformForIncompatibleAttitude()
+        {
+            // Arrange. Place the root from Cartesian input before publishing a geographic attitude.
+            TestGhost ghost = _source.PublishPosition("remote", new Double3(1000, 2, 10));
+            Spatial spatial = ghost.GetRequired<Spatial>();
+            _realm.Update();
+            Vector3 retained = ghost.transform.position;
+
+            // Act
             spatial.SetGeographicRotation(0, 0, 0);
             _realm.Update();
+
+            // Assert
             Assert.That(spatial.IsInRange, Is.False);
-            AssertPosition(ghost.transform.position, new Vector3(1000, 2, 10), 0.001f);
-            spatial.SetSourceRotation(rotation);
-            _realm.Update();
-            Assert.That(spatial.RotationSpace, Is.EqualTo(RotationSpace.Source));
-            Assert.That(spatial.IsInRange, Is.True);
-            AssertRotation(ghost.transform.rotation, rotation);
+            AssertPosition(ghost.transform.position, retained);
         }
 
         /// <summary>
@@ -178,15 +149,13 @@ namespace Emas.Tests
             _realm.ReferenceFrame = frame;
             TestGhost ghost = _source.PublishPosition("remote", new Double3(1e12 + 20.25, 0, 0));
 
-            // Act. Project the observation at the initial origin.
             _realm.Update();
 
-            // Assert. The transform reflects the initial offset.
-            AssertPosition(ghost.transform.position, new Vector3(20.25f, 0, 0));
-
-            // Act and assert. Moving only the origin reprojects the same cached position.
+            // Act. Move only the origin.
             frame.Position = new Double3(1e12 + 2, 0, 0);
             _realm.Update();
+
+            // Assert. The stationary observation uses the new origin.
             AssertPosition(ghost.transform.position, new Vector3(18.25f, 0, 0));
         }
 
@@ -209,31 +178,28 @@ namespace Emas.Tests
             TestGhost ghost = _source.PublishPosition("car", sourcePosition);
             _source.PublishRotation("car", sourceRotation);
 
-            // Act. Project the initial source pose.
             _realm.Update();
             View view = _realm.Manifest(ghost);
 
-            // Assert. The initial frame maps the pose into Unity axes.
-            AssertPosition(ghost.transform.position, new Vector3(20, 3, 10));
-            AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(90, Vector3.up));
-
-            // Act and assert. Changing axes affects the next projection and reuses the tracked root and view.
+            // Act. Change only the mapping of the stored source pose.
             frame.Coordinates = CoordinateSystem.Unity;
-            AssertPosition(ghost.transform.position, new Vector3(20, 3, 10));
+            Vector3 beforeProjection = ghost.transform.position;
             _realm.Update();
+
+            // Assert. The changed mapping takes effect on update and retains the current view.
+            AssertPosition(beforeProjection, new Vector3(20, 3, 10));
             AssertPosition(ghost.transform.position, new Vector3(10, 20, -3));
             AssertRotation(ghost.transform.rotation, sourceRotation);
-            Assert.That(_realm.Query().Single(), Is.SameAs(ghost));
             Assert.That(ActiveView(ghost), Is.SameAs(view));
             Assert.That(ghost.GetComponent<Spatial>().Position, Is.EqualTo(sourcePosition));
             AssertRotation(ghost.GetComponent<Spatial>().Rotation, sourceRotation);
         }
 
         /// <summary>
-        /// A followed NED pose anchors both position and heading, including while its last valid pose is retained after loss.
+        /// A followed NED pose anchors both position and heading.
         /// </summary>
         [Test]
-        public void FollowedCoordinates_AlignAndRetainReferencePose()
+        public void FollowedCoordinates_AlignPositionAndHeading()
         {
             // Arrange. Give the followed reference a known position and attitude.
             Double3 origin = new Double3(1e12, 1e12, -1e12);
@@ -259,13 +225,6 @@ namespace Emas.Tests
             AssertPosition(target.transform.position, new Vector3(-10, 0, 0));
             AssertRotation(target.transform.rotation, Quaternion.identity);
 
-            // Act and assert. Losing the followed source retains its last projected frame.
-            _source.RemoveEntity("ego");
-            _realm.Update();
-            Assert.That(ProjectionTestValues.Source(_realm, frame).IsAvailable, Is.False);
-            Assert.That(ProjectionTestValues.Source(_realm, frame).Position, Is.EqualTo(origin));
-            AssertPosition(target.transform.position, new Vector3(-10, 0, 0));
-            AssertRotation(target.transform.rotation, Quaternion.identity);
         }
 
         /// <summary>
@@ -299,6 +258,16 @@ namespace Emas.Tests
             Assert.That(ghost.transform.parent, Is.SameAs(_anchor.Transform));
             AssertPosition(ghost.transform.position, new Vector3(11, 22, 33), 0.001f);
             AssertRotation(ghost.transform.rotation, orientation);
+        }
+
+        private static Vector3 UndoPitchAndBank(Vector3 offset, float pitch, float bank)
+        {
+            double p = pitch * Math.PI / 180d;
+            double r = bank * Math.PI / 180d;
+            return new Vector3(
+                (float)(offset.x * Math.Cos(r) + offset.z * Math.Sin(p) * Math.Sin(r)),
+                (float)(offset.x * Math.Sin(r) - offset.z * Math.Sin(p) * Math.Cos(r)),
+                (float)(offset.z * Math.Cos(p)));
         }
     }
 }

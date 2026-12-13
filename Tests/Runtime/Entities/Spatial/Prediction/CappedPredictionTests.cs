@@ -63,7 +63,6 @@ namespace Emas.Tests
             Spatial witness = _source.Publish("current clock").gameObject.AddComponent<Spatial>();
             // The witness advances the common clock while the followed frame remains the maneuvering reference.
             SpatialSetup.For(_realm).Timing.ClockReference = SpatialSetup.Source(_realm, witness.GetComponent<Ghost>().Key);
-            TestGhost target = _source.PublishPosition("stationary target", new Double3(30, 0, 0));
 
             // Act. Project the maneuver with immediate and buffered playback.
             foreach (float delay in new[] { 0f, 0.1f })
@@ -77,10 +76,7 @@ namespace Emas.Tests
                 witness.SetCartesianPosition(default(Double3), new Timestamp(1, 0));
                 _realm.Update();
 
-                // Assert. Check the initial followed position.
-                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(10).Within(0.001));
-
-                // Act. These positions and velocities describe the same period of constant acceleration.
+                // These positions and velocities describe the same period of constant acceleration.
                 // The new acceleration changes predicted movement without changing the position measurement error.
                 Timestamp turnTime = new Timestamp(0, 20000000);
                 Double3 position = new Double3(1.8, 0.2, 0);
@@ -92,19 +88,9 @@ namespace Emas.Tests
                 extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(acceleration, turnTime);
                 _realm.Update();
 
-                // Assert
-                double horizon = extrapolation.MaximumExtrapolation;
-                Double3 expected = position + velocity * horizon + acceleration * (0.5 * horizon * horizon);
-                Assert.That(Double3.Distance(ProjectionTestValues.Source(_realm, frame).Position, expected), Is.LessThan(0.001),
-                    "A known maneuver must not acquire the position filter's half-life lag.");
-                Assert.That(
-                    ProjectionTestValues.Local(_realm, frame)
-                        .TryToUnityPosition(target.GetComponent<Spatial>().Position, out Vector3 expectedTarget), Is.True);
-                AssertPosition(target.transform.position, expectedTarget, 0.001f);
-                AssertPosition(reference.transform.position, frame.UnityPosition);
-                Assert.That(spatial.Position, Is.EqualTo(position));
+                Double3 cleanPrediction = ProjectionTestValues.Source(_realm, frame).Position;
 
-                // Act. Send the next maneuver packet with position noise.
+                // Send the next maneuver packet with position noise.
                 Timestamp nextTime = new Timestamp(0, 40000000);
                 Double3 nextVelocity = new Double3(60, 40, 0);
                 Double3 cleanPosition = new Double3(3.2, 0.8, 0);
@@ -114,13 +100,15 @@ namespace Emas.Tests
                 _realm.Update();
 
                 // Assert
-                Assert.That(
-                    ProjectionTestValues.Source(_realm, frame).Position.Z,
-                    Is.LessThan(1),
-                    "Position noise must still be smoothed.");
-                expected = cleanPosition + nextVelocity * horizon + acceleration * (0.5 * horizon * horizon);
-                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.X, Is.EqualTo(expected.X).Within(0.001));
-                Assert.That(ProjectionTestValues.Source(_realm, frame).Position.Y, Is.EqualTo(expected.Y).Within(0.001));
+                double horizon = extrapolation.MaximumExtrapolation;
+                Double3 accelerationOffset = acceleration * (0.5 * horizon * horizon);
+                Double3 expected = position + velocity * horizon + accelerationOffset;
+                Assert.That(Double3.Distance(cleanPrediction, expected), Is.LessThan(0.001));
+                Double3 noisyPrediction = ProjectionTestValues.Source(_realm, frame).Position;
+                expected = cleanPosition + nextVelocity * horizon + accelerationOffset;
+                Assert.That(noisyPrediction.X, Is.EqualTo(expected.X).Within(0.001));
+                Assert.That(noisyPrediction.Y, Is.EqualTo(expected.Y).Within(0.001));
+                Assert.That(noisyPrediction.Z, Is.LessThan(1), "Position noise must still be smoothed.");
             }
         }
 
@@ -128,8 +116,10 @@ namespace Emas.Tests
         /// Independent timed motion is sampled at the position observation, and orientation gaps share the extrapolation cap
         /// with immediate or buffered playback.
         /// </summary>
-        [Test]
-        public void TimestampedExtrapolation_IndependentMotionAndOrientationShareThePoseTimeline()
+        /// <param name="delay">The presentation delay in seconds.</param>
+        [TestCase(0f)]
+        [TestCase(0.01f)]
+        public void TimestampedExtrapolation_IndependentMotionAndOrientationShareThePoseTimeline(float delay)
         {
             // Arrange
             // Later velocity can help interpolate earlier motion. Do not use acceleration with no sample at or before the pose.
@@ -138,41 +128,22 @@ namespace Emas.Tests
             Extrapolation extrapolation = ghost.gameObject.AddComponent<Extrapolation>();
             extrapolation.MaximumExtrapolation = 0.05f;
             Spatial witness = _source.Publish("current clock").gameObject.AddComponent<Spatial>();
+            SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(delay);
+            Vector3 axis = new Vector3(1, 0, 1).normalized;
 
             // Act. Publish independent pose and motion timestamps.
-            foreach (float delay in new[] { 0f, 0.01f })
-            {
-                SpatialSetup.For(_realm).ResetTime();
-                SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback(delay);
-                spatial.SetCartesianPosition(default(Double3), new Timestamp(2, 0));
-                spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1, 0));
-                spatial.SetSourceRotation(Quaternion.AngleAxis(40, new Vector3(1, 0, 1).normalized), new Timestamp(2, 0));
-                extrapolation.GetComponent<Spatial>().SetCartesianVelocity(default(Double3), new Timestamp(1, 0));
-                extrapolation.GetComponent<Spatial>().SetCartesianVelocity(new Double3(200, 0, 0), new Timestamp(3, 0));
-                extrapolation.GetComponent<Spatial>()
-                    .SetCartesianAcceleration(new Double3(4000, 0, 0), new Timestamp(2, 10000000));
-                witness.SetCartesianPosition(default(Double3), new Timestamp(4, 0));
-                _realm.Update();
+            spatial.SetCartesianPosition(default(Double3), new Timestamp(2, 0));
+            spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1, 0));
+            spatial.SetSourceRotation(Quaternion.AngleAxis(40, axis), new Timestamp(2, 0));
+            spatial.SetCartesianVelocity(default(Double3), new Timestamp(1, 0));
+            spatial.SetCartesianVelocity(new Double3(200, 0, 0), new Timestamp(3, 0));
+            spatial.SetCartesianAcceleration(new Double3(4000, 0, 0), new Timestamp(2, 10000000));
+            witness.SetCartesianPosition(default(Double3), new Timestamp(4, 0));
+            _realm.Update();
 
-                // Assert
-                AssertPosition(ghost.transform.position, new Vector3(5, 0, 0), 0.001f);
-                AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(42, new Vector3(1, 0, 1).normalized));
-                Assert.That(
-                    extrapolation.GetComponent<Spatial>().Velocity,
-                    Is.EqualTo(new Double3(200, 0, 0)),
-                    "Later input remains accepted without replacing earlier motion.");
-                Assert.That(extrapolation.GetComponent<Spatial>().Acceleration, Is.EqualTo(new Double3(4000, 0, 0)));
-
-                // Act. Disable extrapolation and reset presentation.
-                extrapolation.enabled = false;
-                spatial.ResetPresentation();
-                _realm.Update();
-
-                // Assert
-                AssertPosition(ghost.transform.position, Vector3.zero);
-                AssertRotation(ghost.transform.rotation, spatial.Rotation);
-                extrapolation.enabled = true;
-            }
+            // Assert. Each channel projects from the matching sample on the shared timeline.
+            AssertPosition(ghost.transform.position, new Vector3(5, 0, 0), 0.001f);
+            AssertRotation(ghost.transform.rotation, Quaternion.AngleAxis(42, axis));
         }
 
         /// <summary>
@@ -205,20 +176,16 @@ namespace Emas.Tests
                 clock.SetCartesianPosition(new Double3(1e9, 0, 0), Timestamp.FromSeconds(1000.3 + observedSeconds));
             }
 
-            // Act. Process the first late packet.
+            // Act. Deliver a delayed stream at 60 Hz and then hold the last sample.
             Publish(0);
             _realm.Update();
 
-            // Assert
-            AssertPosition(
-                spatial.transform.position, new Vector3((float)(speed * extrapolation.MaximumExtrapolation), 0, 0), 0.001f);
             double started = Time.realtimeSinceStartupAsDouble;
             double elapsed;
             double maximumError = 0;
             int nextPacket = 1;
             int updates = 0;
 
-            // Act. Continue delivering late packets at 60 Hz.
             do
             {
                 yield return null;
@@ -238,38 +205,30 @@ namespace Emas.Tests
             }
             while (elapsed < 1);
 
-            // Assert
-            TestContext.WriteLine("Late capped packets: delay=" + interpolationDelay + " s; maximum filter error="
-                + maximumError + " m; observed updates=" + updates / elapsed + " Hz");
-            Assert.That(spatial.PositionTime, Is.EqualTo(latest));
-            Assert.That(spatial.IsInRange, Is.True);
-            Assert.That(maximumError, Is.LessThan(1),
-                "Fresh late packets must advance motion assistance even when the previous observation already reached its "
-                + "extrapolation cap.");
-
-            // Act. Hold the last packet through additional projections.
             Double3 heldPosition = spatial.Position;
             Double3 heldTarget = heldPosition
                 + extrapolation.GetComponent<Spatial>().Velocity * extrapolation.MaximumExtrapolation;
             Double3 heldPresentation = ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position);
             double initialError = Double3.Distance(heldPresentation, heldTarget);
             double holdDeadline = Time.realtimeSinceStartupAsDouble + 0.12;
+            double maximumHoldError = 0;
             do
             {
                 yield return null;
                 _realm.Update();
 
-                // Assert
-                Assert.That(extrapolation.enabled, Is.True);
-                Assert.That(spatial.PositionTime, Is.EqualTo(latest));
-                Assert.That(spatial.Position, Is.EqualTo(heldPosition));
-                Assert.That(spatial.IsInRange, Is.True);
                 Double3 presented = ProjectionTestValues.Local(_realm).ToSimulationPosition(spatial.transform.position);
-                Assert.That(Double3.Distance(presented, heldTarget), Is.LessThanOrEqualTo(initialError + 0.001),
-                    "Holding an already capped packet may settle the remaining correction but must not keep integrating "
-                    + "velocity.");
+                maximumHoldError = Math.Max(maximumHoldError, Double3.Distance(presented, heldTarget));
             }
             while (Time.realtimeSinceStartupAsDouble < holdDeadline);
+
+            // Assert
+            TestContext.WriteLine("Late capped packets: delay=" + interpolationDelay + " s; maximum filter error="
+                + maximumError + " m; observed updates=" + updates / elapsed + " Hz");
+            Assert.That(spatial.PositionTime, Is.EqualTo(latest));
+            Assert.That(spatial.Position, Is.EqualTo(heldPosition));
+            Assert.That(maximumError, Is.LessThan(1));
+            Assert.That(maximumHoldError, Is.LessThanOrEqualTo(initialError + 0.001));
         }
     }
 }

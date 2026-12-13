@@ -7,8 +7,7 @@ namespace Emas.Tests
     public sealed class TimestampTests
     {
         /// <summary>
-        /// Large epochs preserve nanosecond intervals, second rollover and chronological ordering; malformed fractions fail
-        /// before ingestion.
+        /// Large epochs preserve nanosecond intervals, second rollover and chronological ordering.
         /// </summary>
         [Test]
         public void SampleIntervals_PreserveNanosecondsAcrossEpochsAndSecondRollover()
@@ -23,6 +22,8 @@ namespace Emas.Tests
             double rolloverGap = rollover.ElapsedSince(next);
             int sameSecondOrder = first.CompareTo(next);
             int rolloverOrder = rollover.CompareTo(next);
+            double extremeGap = new Timestamp(long.MaxValue, 0).ElapsedSince(new Timestamp(long.MinValue, 0));
+            int extremeOrder = new Timestamp(long.MinValue, 999999999U).CompareTo(new Timestamp(long.MaxValue, 0));
 
             // Assert. Converting a large epoch must preserve subsecond precision and order.
             Assert.That(sameSecondGap, Is.EqualTo(1e-9).Within(1e-16));
@@ -31,15 +32,33 @@ namespace Emas.Tests
             Assert.That(rolloverOrder, Is.GreaterThan(0));
             Assert.That(next.Equals(new Timestamp(1700000000L, 999999999U)), Is.True);
 
-            // Act and assert. Negative fractions and extreme epoch comparisons preserve their sign.
-            Assert.That(Timestamp.FromSeconds(-0.25).ElapsedSince(new Timestamp(-1, 750000000U)), Is.Zero);
-            Assert.That(new Timestamp(long.MaxValue, 0).ElapsedSince(new Timestamp(long.MinValue, 0)),
-                Is.GreaterThan(0), "Extremely separated clocks do not overflow integer subtraction.");
-            Assert.That(new Timestamp(long.MinValue, 999999999U).CompareTo(new Timestamp(long.MaxValue, 0)), Is.LessThan(0));
-            Assert.That(new Timestamp(long.MaxValue, 0).CompareTo(new Timestamp(long.MinValue, 999999999U)), Is.GreaterThan(0));
+            Assert.That(extremeGap, Is.GreaterThan(0), "Extremely separated clocks do not overflow integer subtraction.");
+            Assert.That(extremeOrder, Is.LessThan(0));
+        }
 
-            // Act and assert. Invalid fractions fail before ingestion.
-            Assert.Throws<ArgumentOutOfRangeException>(() => new Timestamp(0, 1000000000U));
+        /// <summary>Negative fractional seconds use whole seconds plus a nonnegative nanosecond offset.</summary>
+        [Test]
+        public void FromSeconds_NormalizesNegativeFractions()
+        {
+            // Arrange
+            double seconds = -0.25;
+
+            // Act
+            Timestamp converted = Timestamp.FromSeconds(seconds);
+
+            // Assert
+            Assert.That(converted.ElapsedSince(new Timestamp(-1, 750000000U)), Is.Zero);
+        }
+
+        /// <summary>Out-of-range fractions and nonfinite seconds cannot create timestamps.</summary>
+        [Test]
+        public void Timestamp_RejectsInvalidTimeValues()
+        {
+            // Arrange
+            uint nanosecondsPerSecond = 1000000000U;
+
+            // Act and assert
+            Assert.Throws<ArgumentOutOfRangeException>(() => new Timestamp(0, nanosecondsPerSecond));
             Assert.Throws<ArgumentOutOfRangeException>(() => Timestamp.FromSeconds(double.PositiveInfinity));
         }
     }

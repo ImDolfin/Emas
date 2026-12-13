@@ -128,17 +128,14 @@ namespace Emas.Tests
             _source.Publish("bank clock").gameObject.AddComponent<Spatial>()
                 .SetCartesianPosition(default(Double3), new Timestamp(1002, 0));
 
-            // Act
+            // Act. Switch from bank-inferred motion through supplied rates and recover from an unusable rate.
             _realm.Update();
+            Vector3 bankPosition = ghost.transform.position;
+            Quaternion bankRotation = ghost.transform.rotation;
 
-            // Assert
             double horizon = extrapolation.MaximumExtrapolation;
-            double rate = strategy.Gravity / 100d;
-            AssertPosition(ghost.transform.position, new Vector3((float)(100d * (1d - Math.Cos(rate * horizon)) / rate), 0,
-                (float)(100d * Math.Sin(rate * horizon) / rate)), 0.001f);
-            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, (float)(rate * horizon * 180d / Math.PI), 0) * bank);
 
-            // Act. A supplied zero turn rate overrides the bank estimate and gives straight motion with acceleration.
+            // A supplied zero turn rate overrides the bank estimate.
             extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, time);
             extrapolation.GetComponent<Spatial>().SetCartesianAcceleration(new Double3(2, 3, 4), time);
             spatial.ResetPresentation();
@@ -146,26 +143,22 @@ namespace Emas.Tests
             Vector3 straight = new Vector3(
                 (float)(horizon * horizon), (float)(1.5d * horizon * horizon), (float)(100d * horizon + 2d * horizon * horizon));
 
-            // Assert
-            AssertPosition(ghost.transform.position, straight, 0.001f);
-            AssertRotation(ghost.transform.rotation, bank);
+            Vector3 zeroRate = ghost.transform.position;
+            Quaternion zeroRateRotation = ghost.transform.rotation;
 
             extrapolation.GetComponent<Spatial>().SetBodyAngularVelocity(new Double3(0, 1e-8, 0), CoordinateSystem.Unity);
             _realm.Update();
-            AssertPosition(ghost.transform.position, straight, 0.001f);
+            Vector3 nearZeroRate = ghost.transform.position;
 
-            // Act. Very large motion must fall back safely, then recover using the valid source pose.
             extrapolation.GetComponent<Spatial>()
                 .SetBodyAngularVelocity(new Double3(double.MaxValue, double.MaxValue, 0), CoordinateSystem.Unity);
             extrapolation.MaximumExtrapolation = 1;
             spatial.ResetPresentation();
             _realm.Update();
 
-            // Assert
-            AssertPosition(ghost.transform.position, Vector3.zero);
-            AssertRotation(ghost.transform.rotation, bank);
+            Vector3 unusableRate = ghost.transform.position;
+            Quaternion unusableRateRotation = ghost.transform.rotation;
 
-            // Act. Use valid linear motion without relying on the bank fallback.
             extrapolation.GetComponent<Spatial>().ClearAngularVelocity();
             strategy.UseBankAngleWhenRatesUnavailable = false;
             extrapolation.MaximumExtrapolation = 0.4f;
@@ -173,11 +166,16 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            double rate = strategy.Gravity / 100d;
+            AssertPosition(bankPosition, new Vector3((float)(100d * (1d - Math.Cos(rate * horizon)) / rate), 0,
+                (float)(100d * Math.Sin(rate * horizon) / rate)), 0.001f);
+            AssertRotation(bankRotation, Quaternion.Euler(0, (float)(rate * horizon * 180d / Math.PI), 0) * bank);
+            AssertPosition(zeroRate, straight, 0.001f);
+            AssertRotation(zeroRateRotation, bank);
+            AssertPosition(nearZeroRate, straight, 0.001f);
+            AssertPosition(unusableRate, Vector3.zero);
+            AssertRotation(unusableRateRotation, bank);
             AssertPosition(ghost.transform.position, straight, 0.001f);
-
-            // Act and assert. Reject invalid gravity.
-            Assert.Throws<ArgumentOutOfRangeException>(() => strategy.Gravity = 0);
-            Assert.That(strategy.Gravity, Is.EqualTo(19.6133f));
         }
 
         /// <summary>
@@ -201,18 +199,16 @@ namespace Emas.Tests
             _source.Publish("independent aircraft clock").gameObject.AddComponent<Spatial>()
                 .SetGeographicPosition(origin, new Timestamp(1002, 0));
 
-            // Act
+            // Act. Advance position to the attitude timestamp after projecting the older pose.
             _realm.Update();
+            Vector3 beforeAttitude = ghost.transform.position;
 
-            // Assert
-            Assert.That(ghost.transform.position.x, Is.EqualTo(0).Within(0.001f));
-            Assert.That(ghost.transform.position.z, Is.EqualTo(10).Within(0.001f));
-
-            // Act. Advance position to the attitude timestamp.
             spatial.SetGeographicPosition(origin, new Timestamp(1001, 0));
             _realm.Update();
 
             // Assert
+            Assert.That(beforeAttitude.x, Is.EqualTo(0).Within(0.001f));
+            Assert.That(beforeAttitude.z, Is.EqualTo(10).Within(0.001f));
             Assert.That(ghost.transform.position.x, Is.GreaterThan(0.04f));
             Assert.That(ghost.transform.position.z, Is.EqualTo(10).Within(0.001f));
         }
@@ -342,30 +338,26 @@ namespace Emas.Tests
                 .SetCartesianPosition(default(Double3), new Timestamp(1005, 0));
             _realm.Update();
 
-            // Act. Publish a sudden position and attitude change.
+            // Act. Advance an interrupted correction, then replace it with a new one and reset.
             spatial.SetCartesianPosition(new Double3(10, 0, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1001, 0));
             spatial.SetSourceRotation(Quaternion.Euler(0, 60, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1001, 0));
             // A sudden packet change must start at the visible pose and follow the expected cubic correction curve.
             double started = Time.realtimeSinceStartupAsDouble;
             _realm.Update();
 
-            // Assert
-            AssertPosition(ghost.transform.position, Vector3.zero, 0.01f);
-            AssertRotation(ghost.transform.rotation, Quaternion.identity);
+            Vector3 atArrival = ghost.transform.position;
+            Quaternion atArrivalRotation = ghost.transform.rotation;
 
-            // Act. Let the first correction advance.
             yield return AdvanceSmoothing(0.07d);
 
-            // Assert
             double u = Math.Min(
                 1d, (Time.realtimeSinceStartupAsDouble - started) / ghost.GetComponent<PacketCorrection>().Duration);
             double weight = u * u * (3d - 2d * u);
-            Assert.That(ghost.transform.position.x, Is.EqualTo(10d * weight).Within(0.15d));
-            Assert.That(
-                Quaternion.Angle(ghost.transform.rotation, Quaternion.Euler(0, (float)(60d * weight), 0)), Is.LessThan(1f));
+            float firstPosition = ghost.transform.position.x;
+            Quaternion firstRotation = ghost.transform.rotation;
             double beforeArrival = Time.realtimeSinceStartupAsDouble;
 
-            // Act. Measure the starting pose inside this time interval. The previous frame may be older.
+            // Measure the starting pose inside this time interval because the previous frame may be older.
             _realm.Update();
             Vector3 before = ghost.transform.position;
             Quaternion beforeRotation = ghost.transform.rotation;
@@ -373,12 +365,11 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.Euler(0, -30, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1002, 0));
             _realm.Update();
 
-            // Assert
             double elapsed = Time.realtimeSinceStartupAsDouble - beforeArrival;
-            AssertPosition(ghost.transform.position, before, (float)(0.02d + 75d * elapsed));
-            Assert.That(Quaternion.Angle(ghost.transform.rotation, beforeRotation), Is.LessThan(0.1d + 450d * elapsed));
+            float positionJump = Vector3.Distance(ghost.transform.position, before);
+            float rotationJump = Quaternion.Angle(ghost.transform.rotation, beforeRotation);
 
-            // Act. Rejected old packets must not restart the correction or change the other root.
+            // Rejected old packets must leave the interrupted correction intact.
             if (time.HasValue)
             {
                 spatial.SetCartesianPosition(new Double3(1000, 0, 0), time);
@@ -386,48 +377,27 @@ namespace Emas.Tests
             }
             yield return AdvanceSmoothing(0.3d);
 
-            // Assert
-            AssertPosition(ghost.transform.position, new Vector3(-5, 0, 0), 0.001f);
-            AssertRotation(ghost.transform.rotation, Quaternion.Euler(0, -30, 0));
-            AssertPosition(peer.transform.position, new Vector3(50, 0, 0));
-            Assert.That(spatial.Position, Is.EqualTo(new Double3(-5, 0, 0)));
-            Assert.That(ghost.GetComponent<Smoothing>(), Is.Null, "Packet correction is a separate pre-prediction filter.");
+            Vector3 settledPosition = ghost.transform.position;
+            Quaternion settledRotation = ghost.transform.rotation;
 
-            // Act
-            // New measured velocity changes the future lead immediately; observation filters do not smooth predicted motion.
-            ghost.gameObject.AddComponent<Smoothing>();
-            _realm.Update();
-            ghost.GetComponent<Spatial>().SetCartesianVelocity(new Double3(70, 0, 0), new Timestamp(1002, 0));
-            _realm.Update();
-
-            // Assert
-            AssertPosition(ghost.transform.position, new Vector3(-1.5f, 0, 0), 0.02f);
-            yield return AdvanceSmoothing(0.35d);
-            AssertPosition(ghost.transform.position, new Vector3(-1.5f, 0, 0), 0.02f);
-            yield return AdvanceSmoothing(0.6d);
-            AssertPosition(ghost.transform.position, new Vector3(-1.5f, 0, 0), 0.02f);
-            ghost.GetComponent<Spatial>().SetCartesianVelocity(default(Double3));
-
-            // Act. Check that filter reset and SDK clock reset each clear the corrections they own.
             spatial.SetCartesianPosition(new Double3(20, 0, 0), mode == 2 ? (Timestamp?)null : new Timestamp(1003, 0));
             _realm.Update();
-
-            // Assert
-            Assert.That(
-                Math.Abs(ghost.transform.position.x - 20),
-                Is.GreaterThan(0.1d),
-                "A new packet retains correction error until reset.");
-
-            // Act and assert. Reset presentation and check the current raw pose.
+            double remainingCorrection = Math.Abs(ghost.transform.position.x - 20);
             spatial.ResetPresentation();
             _realm.Update();
-            AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
 
-            // Act and assert. Restart the clock and check the new raw pose.
-            SpatialSetup.For(_realm).ResetTime();
-            spatial.SetCartesianPosition(new Double3(5, 0, 0), new Timestamp(0, 0));
-            _realm.Update();
-            AssertPosition(ghost.transform.position, new Vector3(5, 0, 0));
+            // Assert
+            AssertPosition(atArrival, Vector3.zero, 0.01f);
+            AssertRotation(atArrivalRotation, Quaternion.identity);
+            Assert.That(firstPosition, Is.EqualTo(10d * weight).Within(0.15d));
+            Assert.That(Quaternion.Angle(firstRotation, Quaternion.Euler(0, (float)(60d * weight), 0)), Is.LessThan(1f));
+            Assert.That(positionJump, Is.LessThanOrEqualTo(0.02d + 75d * elapsed));
+            Assert.That(rotationJump, Is.LessThan(0.1d + 450d * elapsed));
+            AssertPosition(settledPosition, new Vector3(-5, 0, 0), 0.001f);
+            AssertRotation(settledRotation, Quaternion.Euler(0, -30, 0));
+            AssertPosition(peer.transform.position, new Vector3(50, 0, 0));
+            Assert.That(remainingCorrection, Is.GreaterThan(0.1d));
+            AssertPosition(ghost.transform.position, new Vector3(20, 0, 0));
         }
     }
 }

@@ -54,6 +54,10 @@ namespace Emas.Tests
             // Act. Advance the common clock to the prediction target.
             AdvanceClock();
             Realm.Update();
+            Vector3 firstPrediction = estimated.transform.position;
+
+            // Reevaluate the held samples to detect feedback into the source history.
+            Realm.Update();
 
             // Assert
             double estimateError = Error(estimated, expected);
@@ -64,11 +68,7 @@ namespace Emas.Tests
             Assert.That(Quaternion.Angle(estimated.transform.rotation, Attitude(initial, rate, 0.64d)), Is.LessThan(0.08f));
             Assert.That(Error(straight, Path(initial, rate, bodyVelocity, default(Double3), 0.24d)), Is.LessThan(0.002d));
 
-            // Act. Repeated evaluation must not feed predictions back into the raw samples.
-            Realm.Update();
-
-            // Assert
-            Assert.That(Error(estimated, expected), Is.LessThan(0.004d));
+            Assert.That(Vector3.Distance(estimated.transform.position, firstPrediction), Is.LessThan(0.004f));
             Assert.That(estimated.PositionTime, Is.EqualTo(Stamp(0.24d)));
         }
 
@@ -106,25 +106,25 @@ namespace Emas.Tests
             AdvanceClock();
             Realm.Update();
 
-            // Assert
-            Assert.That(Error(spatial, Path(initial, rate, velocity, acceleration, 0.64d)), Is.LessThan(0.004d));
+            double approachError = Error(spatial, Path(initial, rate, velocity, acceleration, 0.64d));
 
-            // Act. A teleport cannot fit against motion on the other side of the discontinuity.
+            // Start a new trajectory on the other side of the discontinuity.
             SetPose(spatial, new Double3(1000, 0, 0), Quaternion.identity, 0.3d);
             spatial.ClearAcceleration();
             spatial.ClearAngularVelocity();
             spatial.ResetPresentation();
             Realm.Update();
 
-            // Assert
-            Assert.That(Error(spatial, new Double3(1000, 0, 0)), Is.LessThan(0.001d));
+            double resetError = Error(spatial, new Double3(1000, 0, 0));
 
-            // Act. Publish a second sample after the teleport.
+            // Publish a second sample after the teleport.
             SetPose(spatial, new Double3(1001, 0, 0), Quaternion.identity, 0.4d);
             SetAcceleration(spatial, default(Double3), Stamp(0.4d));
             Realm.Update();
 
             // Assert
+            Assert.That(approachError, Is.LessThan(0.004d));
+            Assert.That(resetError, Is.LessThan(0.001d));
             Assert.That(Error(spatial, new Double3(1005, 0, 0)), Is.LessThan(0.001d));
         }
 

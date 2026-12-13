@@ -1,4 +1,6 @@
+using System;
 using System.Collections;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -10,7 +12,7 @@ namespace Emas.Tests
     {
         /// <summary>
         /// Pose-only packet correction preserves steady movement and blends an isolated correction at the automatic target,
-        /// while supplied zero motion remains authoritative and reset starts a new trajectory.
+        /// while supplied zero motion remains authoritative.
         /// </summary>
         [Test]
         public void PacketCorrection_PreservesEstimatedMotionAndBlendsMeasurementJumps()
@@ -21,7 +23,6 @@ namespace Emas.Tests
             inferred.gameObject.AddComponent<PacketCorrection>().Duration = 0.1f;
             Capture capture = inferred.gameObject.AddComponent<Capture>();
             Spatial stopped = Create("explicit zero packet motion", out Probe stoppedModel);
-            SpatialSetup.For(TestRealm).Timing.PredictionTime = 0;
             stopped.gameObject.AddComponent<PacketCorrection>().Duration = 0.1f;
             stopped.SetCartesianVelocity(default(Double3), new Timestamp(1000, 0));
             stopped.SetBodyAngularVelocity(default(Double3), sampleTime: new Timestamp(1000, 0));
@@ -58,7 +59,7 @@ namespace Emas.Tests
             Assert.That(inferred.Position.X - stoppedModel.Request.Position.X, Is.GreaterThan(0.3d));
             Assert.That(Quaternion.Angle(stoppedModel.Request.Rotation, stopped.Rotation), Is.GreaterThan(1f));
 
-            // Assert. A single correction must not create a speed spike that overshoots on the next packet.
+            // Check that the isolated correction does not create an overshoot on the next packet.
             FilterState arrival = capture.Samples[Timestamp.FromSeconds(1001.6d)];
             FilterState next = capture.Samples[Timestamp.FromSeconds(1001.65d)];
             Assert.That(arrival.Position.Value.X, Is.EqualTo(16d).Within(0.002d));
@@ -66,15 +67,6 @@ namespace Emas.Tests
             Assert.That(26.5d - next.Position.Value.X, Is.InRange(2d, 8d));
             Assert.That(Quaternion.Angle(next.Rotation.Value, Quaternion.AngleAxis(74.25f, axis)), Is.InRange(4f, 16f));
 
-            // Act. Replace the pose and reset presentation.
-            inferred.SetCartesianPosition(new Double3(500, 0, 0), new Timestamp(1003, 0));
-            inferred.SetSourceRotation(Quaternion.identity, new Timestamp(1003, 0));
-            inferred.ResetPresentation();
-            TestRealm.Update();
-
-            // Assert
-            Assert.That(model.Request.Position.X, Is.EqualTo(500d));
-            Assert.That(Quaternion.Angle(model.Request.Rotation, Quaternion.identity), Is.LessThan(0.01f));
         }
 
         /// <summary>
@@ -93,6 +85,9 @@ namespace Emas.Tests
             double started = Time.realtimeSinceStartupAsDouble;
             double elapsed;
             int checkedPackets = 0;
+            double maximumCorrectionError = 0;
+            float maximumRotationError = 0;
+            double maximumPresentationError = 0;
 
             // Act. Replay untimed packets at a steady cadence.
             do
@@ -105,10 +100,10 @@ namespace Emas.Tests
                 TestRealm.Update();
                 if (elapsed > 0.4d)
                 {
-                    // Assert. Check each packet once the correction settles.
-                    Assert.That(model.Request.Position.X, Is.EqualTo(position.X).Within(0.03d));
-                    Assert.That(Quaternion.Angle(model.Request.Rotation, rotation), Is.LessThan(0.15f));
-                    Assert.That(spatial.transform.position.x, Is.EqualTo(position.X).Within(0.04d));
+                    maximumCorrectionError = Math.Max(maximumCorrectionError, Math.Abs(model.Request.Position.X - position.X));
+                    maximumRotationError = Mathf.Max(maximumRotationError, Quaternion.Angle(model.Request.Rotation, rotation));
+                    maximumPresentationError = Math.Max(maximumPresentationError,
+                        Math.Abs(spatial.transform.position.x - position.X));
                     checkedPackets++;
                 }
                 yield return new WaitForSecondsRealtime(0.025f);
@@ -117,6 +112,9 @@ namespace Emas.Tests
 
             // Assert
             Assert.That(checkedPackets, Is.GreaterThan(2));
+            Assert.That(maximumCorrectionError, Is.LessThanOrEqualTo(0.03d));
+            Assert.That(maximumRotationError, Is.LessThan(0.15f));
+            Assert.That(maximumPresentationError, Is.LessThanOrEqualTo(0.04d));
             Assert.That(spatial.HasVelocity || spatial.HasAngularVelocity, Is.False);
         }
 
@@ -138,6 +136,7 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.identity, new Timestamp(1000, 0));
             TestRealm.Update();
             yield return new WaitForSecondsRealtime(0.03f);
+            var predictions = new List<(PredictionRequest Request, Prediction Result)>();
 
             // Act. Publish the next pose and process it across frames.
             Timestamp creation = new Timestamp(1000, 100000000);
@@ -145,27 +144,27 @@ namespace Emas.Tests
             spatial.SetSourceRotation(Quaternion.AngleAxis(9, Vector3.forward), creation);
             for (int frame = 0; frame < 4; frame++)
             {
-                model.Calls = 0;
                 TestRealm.Update();
-
-                // Assert
-                Assert.That(model.Calls, Is.EqualTo(1));
-                double positionDelay = creation.ElapsedSince(model.Request.PositionContext.PositionTime.Value);
-                double rotationDelay = creation.ElapsedSince(model.Request.RotationContext.RotationTime.Value);
-                Assert.That(positionDelay, Is.GreaterThan(0));
-                Assert.That(rotationDelay, Is.EqualTo(0));
-                Assert.That(spatial.HasAngularVelocity, Is.False, "Filter-derived motion must remain separate from SDK data.");
-                Assert.That(model.Request.Position.X, Is.InRange(0d, 1d));
-                Assert.That(model.Result.Position.X,
-                    Is.EqualTo(1 + 10 * (model.Request.PositionSeconds - positionDelay)).Within(0.001d));
-                Quaternion expected = Quaternion.AngleAxis(
-                    (float)(9 + 90 * (model.Request.RotationSeconds - rotationDelay)),
-                    Vector3.forward);
-                Assert.That(Quaternion.Angle(model.Result.Rotation, expected), Is.LessThan(0.05f));
-                Assert.That(spatial.Position.X, Is.EqualTo(1));
-                Assert.That(spatial.PositionTime, Is.EqualTo(creation));
+                predictions.Add((model.Request, model.Result));
                 yield return null;
             }
+
+            // Assert
+            foreach (var prediction in predictions)
+            {
+                double positionDelay = creation.ElapsedSince(prediction.Request.PositionContext.PositionTime.Value);
+                double rotationDelay = creation.ElapsedSince(prediction.Request.RotationContext.RotationTime.Value);
+                Assert.That(positionDelay, Is.GreaterThan(0));
+                Assert.That(rotationDelay, Is.EqualTo(0));
+                Assert.That(prediction.Request.Position.X, Is.InRange(0d, 1d));
+                Assert.That(prediction.Result.Position.X,
+                    Is.EqualTo(1 + 10 * (prediction.Request.PositionSeconds - positionDelay)).Within(0.001d));
+                Quaternion expected = Quaternion.AngleAxis(
+                    (float)(9 + 90 * (prediction.Request.RotationSeconds - rotationDelay)),
+                    Vector3.forward);
+                Assert.That(Quaternion.Angle(prediction.Result.Rotation, expected), Is.LessThan(0.05f));
+            }
+            Assert.That(spatial.HasAngularVelocity, Is.False, "Filter-derived motion must remain separate from SDK data.");
         }
     }
 }

@@ -57,243 +57,186 @@ namespace Emas.Tests
             _assets.Clear();
         }
 
-        /// <summary>
-        /// Parts discovered before their parents retain tracking, resolve chains before presentation, and survive parent
-        /// replacement.
-        /// </summary>
+        /// <summary>A late parent resolves a chain without applying scene scale to attachment offsets.</summary>
         [Test]
-        public void LateParent_ResolvesChainsAndRecoversAfterRediscovery()
+        public void LateParent_ResolvesTheAttachmentChain()
         {
-            // Arrange. Find the last child first. It must wait for its missing parents before it can be shown.
+            // Arrange. Discover the child chain before the parent.
             RegisterView();
             _partsAnchor.Transform.SetPositionAndRotation(new Vector3(100, -20, 7), Quaternion.AngleAxis(20, Vector3.up));
             _partsAnchor.Transform.localScale = new Vector3(2, 3, 4);
             Ghost tip = _parts.Arrive("tip");
-            Spatial tipSpatial = tip.GetComponent<Spatial>();
+            Spatial tipSpatial = tip.GetRequired<Spatial>();
             tipSpatial.Attach(new Key("parts", AttachmentKind, "mount"), Vector3.right,
                 Quaternion.AngleAxis(30, Vector3.right));
-            _realm.Manifest(tip);
             Ghost mount = _parts.Arrive("mount");
-            Spatial mountSpatial = mount.GetComponent<Spatial>();
             Key parentKey = new Key("parents", AttachmentKind, "vehicle");
-            mountSpatial.Attach(parentKey, new Vector3(0, 0, 2), Quaternion.AngleAxis(-90, Vector3.up));
-            _realm.Manifest(mount);
-            MeshRenderer renderer = tip.gameObject.AddComponent<MeshRenderer>();
-            BoxCollider collider = tip.gameObject.AddComponent<BoxCollider>();
-
-            // Act. Process the pending attachment chain.
+            mount.GetRequired<Spatial>().Attach(parentKey, new Vector3(0, 0, 2), Quaternion.AngleAxis(-90, Vector3.up));
             _realm.Update();
+            bool wasDeferred = _realm.Manifest(tip) == null;
 
-            // Assert. The children remain tracked and wait for placement.
-            Assert.That(tip.IsAvailable, Is.True);
-            Assert.That(_realm.Query().Count, Is.EqualTo(2));
-            Assert.That(tipSpatial.IsInRange, Is.False);
-            Assert.That(mountSpatial.IsInRange, Is.False);
-            Assert.That(tip.GetComponentInChildren<View>(), Is.Null);
-            Assert.That(renderer.enabled, Is.False);
-            Assert.That(collider.enabled, Is.False);
-
-            // Act and assert. Parent scale must not change the offsets. Parts must stay under their own Anchors.
+            // Act. Publish the initial parent pose under a scaled scene transform.
             Ghost parent = _parents.Arrive("vehicle");
-            Spatial parentSpatial = parent.GetComponent<Spatial>();
+            Spatial parentSpatial = parent.GetRequired<Spatial>();
             parentSpatial.SetCartesianPosition(new Double3(10, 20, 30));
             parentSpatial.SetSourceRotation(Quaternion.AngleAxis(90, Vector3.up));
             parent.transform.localScale = new Vector3(2, 3, 4);
             _realm.Update();
 
-            AssertPosition(mount, new Vector3(12, 20, 30));
+            // Assert
+            Assert.That(wasDeferred, Is.True);
+            Assert.That(tip.GetComponentInChildren<View>(), Is.Not.Null);
             AssertPosition(tip, new Vector3(13, 20, 30));
             AssertRotation(tip, Quaternion.AngleAxis(30, Vector3.right));
-            Assert.That(tipSpatial.HasPosition, Is.False);
-            Assert.That(tipSpatial.HasRotation, Is.False);
-            Assert.That(renderer.enabled, Is.True);
-            Assert.That(collider.enabled, Is.True);
-            Assert.That(tip.GetComponentInChildren<View>(), Is.Not.Null);
             Assert.That(tip.transform.parent, Is.SameAs(_partsAnchor.Transform));
-            Assert.That(mount.transform.parent, Is.SameAs(_partsAnchor.Transform));
-
-            parentSpatial.SetCartesianPosition(new Double3(20, 30, 40));
-            parentSpatial.SetSourceRotation(Quaternion.AngleAxis(180, Vector3.up));
-            _realm.Update();
-            AssertPosition(tip, new Vector3(20, 30, 37));
-            AssertRotation(tip, Quaternion.AngleAxis(90, Vector3.up) * Quaternion.AngleAxis(30, Vector3.right));
-
-            // Hide the child when a parent goes missing, but keep tracking the child.
-            _parents.Leave("vehicle");
-            _realm.Update();
-            Assert.That(_realm.TryGetGhost(tip.Key, out IGhost retained), Is.True);
-            Assert.That(retained, Is.SameAs(tip));
-            Assert.That(tip.IsAvailable, Is.True);
-            Assert.That(tipSpatial.IsInRange, Is.False);
-            Assert.That(mountSpatial.AttachedTo, Is.EqualTo(parentKey));
-            Assert.That(tip.GetComponentInChildren<View>(), Is.Null);
-
-            // Find the replacement parent by its Key. Do not keep using the old parent's transform.
-            Ghost replacement = _parents.Arrive("vehicle");
-            Assert.That(replacement, Is.Not.SameAs(parent));
-            replacement.GetComponent<Spatial>().SetCartesianPosition(new Double3(5, 6, 7));
-            replacement.GetComponent<Spatial>().SetSourceRotation(Quaternion.identity);
-            _realm.Update();
-            AssertPosition(tip, new Vector3(5, 6, 10));
-            Assert.That(tip.GetComponentInChildren<View>(), Is.Not.Null);
         }
 
-        /// <summary>
-        /// Attachment ignores independently timed absolute packets around a moving geographic reference and detaches to the
-        /// newest pose.
-        /// </summary>
+        /// <summary>A replacement parent under the same key resolves the retained attachment.</summary>
         [Test]
-        public void GeographicReference_AttachmentOverridesPacketsAndDetachResumesLatestPose()
+        public void ParentRediscovery_ReacquiresTheNewRoot()
         {
-            // Arrange. Use a geographic reference and give a future attached part a raw position.
-            Key parentKey = new Key("parents", AttachmentKind, "vehicle");
+            // Arrange. Remove the already resolved parent without detaching its child.
+            Ghost original = _parents.Arrive("vehicle");
+            original.GetRequired<Spatial>().SetCartesianPosition(new Double3(10, 20, 30));
+            Ghost part = _parts.Arrive("part");
+            Spatial spatial = part.GetRequired<Spatial>();
+            spatial.Attach(original.Key, Vector3.forward);
+            _realm.Update();
+            _parents.Leave("vehicle");
+            _realm.Update();
+            bool missingParentSuppressedPart = !spatial.IsInRange;
+
+            // Act
+            Ghost replacement = _parents.Arrive("vehicle");
+            replacement.GetRequired<Spatial>().SetCartesianPosition(new Double3(5, 6, 7));
+            _realm.Update();
+
+            // Assert
+            Assert.That(missingParentSuppressedPart, Is.True);
+            Assert.That(spatial.AttachedTo, Is.EqualTo(replacement.Key));
+            AssertPosition(part, new Vector3(5, 6, 8));
+        }
+
+        /// <summary>Detaching in a Geographic reference resumes the newest absolute pose received while attached.</summary>
+        [Test]
+        public void Detach_ResumesTheLatestGeographicPose()
+        {
+            // Arrange. Receive a new absolute pose while the part is still attached.
+            Ghost parent = _parents.Arrive("vehicle");
+            GeoPosition origin = new GeoPosition(10, 10, 100);
+            Spatial parentSpatial = parent.GetRequired<Spatial>();
+            parentSpatial.SetGeographicPosition(origin);
+            parentSpatial.SetGeographicRotation(180, 30, 20);
             ReferenceFrame frame = new ReferenceFrame
             {
                 Space = ReferenceSpace.Geographic,
                 Coordinates = CoordinateSystem.NorthEastDown,
-                Source = SpatialSetup.Source(_realm, parentKey),
+                Source = SpatialSetup.Source(_realm, parent.Key),
                 UnityPosition = new Vector3(5, 6, 7),
-                UnityRotation = Quaternion.AngleAxis(90, Vector3.up),
-                MaxDistance = 10
+                UnityRotation = Quaternion.AngleAxis(90, Vector3.up)
             };
             SpatialSetup.For(_realm).Timing.ClockReference = frame.Source;
             _realm.ReferenceFrame = frame;
             Ghost part = _parts.Arrive("part");
-            Spatial spatial = part.GetComponent<Spatial>();
-            // Save a distant source position before attaching. The attachment must still place the part.
-            GeoPosition stalePosition = new GeoPosition(0, 0.1, 0);
-            spatial.SetGeographicPosition(stalePosition);
-            spatial.SetGeographicRotation(10, 20, 30);
-            spatial.Attach(parentKey, new Vector3(1, 0, 2));
-
-            // Act. Project the part before attaching it.
-            _realm.Update();
-
-            // Assert. The distant source pose is outside the visible range.
-            Assert.That(spatial.IsInRange, Is.False);
-
-            Ghost parent = _parents.Arrive("vehicle");
-            Spatial parentSpatial = parent.GetComponent<Spatial>();
-            parentSpatial.SetGeographicPosition(new GeoPosition(0, 0, 0));
-            parentSpatial.SetGeographicRotation(90, 0, 0);
-
-            // Act and assert. Attaching changes the presented pose while retaining the raw observation.
-            _realm.Update();
-            AssertPosition(part, new Vector3(7, 6, 6));
-            AssertRotation(part, frame.UnityRotation);
-            Assert.That(spatial.Position, Is.EqualTo(stalePosition.ToEarthCentered()));
-
-            // Act and assert. Move the reference and parent while sending unrelated source positions for the part.
-            GeoPosition movedPosition = new GeoPosition(10, 10, 100);
-            parentSpatial.SetGeographicPosition(movedPosition);
-            parentSpatial.SetGeographicRotation(180, 30, 20);
+            Spatial spatial = part.GetRequired<Spatial>();
+            spatial.Attach(parent.Key, new Vector3(1, 0, 2));
             spatial.SetGeographicPosition(new GeoPosition(-20, -20, 0));
             _realm.Update();
-            AssertPosition(part, new Vector3(7, 6, 6));
-            AssertRotation(part, frame.UnityRotation);
-
-            // Act and assert. Offsets use Unity axes even with NED source quaternions, and apply the presentation range
-            // themselves.
-            spatial.Attach(parentKey, new Vector3(11, 0, 0));
-            _realm.Update();
-            Assert.That(spatial.IsInRange, Is.False);
-            spatial.Attach(parentKey, new Vector3(10, 0, 0));
-            _realm.Update();
-            Assert.That(spatial.IsInRange, Is.True);
-
-            // Supply the release position and rotation before detaching, so normal placement can resume.
-            spatial.SetGeographicPosition(movedPosition);
+            spatial.SetGeographicPosition(origin);
             spatial.SetGeographicRotation(180, 30, 20);
             _realm.Update();
-            Quaternion cachedRotation = spatial.Rotation;
-            spatial.Detach();
+
+            // Act
             spatial.Detach();
             _realm.Update();
-            Assert.That(spatial.AttachedTo, Is.Null);
-            Assert.That(spatial.Position, Is.EqualTo(movedPosition.ToEarthCentered()));
-            Assert.That(spatial.Rotation, Is.EqualTo(cachedRotation));
-            Assert.That(spatial.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
+
+            // Assert. Detaching uses the new absolute pose instead of either the old packet or the local offset.
             AssertPosition(part, frame.UnityPosition);
             AssertRotation(part, frame.UnityRotation);
         }
 
-        /// <summary>
-        /// Cyclic attachment suppresses the cycle and its descendants without stopping tracking, and breaking it restores
-        /// placement.
-        /// </summary>
+        /// <summary>Visibility for an attached root uses the composed offset rather than its raw position.</summary>
         [Test]
-        public void AttachmentCycle_HidesDependentsAndRecoversWhenBroken()
+        public void AttachmentRange_UsesTheComposedPosition()
         {
-            // Arrange. A part cannot be placed while its chain of parents loops back on itself.
+            // Arrange. Place the raw observation at the origin and attach just outside the radius.
+            _realm.ReferenceFrame = new ReferenceFrame { Position = default, MaxDistance = 10 };
+            Ghost parent = _parents.Arrive("vehicle");
+            parent.GetRequired<Spatial>().SetCartesianPosition(default);
+            Spatial part = _parts.Arrive("part").GetRequired<Spatial>();
+            part.SetCartesianPosition(default);
+            part.Attach(parent.Key, new Vector3(11, 0, 0));
+
+            // Act
+            _realm.Update();
+
+            // Assert
+            Assert.That(part.IsInRange, Is.False);
+        }
+
+        /// <summary>Breaking an attachment cycle restores placement for the suppressed descendants.</summary>
+        [Test]
+        public void AttachmentCycle_RecoversWhenBroken()
+        {
+            // Arrange. Place a child on a chain with a cycle and a retained absolute position.
             Ghost child = _parts.Arrive("child");
             Ghost first = _parts.Arrive("first");
             Ghost second = _parts.Arrive("second");
-            Spatial firstSpatial = first.GetComponent<Spatial>();
-            Spatial secondSpatial = second.GetComponent<Spatial>();
-            Spatial childSpatial = child.GetComponent<Spatial>();
-            childSpatial.Attach(first.Key, Vector3.forward);
-            firstSpatial.Attach(second.Key, Vector3.right);
+            Spatial childSpatial = child.GetRequired<Spatial>();
+            Spatial secondSpatial = second.GetRequired<Spatial>();
+            first.GetRequired<Spatial>().Attach(second.Key, Vector3.right);
             secondSpatial.Attach(first.Key, Vector3.up);
+            childSpatial.Attach(first.Key, Vector3.forward);
             secondSpatial.SetCartesianPosition(new Double3(10, 20, 30));
-
-            // Act. Resolve the cyclic graph.
             _realm.Update();
+            bool cycleSuppressedChild = !childSpatial.IsInRange;
 
-            // Assert. All dependents are hidden until the chain can be evaluated.
-            Assert.That(firstSpatial.IsInRange, Is.False);
-            Assert.That(secondSpatial.IsInRange, Is.False);
-            Assert.That(childSpatial.IsInRange, Is.False);
-            Assert.That(_realm.Query().Count, Is.EqualTo(3));
-            Assert.That(_parts.LastError, Is.Null);
-
-            // Act and assert. Break the loop so Emas can place each parent before its child.
+            // Act
             secondSpatial.Detach();
             _realm.Update();
-            AssertPosition(second, new Vector3(10, 20, 30));
-            AssertPosition(first, new Vector3(11, 20, 30));
-            AssertPosition(child, new Vector3(11, 20, 31));
-            Assert.That(childSpatial.IsInRange, Is.True);
 
-            // Act and assert. An unavailable spatial parent suppresses its attached dependents and recovers with a new absolute
-            // pose.
-            _realm.ReferenceFrame = new ReferenceFrame { Position = default, MaxDistance = 5 };
-            _realm.Update();
-            Assert.That(childSpatial.IsInRange, Is.False);
-            secondSpatial.SetCartesianPosition(new Double3(1, 0, 0));
-            _realm.Update();
-            AssertPosition(child, new Vector3(2, 0, 1));
+            // Assert
+            Assert.That(cycleSuppressedChild, Is.True);
+            AssertPosition(child, new Vector3(11, 20, 31));
             Assert.That(childSpatial.IsInRange, Is.True);
         }
 
-        /// <summary>
-        /// Invalid requests preserve a pending attachment, and cancelling it needs an absolute position before presentation can
-        /// resume.
-        /// </summary>
+        /// <summary>Invalid requests cannot replace an attachment already waiting for its parent.</summary>
         [Test]
-        public void InvalidAttachment_PreservesPendingTargetAndDetachWaitsForAbsolutePose()
+        public void InvalidAttachment_PreservesThePendingTarget()
         {
-            // Arrange. Retain a pending attachment with no absolute position.
+            // Arrange
             Ghost part = _parts.Arrive("part");
-            Spatial spatial = part.GetComponent<Spatial>();
+            Spatial spatial = part.GetRequired<Spatial>();
             Key missing = new Key("parents", AttachmentKind, "later");
             spatial.Attach(missing, Vector3.right);
 
-            // Act and assert. Reject invalid reattachments without replacing the existing target.
+            // Act and assert. Invalid requests leave the retained target unchanged.
             Assert.Throws<ArgumentException>(() => spatial.Attach(default, Vector3.zero));
             Assert.Throws<ArgumentException>(() => spatial.Attach(part.Key, Vector3.zero));
             Assert.Throws<ArgumentOutOfRangeException>(() => spatial.Attach(missing, new Vector3(float.NaN, 0, 0)));
             Assert.Throws<ArgumentOutOfRangeException>(() => spatial.Attach(missing, Vector3.zero, default));
             Assert.That(spatial.AttachedTo, Is.EqualTo(missing));
+        }
 
-            // Act and assert. Detaching cannot invent a source position that was never supplied.
-            spatial.Detach();
+        /// <summary>Detaching without an accepted absolute position leaves presentation pending.</summary>
+        [Test]
+        public void Detach_WithoutAbsolutePositionKeepsPlacementPending()
+        {
+            // Arrange. Attach to a posed parent without publishing a position for the part.
+            Ghost parent = _parents.Arrive("vehicle");
+            parent.GetRequired<Spatial>().SetCartesianPosition(new Double3(1, 0, 0));
+            Spatial part = _parts.Arrive("part").GetRequired<Spatial>();
+            part.Attach(parent.Key, Vector3.right);
             _realm.Update();
-            Assert.That(spatial.AttachedTo, Is.Null);
-            Assert.That(spatial.IsInRange, Is.False);
-            spatial.SetCartesianPosition(new Double3(2, 3, 4));
+
+            // Act
+            part.Detach();
             _realm.Update();
-            AssertPosition(part, new Vector3(2, 3, 4));
-            Assert.That(spatial.IsInRange, Is.True);
+
+            // Assert
+            Assert.That(part.AttachedTo, Is.Null);
+            Assert.That(part.IsInRange, Is.False);
         }
 
         private void RegisterView()

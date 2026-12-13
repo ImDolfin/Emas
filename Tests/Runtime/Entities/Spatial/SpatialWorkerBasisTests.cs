@@ -40,9 +40,7 @@ namespace Emas.Tests
                 spatial.SetEarthCenteredPosition(position, Timestamp.FromSeconds(1));
                 spatial.SetGeographicRotation(0, 0, 0, Timestamp.FromSeconds(1));
 
-                // Act and assert. Complete the first sample and confirm that the attitude is available.
                 realm.Update();
-                Assert.That(source.Observe().HasRotation, Is.True);
 
                 // Act. Switch through Cartesian input and overfill the pending capture after returning to geographic input.
                 Quaternion cartesianAttitude = Quaternion.AngleAxis(30, Vector3.up);
@@ -58,19 +56,22 @@ namespace Emas.Tests
                     spatial.SetEarthCenteredPosition(position, Timestamp.FromSeconds(timestamp));
                 }
                 realm.Update();
-
-                // Assert. The incompatible Cartesian attitude is retained in raw data and excluded from geographic projection.
                 SpatialSource snapshot = source.Observe();
+                bool hasRawRotation = spatial.HasRotation;
+                Quaternion rawRotation = spatial.Rotation;
+                Timestamp recoveryTime = Timestamp.FromSeconds(806);
+                spatial.SetGeographicRotation(10, 0, 0, recoveryTime);
+                realm.Update();
+                SpatialSource recovered = source.Observe();
+
+                // Assert. Projection ignores the raw Cartesian attitude until compatible input arrives.
                 Assert.That(snapshot.IsAvailable, Is.True);
                 Assert.That(snapshot.PositionTime, Is.EqualTo(Timestamp.FromSeconds(805)));
                 Assert.That(snapshot.HasRotation, Is.False);
-                Assert.That(spatial.HasRotation, Is.True);
-                Assert.That(Quaternion.Angle(spatial.Rotation, cartesianAttitude), Is.LessThan(0.01f));
-
-                // Act and assert. A fresh geographic attitude restores projected rotation.
-                spatial.SetGeographicRotation(10, 0, 0, Timestamp.FromSeconds(806));
-                realm.Update();
-                Assert.That(source.Observe().HasRotation, Is.True);
+                Assert.That(hasRawRotation, Is.True);
+                Assert.That(Quaternion.Angle(rawRotation, cartesianAttitude), Is.LessThan(0.01f));
+                Assert.That(recovered.HasRotation, Is.True);
+                Assert.That(recovered.RotationTime, Is.EqualTo(recoveryTime));
             }
         }
     }

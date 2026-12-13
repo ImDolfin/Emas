@@ -93,6 +93,7 @@ namespace Emas.Tests
             double[,] maximumExcess = new double[realms.Length, 2];
             double maximumReferenceLead = 0;
             double maximumTargetPoseDifference = 0;
+            bool missingObservedPose = false;
             double maximumWrongRateNearError = 0;
             double maximumWrongRateFarError = 0;
             try
@@ -206,16 +207,17 @@ namespace Emas.Tests
                                 }
                             }
 
-                            // Assert. Target diagnostics share the presented reference. They cannot expose its angle error.
-                            Assert.That(
-                                targetGhost.GetRequired<Spatial>().TryGetObservedUnityPose(out Pose observedPose), Is.True);
+                            // Target diagnostics share the presented reference and cannot expose its angle error.
+                            missingObservedPose |=
+                                !targetGhost.GetRequired<Spatial>().TryGetObservedUnityPose(out Pose observedPose);
                             maximumTargetPoseDifference = Math.Max(maximumTargetPoseDifference,
                                 Vector3.Distance(observedPose.position, targetGhost.transform.position));
                         }
 
                         if (variant == 0 && phase == 1)
                         {
-                            Assert.That(references[variant].TryGetObservedUnityPose(out Pose observedReference), Is.True);
+                            missingObservedPose |=
+                                !references[variant].TryGetObservedUnityPose(out Pose observedReference);
                             maximumReferenceLead = Math.Max(maximumReferenceLead,
                                 Quaternion.Angle(observedReference.rotation, references[variant].transform.rotation));
                         }
@@ -227,6 +229,7 @@ namespace Emas.Tests
                 while (elapsed < 1d);
 
                 // Assert. Report the controls as well as correct tracking so a sign error is easy to identify.
+                Assert.That(missingObservedPose, Is.False);
                 TestContext.WriteLine(strategy.GetType().Name + "; FRD rad/s=" + bodyRate
                     + "; correct bearing error fresh/delayed=" + maximumErrors[0, 0] + "/" + maximumErrors[0, 1]
                     + "; reversed sign=" + maximumErrors[1, 0] + "/" + maximumErrors[1, 1]

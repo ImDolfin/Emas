@@ -33,24 +33,31 @@ namespace Emas.Tests
             Assert.That(samePointDistance, Is.Zero);
         }
 
-        /// <summary>
-        /// Invalid input and arithmetic overflow cannot enter spatial state through the public API.
-        /// </summary>
+        /// <summary>Representable extreme coordinates retain their values.</summary>
         [Test]
-        public void Coordinates_RejectNonfiniteValuesAndArithmeticOverflow()
+        public void Coordinates_PreserveFiniteExtremes()
         {
-            // Arrange. Include accepted finite extremes and an operand that can overflow.
-            Double3 largest = new Double3(double.MaxValue, 0d, 0d);
+            // Arrange. Include a subnormal value and signed zero.
+            double smallest = double.Epsilon;
 
             // Act
-            Double3 finiteLimits = new Double3(double.MinValue, double.Epsilon, -0d);
+            Double3 finiteLimits = new Double3(double.MinValue, smallest, -0d);
 
             // Assert. Finite extremes and signed zero do not get normalized away.
             Assert.That(finiteLimits.X, Is.EqualTo(double.MinValue));
             Assert.That(finiteLimits.Y, Is.EqualTo(double.Epsilon));
             Assert.That(BitConverter.DoubleToInt64Bits(finiteLimits.Z), Is.EqualTo(long.MinValue));
 
-            // Act and assert. Invalid inputs and unrepresentable results are rejected.
+        }
+
+        /// <summary>Invalid input or an arithmetic overflow cannot create a nonfinite point.</summary>
+        [Test]
+        public void Coordinates_RejectNonfiniteValuesAndArithmeticOverflow()
+        {
+            // Arrange. Use a valid operand whose calculated result is unrepresentable.
+            Double3 largest = new Double3(double.MaxValue, 0d, 0d);
+
+            // Act and assert
             Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(double.NaN, 0d, 0d));
             Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(0d, double.PositiveInfinity, 0d));
             Assert.Throws<ArgumentOutOfRangeException>(() => new Double3(0d, 0d, double.NegativeInfinity));

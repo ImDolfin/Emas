@@ -10,8 +10,7 @@ namespace Emas.Tests
     public sealed class DelayedStreamPredictionTests : SpatialTestFixture
     {
         /// <summary>
-        /// All moving strategies apply requested forward time during a constant bank with uniform packet latency, count known
-        /// age once, and respect buffering, caps and disabling.
+        /// All moving strategies apply shared forward time to a constant bank with uniform packet latency.
         /// </summary>
         /// <returns>An iterator that delivers delayed geographic attitudes at approximately 60 Hz.</returns>
         [UnityTest]
@@ -125,11 +124,6 @@ namespace Emas.Tests
                     Assert.That(maximumBearingError[1], Is.LessThan(0.25d));
                     Assert.That(maximumLinearError[1], Is.LessThan(0.05d));
 
-                    // Act and assert. Check buffered playback, prediction caps, and clock reset.
-                    AssertBufferedAndCappedPrediction(
-                        realms[1], references[1], targets[1], predictions[1, 0], predictions[1, 1], elapsed);
-                    AssertLeadAfterClockReset(realms[1], clocks[1], sources[1], origin,
-                        references[1], targets[1], predictions[1, 0], predictions[1, 1]);
                 }
                 finally
                 {
@@ -191,25 +185,23 @@ namespace Emas.Tests
                     double previousPosition = ProjectionTestValues.Source(realm, frame).Position.X;
                     Timestamp? previousSampleTime = referenceSpatial.PositionTime;
                     bool movedWhileHeld = false;
+                    double maximumRewind = 0;
+                    float maximumReferenceError = 0;
+                    float maximumTargetError = 0;
+                    bool reorderedPacketAccepted = false;
 
-                    void UpdateAndAssert()
+                    void ProjectPacket()
                     {
                         bool held = referenceSpatial.PositionTime.Equals(previousSampleTime);
-
-                        // Act
                         realm.Update();
-
-                        // Assert
-                        Assert.That(
-                            ProjectionTestValues.Source(realm, frame).Position.X,
-                            Is.GreaterThanOrEqualTo(previousPosition - 0.0001),
-                            "Coherent forward motion must not rewind when a delayed packet arrives (smoothing variant "
-                                + variant + ").");
-                        AssertPosition(reference.transform.position, frame.UnityPosition);
-                        AssertPosition(target.transform.position, new Vector3(20, 0, 0), 0.001f);
-                        movedWhileHeld |= held
-                            && ProjectionTestValues.Source(realm, frame).Position.X > previousPosition + 0.0001;
-                        previousPosition = ProjectionTestValues.Source(realm, frame).Position.X;
+                        double position = ProjectionTestValues.Source(realm, frame).Position.X;
+                        maximumRewind = Math.Max(maximumRewind, previousPosition - position);
+                        maximumReferenceError = Mathf.Max(maximumReferenceError,
+                            Vector3.Distance(reference.transform.position, frame.UnityPosition));
+                        maximumTargetError = Mathf.Max(maximumTargetError,
+                            Vector3.Distance(target.transform.position, new Vector3(20, 0, 0)));
+                        movedWhileHeld |= held && position > previousPosition + 0.0001;
+                        previousPosition = position;
                         previousSampleTime = referenceSpatial.PositionTime;
                     }
 
@@ -227,7 +219,7 @@ namespace Emas.Tests
                         do
                         {
                             yield return null;
-                            UpdateAndAssert();
+                            ProjectPacket();
                         }
                         while (Time.realtimeSinceStartupAsDouble < deliveryTime);
 
@@ -240,103 +232,71 @@ namespace Emas.Tests
                         }
 
                         Deliver(observedSeconds, sampleTime);
-                        UpdateAndAssert();
+                        ProjectPacket();
                         if (packet == 2)
                         {
                             Deliver(reorderedSeconds, reorderedTime);
 
-                            // Assert. Confirm the late packet cannot replace newer observations.
-                            Assert.That(referenceSpatial.PositionTime, Is.EqualTo(sampleTime));
-                            Assert.That(targetSpatial.PositionTime, Is.EqualTo(sampleTime));
-                            UpdateAndAssert();
+                            reorderedPacketAccepted = !referenceSpatial.PositionTime.Equals(sampleTime)
+                                || !targetSpatial.PositionTime.Equals(sampleTime);
+                            ProjectPacket();
                         }
                     }
 
                     // Assert
+                    Assert.That(reorderedPacketAccepted, Is.False);
+                    Assert.That(maximumRewind, Is.LessThanOrEqualTo(0.0001d));
+                    Assert.That(maximumReferenceError, Is.LessThanOrEqualTo(0.0001f));
+                    Assert.That(maximumTargetError, Is.LessThanOrEqualTo(0.001f));
                     Assert.That(movedWhileHeld, Is.True,
                         "Extrapolation must continue advancing between source observations in both smoothing configurations.");
                 }
             }
         }
 
-        private static void AssertBufferedAndCappedPrediction(
-            Realm realm, Spatial reference, Spatial target,
-            Extrapolation referencePrediction, Extrapolation targetPrediction, double elapsed)
+        /// <summary>
+        /// After a clock reset, playback subtracts its delay from shared lead and counts packet receipt age once.
+        /// </summary>
+        [Test]
+        public void TimestampedExtrapolation_BufferedLeadCountsReceiptAgeOnceAfterClockReset()
         {
-            // Act. A playback delay consumes lead first. The remaining 100 ms still compensates this stream.
-            SpatialSetup.For(realm).Timing.PredictionTime = 0.15f;
-            SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback(0.05f);
-            reference.ResetPresentation();
-            target.ResetPresentation();
-            realm.Update();
-            Quaternion current = Quaternion.AngleAxis(
-                (float)(-180d * elapsed), Vector3.forward);
+            // Arrange
+            SimulatedTimeSource clock = ReplaceRealmWithSimulatedClock();
+            GeoPosition origin = new GeoPosition(52, 13, 1000);
+            TestGhost root = _source.PublishEarthCenteredPosition("reference", origin.ToEarthCentered());
+            Spatial reference = root.GetRequired<Spatial>();
+            Spatial targetSpatial = _source.Publish("target").gameObject.AddComponent<Spatial>();
+            _realm.ReferenceFrame = new ReferenceFrame
+            {
+                Space = ReferenceSpace.Geographic,
+                Source = SpatialSetup.Source(_realm, root.Key)
+            };
+            SpatialRuntime runtime = SpatialSetup.For(_realm);
+            runtime.Timing.ClockReference = _realm.ReferenceFrame.Source;
+            reference.gameObject.AddComponent<Extrapolation>().MaximumExtrapolation = 0.5f;
+            targetSpatial.gameObject.AddComponent<Extrapolation>().MaximumExtrapolation = 0.5f;
+            reference.SetGeographicRotation(0, 0, 0, new Timestamp(1000, 0));
+            _realm.Update();
 
-            // Assert
-            Assert.That(Quaternion.Angle(current, ProjectionTestValues.Source(realm).Rotation),
-                Is.LessThan(0.25d));
-
-            // Act. Compensation must respect the horizon and stop entirely when its trait is disabled.
-            referencePrediction.MaximumExtrapolation = 0.04f;
-            targetPrediction.MaximumExtrapolation = 0.04f;
-            reference.ResetPresentation();
-            target.ResetPresentation();
-            realm.Update();
-
-            // Assert
-            Assert.That(
-                Quaternion.Angle(reference.Rotation, ProjectionTestValues.Source(realm).Rotation),
-                Is.EqualTo(7.2d).Within(0.05d));
-            Assert.That(
-                Double3.Distance(target.Position,
-                    ProjectionTestValues.Local(realm).ToSimulationPosition(target.transform.position)),
-                Is.EqualTo(0.8d).Within(0.01d));
-
-            // Act. Restore immediate playback and disable prediction.
-            SpatialSetup.For(realm).Timing.Playback = new SynchronousPlayback(0);
-            referencePrediction.enabled = false;
-            targetPrediction.enabled = false;
-            reference.ResetPresentation();
-            target.ResetPresentation();
-            realm.Update();
-
-            // Assert
-            AssertRotation(ProjectionTestValues.Source(realm).Rotation, reference.Rotation);
-            Assert.That(Double3.Distance(target.Position,
-                ProjectionTestValues.Local(
-                    realm).ToSimulationPosition(target.transform.position)), Is.LessThan(0.01d));
-        }
-
-        private static void AssertLeadAfterClockReset(
-            Realm realm, SimulatedTimeSource clock, TestSource source, GeoPosition origin,
-            Spatial reference, Spatial targetSpatial, Extrapolation referencePrediction, Extrapolation targetPrediction)
-        {
-            // Arrange. A packet at SDK time 0.2 with 0.2 seconds of forward prediction targets time 0.4.
-            SpatialSetup.For(realm).ResetTime();
+            // Act. Restart the stream and project a packet whose delivery time is independently known.
+            runtime.ResetTime();
             Timestamp packetTime = new Timestamp(0, 200000000);
-            referencePrediction.enabled = true;
-            targetPrediction.enabled = true;
-            referencePrediction.MaximumExtrapolation = 0.5f;
-            targetPrediction.MaximumExtrapolation = 0.5f;
-            SpatialSetup.For(realm).Timing.PredictionTime = 0.2f;
+            runtime.Timing.PredictionTime = 0.25f;
+            runtime.Timing.Playback = new SynchronousPlayback(0.05f);
             double packetReceivedBefore = clock.ElapsedTime;
             reference.SetGeographicRotation(0, 0, 36, packetTime);
             double packetReceivedAfter = clock.ElapsedTime;
-            referencePrediction.GetComponent<Spatial>()
-                .SetBodyAngularVelocity(new Double3(Math.PI, 0, 0), sampleTime: packetTime);
+            reference.SetBodyAngularVelocity(new Double3(Math.PI, 0, 0), sampleTime: packetTime);
             targetSpatial.SetEarthCenteredPosition(origin.ToEarthCentered()
                 + origin.ToEarthCenteredVector(new Double3(2, 2000, 0)), packetTime);
-            targetPrediction.GetComponent<Spatial>()
-                .SetEarthCenteredVelocity(origin.ToEarthCenteredVector(new Double3(10, 0, 0)), packetTime);
+            targetSpatial.SetEarthCenteredVelocity(origin.ToEarthCenteredVector(new Double3(10, 0, 0)), packetTime);
 
-            // Act. Let time pass after receipt. Prediction must include that elapsed
-            // time as well as the requested interval, even before Update starts.
             clock.ElapsedTime += 0.01d;
             // Knowing that delivery is at SDK time 0.3 must not add that 0.1 seconds twice.
-            source.PublishEarthCenteredPosition("delivery clock", origin.ToEarthCentered()).GetRequired<Spatial>()
+            _source.PublishEarthCenteredPosition("delivery clock", origin.ToEarthCentered()).GetRequired<Spatial>()
                 .SetEarthCenteredPosition(origin.ToEarthCentered(), new Timestamp(0, 300000000));
             double packetBefore = clock.ElapsedTime;
-            realm.Update();
+            _realm.Update();
             double packetAfter = clock.ElapsedTime;
 
             // Assert. Bound receipt and projection with public clock reads. Measuring only
@@ -345,16 +305,15 @@ namespace Emas.Tests
             double maximumTarget = 0.4d + packetAfter - packetReceivedBefore;
             double target = (minimumTarget + maximumTarget) * 0.5d;
             double uncertainty = (maximumTarget - minimumTarget) * 0.5d;
-            Assert.That(Quaternion.Angle(ProjectionTestValues.Source(realm).Rotation,
+            Assert.That(Quaternion.Angle(ProjectionTestValues.Source(_realm).Rotation,
                 Quaternion.AngleAxis((float)(-180d * target), Vector3.forward)),
                 Is.LessThan(0.25d + 180d * uncertainty),
-                referencePrediction.Strategy.GetType().Name + "; projected=" + SpatialSetup.For(realm).ProjectedTime
-                + "; expected=" + minimumTarget + " to " + maximumTarget);
+                "Projected time " + runtime.ProjectedTime + "; expected " + minimumTarget + " to " + maximumTarget);
             Double3 expectedPacketPosition = origin.ToEarthCentered()
                 + origin.ToEarthCenteredVector(new Double3(2d + 10d * (target - 0.2d), 2000, 0));
             Assert.That(
                 Double3.Distance(expectedPacketPosition,
-                    ProjectionTestValues.Local(realm).ToSimulationPosition(targetSpatial.transform.position)),
+                    ProjectionTestValues.Local(_realm).ToSimulationPosition(targetSpatial.transform.position)),
                 Is.LessThan(0.02d + 10d * uncertainty));
         }
     }

@@ -10,9 +10,9 @@ namespace Emas.Tests
     {
         /// <summary>Earth-centered axes and ellipsoidal height agree with equatorial and polar WGS84 landmarks.</summary>
         [Test]
-        public void EarthCenteredConversion_MapsKnownLocationsAndRecoversGlobalPositions()
+        public void EarthCenteredConversion_MapsKnownLandmarks()
         {
-            // Arrange. Use landmarks with known coordinates before testing round trips.
+            // Arrange. Use landmarks with known WGS84 coordinates.
             GeoPosition greenwich = new GeoPosition(0, 0, 10);
             GeoPosition equatorEast = new GeoPosition(0, 90, 0);
             GeoPosition northPole = new GeoPosition(90, 0, 0);
@@ -31,21 +31,27 @@ namespace Emas.Tests
             Assert.That(pole.LatitudeDegrees, Is.EqualTo(-90));
             Assert.That(pole.LongitudeDegrees, Is.Zero);
             Assert.That(pole.HeightMeters, Is.EqualTo(10).Within(1e-8));
+        }
 
-            // Act and assert. Round trips preserve coordinates near the poles, date line, and at high altitude.
-            foreach (GeoPosition position in new[]
-            {
-                new GeoPosition(52.520008, 13.404954, 40.125),
-                new GeoPosition(-33.9, -179.9999, -400),
-                new GeoPosition(89.99999, 179.9999, 12000),
-                new GeoPosition(0, -180, 35786000)
-            })
-            {
-                GeoPosition recovered = GeoPosition.FromEarthCentered(position.ToEarthCentered());
-                Assert.That(recovered.LatitudeDegrees, Is.EqualTo(position.LatitudeDegrees).Within(1e-10));
-                Assert.That(recovered.LongitudeDegrees, Is.EqualTo(position.LongitudeDegrees).Within(1e-10));
-                Assert.That(recovered.HeightMeters, Is.EqualTo(position.HeightMeters).Within(1e-7));
-            }
+        /// <summary>Earth-centered conversion round-trips WGS84 positions at representative geographic extremes.</summary>
+        /// <param name="latitude">The source latitude in degrees.</param>
+        /// <param name="longitude">The source longitude in degrees.</param>
+        /// <param name="height">The source height in metres.</param>
+        [TestCase(-33.9, -179.9999, -400)]
+        [TestCase(89.99999, 179.9999, 12000)]
+        [TestCase(0, -180, 35786000)]
+        public void EarthCenteredConversion_RoundTripsGlobalPositions(double latitude, double longitude, double height)
+        {
+            // Arrange
+            GeoPosition position = new GeoPosition(latitude, longitude, height);
+
+            // Act
+            GeoPosition recovered = GeoPosition.FromEarthCentered(position.ToEarthCentered());
+
+            // Assert
+            Assert.That(recovered.LatitudeDegrees, Is.EqualTo(latitude).Within(1e-10));
+            Assert.That(recovered.LongitudeDegrees, Is.EqualTo(longitude).Within(1e-10));
+            Assert.That(recovered.HeightMeters, Is.EqualTo(height).Within(1e-7));
         }
 
         /// <summary>
@@ -77,34 +83,53 @@ namespace Emas.Tests
             Assert.That(Double3.Distance(rotated, default(Double3)),
                 Is.EqualTo(Double3.Distance(enu, default(Double3))).Within(1e-12));
             Assert.That(rotatedAtAltitude, Is.EqualTo(rotated));
+        }
 
-            // Act and assert. Invalid origins and unrepresentable vectors fail during conversion.
+        /// <summary>Vector conversion rejects malformed origins and results that cannot be represented.</summary>
+        [Test]
+        public void EarthCenteredVectors_RejectInvalidConversionInputs()
+        {
+            // Arrange. Deserialization can bypass the validating constructor.
             GeoPosition invalid = JsonUtility.FromJson<GeoPosition>("{\"_latitudeDegrees\":100}");
-            Assert.Throws<ArgumentOutOfRangeException>(() => invalid.ToEarthCenteredVector(enu));
             Double3 extreme = new Double3(double.MaxValue, double.MaxValue, double.MaxValue);
+
+            // Act and assert
+            Assert.Throws<ArgumentOutOfRangeException>(() => invalid.ToEarthCenteredVector(new Double3(1, 2, 3)));
             Assert.Throws<ArgumentOutOfRangeException>(() => new GeoPosition(0, 45, 0).ToEarthCenteredVector(extreme));
         }
 
         /// <summary>
-        /// Serialized geographic values retain their units and format independently of the application's culture.
+        /// Serialized geographic values retain their physical location.
         /// </summary>
         [Test]
         public void Serialization_RetainsGeographicCoordinates()
         {
             // Arrange
             GeoPosition source = new GeoPosition(52.5, 13.25, 40.125);
-            CultureInfo previous = CultureInfo.CurrentCulture;
 
             // Act
             GeoPosition copy = JsonUtility.FromJson<GeoPosition>(JsonUtility.ToJson(source));
 
             // Assert. Serialization retains the physical location.
             Assert.That(Double3.Distance(source.ToEarthCentered(), copy.ToEarthCentered()), Is.LessThan(1e-9));
+        }
+
+        /// <summary>The formatted pose keeps invariant decimal separators in a comma-decimal culture.</summary>
+        [Test]
+        public void Formatting_UsesInvariantGeographicUnits()
+        {
+            // Arrange
+            GeoPosition pose = new GeoPosition(52.5, 13.25, 40.125);
+            CultureInfo previous = CultureInfo.CurrentCulture;
             try
             {
-                // Act and assert. Decimal separators stay invariant under a culture that uses commas.
                 CultureInfo.CurrentCulture = new CultureInfo("de-DE");
-                Assert.That(copy.ToString(), Is.EqualTo("(52.5 deg, 13.25 deg, 40.125 m)"));
+
+                // Act
+                string text = pose.ToString();
+
+                // Assert
+                Assert.That(text, Is.EqualTo("(52.5 deg, 13.25 deg, 40.125 m)"));
             }
             finally
             {

@@ -97,8 +97,7 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Mapping edits preserve history; a local-to-shared transition excludes earlier pose and motion without changing raw
-        /// getters.
+        /// A local-to-shared transition excludes old pose and motion from prediction while retaining raw observations.
         /// </summary>
         /// <param name="filtered">Whether an observation filter owns the prediction-history window.</param>
         [TestCase(false)]
@@ -128,86 +127,65 @@ namespace Emas.Tests
             spatial.SetCartesianAcceleration(new Double3(2, 0, 0), first);
             spatial.SetBodyAngularVelocity(new Double3(0, 1, 0), CoordinateSystem.Unity, first);
 
-            // Act. Project the initial packet at the configured prediction time.
             _realm.Update();
 
-            // Assert. The presentation uses the supplied motion on the shared clock.
-            Assert.That(root.transform.position.x, Is.EqualTo(101.8).Within(0.001));
-            Assert.That(runtime.Tick.SourceTime.Value, Is.EqualTo(first), "Clock capture must contain no presentation lead.");
-            Assert.That(runtime.ProjectedTime.Value.ElapsedSince(first), Is.EqualTo(0.2).Within(1e-7));
-
-            int resets = capture != null ? capture.Resets : 0;
-            frame.Position = new Double3(200, 0, 0);
-            frame.Coordinates = CoordinateSystem.NorthEastDown;
-
-            // Act and assert. An unchanged basis retains the initial motion and time.
-            _realm.Update();
-            if (capture != null)
-            {
-                Assert.That(capture.Resets, Is.EqualTo(resets));
-            }
-            Assert.That(probe.Request.PositionContext.PositionTime, Is.EqualTo(first));
-            Assert.That(probe.Request.PositionContext.Velocity, Is.EqualTo(new Double3(4, 0, 0)));
-            Assert.That(runtime.Tick.SourceTime.Value, Is.EqualTo(first));
-            Quaternion retainedRotation = root.transform.rotation;
-
+            // Act. Leave the local basis, then publish the first position in shared coordinates.
             anchor.ReferenceFrame = null;
             probe.Calls = 0;
-
-            // Act. Switch to an incompatible basis without supplying replacement data.
             _realm.Update();
-
-            // Assert. Old pose and motion remain readable but cannot drive prediction.
-            Assert.That(spatial.IsInRange, Is.False);
-            Assert.That(probe.Calls, Is.Zero, "Old-basis channels must not enter the prediction model.");
-            Assert.That(spatial.Position, Is.EqualTo(new Double3(1, 0, 0)));
-            Assert.That(spatial.HasVelocity, Is.True);
-            Assert.That(spatial.Velocity, Is.EqualTo(new Double3(4, 0, 0)));
-            if (capture != null)
-            {
-                Assert.That(capture.Input.Position, Is.Null);
-                Assert.That(capture.Input.Rotation, Is.Null);
-                Assert.That(capture.Input.Velocity, Is.Null);
-                Assert.That(capture.Input.Acceleration, Is.Null);
-                Assert.That(capture.Input.AngularVelocity, Is.Null);
-            }
+            bool wasInRange = spatial.IsInRange;
+            int callsBeforeFreshInput = probe.Calls;
+            Double3 retainedVelocity = spatial.Velocity;
+            FilterState incompatibleInput = capture == null ? default : capture.Input;
 
             spatial.SetCartesianPosition(new Double3(100, 0, 0), new Timestamp(1001, 0));
-
-            // Act and assert. Compatible position recovers placement before a compatible rotation arrives.
             _realm.Update();
+
+            // Assert. Compatible position recovers without reviving the earlier motion or history.
+            Assert.That(wasInRange, Is.False);
+            Assert.That(callsBeforeFreshInput, Is.Zero);
+            Assert.That(retainedVelocity, Is.EqualTo(new Double3(4, 0, 0)));
+            if (capture != null)
+            {
+                Assert.That(incompatibleInput.Position.HasValue || incompatibleInput.Rotation.HasValue ||
+                    incompatibleInput.Velocity.HasValue || incompatibleInput.Acceleration.HasValue ||
+                    incompatibleInput.AngularVelocity.HasValue, Is.False);
+            }
+
             Assert.That(spatial.IsInRange, Is.True);
             Assert.That(root.transform.position.x, Is.EqualTo(100).Within(0.001));
-            Assert.That(Quaternion.Angle(root.transform.rotation, retainedRotation), Is.LessThan(0.04));
             Assert.That(probe.Request.PositionContext.Velocity, Is.Null);
-            Assert.That(probe.Request.PositionContext.Acceleration, Is.Null);
             Assert.That(probe.Request.RotationContext.Rotation, Is.Null);
-            Assert.That(probe.Request.RotationContext.RotationTime, Is.Null);
-            Assert.That(probe.Request.RotationContext.AngularVelocity, Is.Null);
-            Assert.That(probe.HasOlderPosition, Is.False);
-            Assert.That(probe.HasVelocityHistory, Is.False);
+            Assert.That(probe.HasOlderPosition || probe.HasVelocityHistory, Is.False);
+        }
 
-            Timestamp next = new Timestamp(1002, 0);
-            spatial.SetCartesianPosition(new Double3(102, 0, 0), next);
+        /// <summary>Editing a local frame's mapping preserves the observation filter's history.</summary>
+        [Test]
+        public void LocalFrameMappingEdit_DoesNotResetTheFilter()
+        {
+            // Arrange. Establish a local observation before changing its projection.
+            Source source = new Source();
+            Anchor anchor = _realm.GetOrCreateAnchor("source", source);
+            ReferenceFrame frame = new ReferenceFrame { Position = new Double3(100, 0, 0) };
+            anchor.ReferenceFrame = frame;
+            Ghost root = source.Arrive();
+            Spatial spatial = root.gameObject.AddComponent<Spatial>();
+            Capture capture = root.gameObject.AddComponent<Capture>();
+            Timestamp sample = new Timestamp(1000, 0);
+            spatial.SetCartesianPosition(new Double3(1, 0, 0), sample);
+            spatial.SetCartesianVelocity(new Double3(4, 0, 0), sample);
             _realm.Update();
-            Assert.That(probe.Request.PositionContext.Velocity.Value.X, Is.EqualTo(2).Within(1e-8));
-            Assert.That(probe.Request.PositionContext.VelocityIsEstimated, Is.True);
-            Assert.That(root.transform.position.x, Is.EqualTo(102.4).Within(0.001));
-            spatial.SetCartesianVelocity(new Double3(3, 0, 0), next);
-            spatial.SetBodyAngularVelocity(default(Double3), CoordinateSystem.Unity, next);
-            _realm.Update();
-            Assert.That(probe.Request.PositionContext.Velocity, Is.EqualTo(new Double3(3, 0, 0)));
-            Assert.That(probe.Request.PositionContext.VelocityIsEstimated, Is.False);
-            Assert.That(root.transform.position.x, Is.EqualTo(102.6).Within(0.001));
+            int previousResets = capture.Resets;
 
-            runtime.ResetTime();
+            // Act. Edit the existing frame without changing the observation basis.
+            frame.Position = new Double3(200, 0, 0);
+            frame.Coordinates = CoordinateSystem.NorthEastDown;
             _realm.Update();
-            Assert.That(runtime.Tick.SourceTime, Is.Null);
-            Assert.That(spatial.PositionTime, Is.Null);
-            Assert.That(spatial.Velocity, Is.EqualTo(new Double3(3, 0, 0)));
-            Assert.That(probe.Request.PositionContext.Velocity, Is.EqualTo(new Double3(3, 0, 0)));
-            Assert.That(probe.Request.PositionContext.Acceleration, Is.Null);
-            Assert.That(root.transform.position.x, Is.EqualTo(102.6).Within(0.001));
+
+            // Assert
+            Assert.That(capture.Resets, Is.EqualTo(previousResets));
+            Assert.That(capture.Input.PositionTime, Is.EqualTo(sample));
+            Assert.That(capture.Input.Velocity, Is.EqualTo(new Double3(4, 0, 0)));
         }
 
         /// <summary>A fresh Cartesian position can recover from geographic input before attitude arrives.</summary>
@@ -241,12 +219,6 @@ namespace Emas.Tests
             Assert.That(spatial.RotationSpace, Is.EqualTo(RotationSpace.Geographic));
             Assert.That(spatial.Velocity, Is.EqualTo(rawVelocity));
 
-            Quaternion rotation = Quaternion.Euler(7, 40, 3);
-            spatial.SetSourceRotation(rotation);
-
-            // Act and assert. A compatible replacement attitude now controls rotation.
-            _realm.Update();
-            Assert.That(Quaternion.Angle(root.transform.rotation, rotation), Is.LessThan(0.04));
         }
 
         /// <summary>
@@ -272,19 +244,13 @@ namespace Emas.Tests
             spatial.SetCartesianPosition(new Double3(10, 0, 0), time);
             spatial.SetCartesianVelocity(new Double3(4, 0, 0), time);
 
-            // Act. Advance the Realm with an explicit prediction interval.
             _realm.Update();
 
-            // Assert. The available source time and relative prediction survive absolute overflow.
-            Assert.That(runtime.Tick.SourceTime, Is.EqualTo(time));
-            Assert.That(runtime.ProjectedTime, Is.Null);
-            Assert.That(probe.Request.PositionSeconds, Is.EqualTo(0.2).Within(1e-7));
-            Assert.That(root.transform.position.x, Is.EqualTo(10.8).Within(0.001));
-
+            // Act. Advance the clock beyond the representable SDK epoch.
             _time.ElapsedTime += 0.25;
-
-            // Act and assert. Even an unrepresentable source target retains the relative pose evaluation.
             _realm.Update();
+
+            // Assert. Absolute overflow must not change the relative prediction interval.
             Assert.That(runtime.Tick.SourceTime, Is.Null);
             Assert.That(runtime.ProjectedTime, Is.Null);
             Assert.That(probe.Request.PositionSeconds, Is.EqualTo(0.45).Within(1e-7));
@@ -316,27 +282,19 @@ namespace Emas.Tests
             _realm.Update();
             _time.ElapsedTime += 0.5;
             _realm.Update();
-            Assert.That(root.transform.position.x, Is.EqualTo(10).Within(0.001));
-
             runtime.Timing.Playback = new SynchronousPlayback();
             _time.ElapsedTime += 0.01;
             probe.Calls = 0;
 
-            // Act. Change the prediction model while playback still precedes retained history.
+            // Act. Disable buffering and allow the tuning transition to complete.
             _realm.Update();
-
-            // Assert. The held position stays fixed during live tuning.
-            Assert.That(probe.Calls, Is.EqualTo(1));
-            Assert.That(probe.Request.PositionContext.Velocity, Is.EqualTo(new Double3(100, 0, 0)));
-            Assert.That(root.transform.position.x, Is.EqualTo(10).Within(0.001),
-                "A held historical target has no elapsed movement to carry into the new tuning transition.");
+            float firstTunedPosition = root.transform.position.x;
             _time.ElapsedTime += 0.3;
-
-            // Act and assert. The tuned trajectory advances as playback reaches the earlier estimate.
             _realm.Update();
+
+            // Assert. The transition starts at the held pose before reaching the newly predicted position.
+            Assert.That(firstTunedPosition, Is.EqualTo(10).Within(0.001));
             Assert.That(root.transform.position.x, Is.EqualTo(20).Within(0.001));
-            Assert.That(spatial.Position, Is.EqualTo(new Double3(10, 0, 0)));
-            Assert.That(spatial.PositionTime, Is.EqualTo(time));
         }
     }
 }

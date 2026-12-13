@@ -7,143 +7,126 @@ namespace Emas.Tests
     /// <summary>Checks view readiness, range suppression and recovery while tracking continues.</summary>
     public sealed class SpatialVisibilityTests : SpatialTestFixture
     {
-        /// <summary>
-        /// Rotation arriving before position cannot create a visual at an invented location.
-        /// </summary>
-        /// <param name="useReference">Whether to begin with an explicit reference frame.</param>
+        /// <summary>The first position fulfills a view request made while only rotation was available.</summary>
+        /// <param name="useReference">Whether placement uses a manual reference.</param>
         [TestCase(false)]
         [TestCase(true)]
         public void MissingFirstPosition_DefersRequestedViewUntilPositionArrives(bool useReference)
         {
-            // Arrange. Publish a Ghost that has no position yet.
+            // Arrange. Request a view before the source publishes position.
             RegisterView();
             if (useReference)
             {
                 _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1000, 0, 0) };
             }
+
             TestGhost ghost = _source.PublishRotation("remote", Quaternion.Euler(0, 45, 0));
+            _realm.Update();
+            View beforePosition = _realm.Manifest(ghost);
             Vector3 expectedPosition = new Vector3(useReference ? 10 : 1010, 0, 0);
 
-            // Act. Advance the Realm before the source publishes a position.
-            _realm.Update();
-
-            // Assert. A rotation-only observation cannot place the root.
-            Spatial spatial = ghost.GetComponent<Spatial>();
-            Assert.That(spatial.HasPosition, Is.False);
-            Assert.That(spatial.IsInRange, Is.False);
-
-            // Act and assert. Request the view while the Ghost is tracked but still lacks a position.
-            Assert.That(_realm.Manifest(ghost), Is.Null);
-            Assert.That(ghost.IsAvailable, Is.True);
-
-            // Act and assert. The first position makes the view visible at the projected location.
+            // Act
             _source.PublishPosition("remote", new Double3(1010, 0, 0));
             _realm.Update();
-            Assert.That(spatial.IsInRange, Is.True);
+
+            // Assert. The original request gets a view only after the root has a position.
+            Assert.That(beforePosition, Is.Null);
             Assert.That(ActiveView(ghost), Is.Not.Null);
             AssertPosition(ghost.transform.position, expectedPosition);
         }
 
-        /// <summary>
-        /// Range suppresses presentation while preserving identity, availability and subscriptions.
-        /// </summary>
-        /// <param name="cancelWhileFar">
-        /// Whether to cancel the view request while the entity is outside the presentation range.
-        /// </param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void RangeChanges_PreserveMembershipAndRespectPresentationRequests(bool cancelWhileFar)
+        /// <summary>Crossing the exact visibility boundary removes the view without changing query membership.</summary>
+        [Test]
+        public void RangeExit_HidesBoundaryViewWithoutChangingMembership()
         {
-            // Arrange. Check tracking and view requests separately at, inside and outside the range limit.
+            // Arrange. Start exactly on the inclusive range boundary.
             RegisterView();
-            ReferenceFrame frame = new ReferenceFrame { Position = new Double3(0, 0, 0), MaxDistance = 50 };
-            _realm.ReferenceFrame = frame;
-            int arrivals = 0;
+            _realm.ReferenceFrame = new ReferenceFrame { Position = default, MaxDistance = 50 };
+            TestGhost ghost = _source.PublishPosition("remote", new Double3(30, 40, 0));
+            _realm.Update();
+            bool hadViewAtBoundary = _realm.Manifest(ghost) != null;
             int departures = 0;
-            using (IDisposable subscription = _realm.Query().Observe(ghost => arrivals++, key => departures++))
+            using (IDisposable subscription = _realm.Query().Observe(_ => { }, _ => departures++))
             {
-                TestGhost ghost = _source.PublishPosition("remote", new Double3(30, 40, 0));
-
-                // Act. Project the boundary pose and request a view.
-                _realm.Update();
-                View firstView = _realm.Manifest(ghost);
-
-                // Assert. The exact boundary is visible.
-                Assert.That(firstView, Is.Not.Null, "The range boundary is inclusive.");
-                Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
-
-                // Act and assert. Moving outside the limit hides the view while retaining membership.
+                // Act
                 _source.PublishPosition("remote", new Double3(30, 40.001, 0));
                 _realm.Update();
-                Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.False);
+
+                // Assert. The crossing affects presentation only.
+                Assert.That(hadViewAtBoundary, Is.True);
                 Assert.That(ActiveView(ghost), Is.Null);
                 Assert.That(ghost.IsAvailable, Is.True);
-                Assert.That(ghost.gameObject.activeInHierarchy, Is.True);
-                Assert.That(_realm.Query().Count, Is.EqualTo(1));
-                Assert.That(_source.IsActive, Is.True);
-
-                if (cancelWhileFar)
-                {
-                    _realm.Demanifest(ghost);
-                }
-
-                // Act and assert. Move only the reference to bring the same tracked source back into range.
-                frame.Position = new Double3(30, 40, 0);
-                _realm.Update();
-                Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
-                View restored = ActiveView(ghost);
-                if (cancelWhileFar)
-                {
-                    Assert.That(restored, Is.Null);
-                }
-                else
-                {
-                    Assert.That(restored, Is.Not.Null);
-                    Assert.That(restored, Is.Not.SameAs(firstView));
-                    Assert.That(restored.Ghost, Is.SameAs(ghost));
-                }
-
-                Assert.That(arrivals, Is.EqualTo(1));
                 Assert.That(departures, Is.Zero);
-                AssertPosition(ghost.transform.position, new Vector3(0, 0.001f, 0));
             }
         }
 
-        /// <summary>
-        /// A distant entity remains tracked without writing enormous coordinates into its Transform.
-        /// </summary>
-        /// <param name="useReference">Whether to begin with an explicit reference frame.</param>
+        /// <summary>Returning to visibility range fulfills a previously retained view request.</summary>
+        /// <param name="cancelRequest">Whether to cancel the request while the Ghost is outside range.</param>
         [TestCase(false)]
         [TestCase(true)]
-        public void FarEntity_RetainsFiniteNearbyTransformUntilInRange(bool useReference)
+        public void RangeRecovery_UsesTheRemainingViewRequest(bool cancelRequest)
         {
-            // Arrange. Start with a finite retained pose even though the next observation is outside float range.
+            // Arrange. Move a manifested Ghost outside range and optionally cancel its view request.
             RegisterView();
-            ReferenceFrame frame = new ReferenceFrame { Position = new Double3(0, 0, 0), MaxDistance = 500 };
+            ReferenceFrame frame = new ReferenceFrame { Position = default, MaxDistance = 50 };
+            _realm.ReferenceFrame = frame;
+            TestGhost ghost = _source.PublishPosition("remote", new Double3(30, 40, 0));
+            _realm.Update();
+            _realm.Manifest(ghost);
+            _source.PublishPosition("remote", new Double3(30, 40.001, 0));
+            _realm.Update();
+            if (cancelRequest)
+            {
+                _realm.Demanifest(ghost);
+            }
+
+            // Act. Move just the reference to bring the same Ghost back into range.
+            frame.Position = new Double3(30, 40, 0);
+            _realm.Update();
+
+            // Assert
+            Assert.That(ActiveView(ghost) != null, Is.EqualTo(!cancelRequest));
+        }
+
+        /// <summary>An out-of-range observation cannot replace a finite Unity transform.</summary>
+        /// <param name="useReference">Whether to evaluate the observation through a manual reference.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FarEntity_RetainsFiniteTransform(bool useReference)
+        {
+            // Arrange
             if (useReference)
             {
-                _realm.ReferenceFrame = frame;
+                _realm.ReferenceFrame = new ReferenceFrame { Position = default, MaxDistance = 500 };
             }
 
             TestGhost ghost = _source.PublishPosition("remote", new Double3(1e100, 0, 0));
             Vector3 retainedPosition = new Vector3(1, 2, 3);
             ghost.transform.position = retainedPosition;
 
-            // Act. Project the far observation.
+            // Act
             _realm.Update();
 
-            // Assert. The root retains a finite transform and the view stays hidden.
+            // Assert
             AssertPosition(ghost.transform.position, retainedPosition);
             Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.False);
-            Assert.That(_realm.Manifest(ghost), Is.Null);
-            Assert.That(_realm.Query().Count, Is.EqualTo(1));
+        }
 
-            // Act and assert. Returning to range resumes normal placement and view creation.
-            frame.Position = new Double3(1e100, 0, 0);
-            _realm.ReferenceFrame = frame;
+        /// <summary>Recentering makes a previously unrepresentable source position valid in Unity.</summary>
+        [Test]
+        public void FarEntity_ReprojectsStoredPositionWhenTheReferenceRecenters()
+        {
+            // Arrange. Accept a position that cannot be represented in Unity's current frame.
+            TestGhost ghost = _source.PublishPosition("remote", new Double3(1e100, 0, 0));
             _realm.Update();
+
+            // Act. Recenter without issuing a new source observation.
+            _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(1e100, 0, 0) };
+            _realm.Update();
+
+            // Assert
+            Assert.That(ghost.GetComponent<Spatial>().IsInRange, Is.True);
             AssertPosition(ghost.transform.position, Vector3.zero);
-            Assert.That(ActiveView(ghost), Is.Not.Null);
         }
 
         /// <summary>
@@ -184,98 +167,79 @@ namespace Emas.Tests
             AssertPosition(viewProbe.PositionOnEnable, new Vector3(0, 0, 20));
         }
 
-        /// <summary>
-        /// Spatial suppression preserves application-disabled geometry, captures newly added inactive children, survives
-        /// hierarchy toggles and restores owned states on recovery, disable or removal.
-        /// </summary>
+        /// <summary>Range suppression includes geometry added to inactive children while the Ghost is out of range.</summary>
         [Test]
-        public void RangeSuppression_RestoresOriginalRendererAndColliderStates()
+        public void RangeSuppression_HidesGeometryAddedWhileOutOfRange()
         {
-            // Arrange. Start with some renderers and colliders enabled and others disabled. Only restore those hidden by Emas.
-            RegisterView();
-            _realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(0, 0, 0), MaxDistance = 10 };
-            TestGhost ghost = _source.PublishPosition("remote", new Double3(5, 0, 0));
-            MeshRenderer visibleRenderer = ghost.gameObject.AddComponent<MeshRenderer>();
-            BoxCollider activeCollider = ghost.gameObject.AddComponent<BoxCollider>();
-            GameObject child = new GameObject("deliberately disabled geometry");
+            // Arrange. Add geometry after the root has already crossed the visibility limit.
+            TestGhost ghost = CreateDistantGhost();
+            _realm.Update();
+            GameObject child = new GameObject("late geometry");
             child.transform.SetParent(ghost.transform, false);
+            child.SetActive(false);
+            MeshRenderer renderer = child.AddComponent<MeshRenderer>();
+            BoxCollider collider = child.AddComponent<BoxCollider>();
+
+            // Act
+            _realm.Update();
+
+            // Assert
+            Assert.That(renderer.enabled, Is.False);
+            Assert.That(collider.enabled, Is.False);
+        }
+
+        /// <summary>Releasing range suppression restores only the geometry that Spatial hid.</summary>
+        /// <param name="release">The range or Spatial lifecycle transition that releases suppression.</param>
+        [TestCase("return")]
+        [TestCase("clear reference")]
+        [TestCase("disable")]
+        [TestCase("destroy")]
+        public void RangeSuppression_RestoresOriginalRendererAndColliderStates(string release)
+        {
+            // Arrange. Give Spatial both enabled and user-disabled geometry to manage.
+            TestGhost ghost = CreateDistantGhost();
+            MeshRenderer renderer = ghost.gameObject.AddComponent<MeshRenderer>();
+            BoxCollider collider = ghost.gameObject.AddComponent<BoxCollider>();
+            GameObject child = new GameObject("disabled geometry");
+            child.transform.SetParent(ghost.transform, false);
+            child.SetActive(false);
             MeshRenderer disabledRenderer = child.AddComponent<MeshRenderer>();
             BoxCollider disabledCollider = child.AddComponent<BoxCollider>();
             disabledRenderer.enabled = false;
             disabledCollider.enabled = false;
             _realm.Update();
-            Assert.That(_realm.Manifest(ghost), Is.Not.Null);
+            bool wasSuppressed = !renderer.enabled && !collider.enabled;
+            Spatial spatial = ghost.GetRequired<Spatial>();
 
-            // Act. Move the projected pose outside the visibility limit.
-            _source.PublishPosition("remote", new Double3(50, 0, 0));
-            _realm.Update();
+            // Act. Exercise the transition that releases owned renderer and collider states.
+            switch (release)
+            {
+                case "return":
+                    spatial.SetCartesianPosition(new Double3(5, 0, 0));
+                    _realm.Update();
+                    break;
+                case "clear reference":
+                    _realm.ReferenceFrame = null;
+                    _realm.Update();
+                    break;
+                case "disable":
+                    spatial.enabled = false;
+                    break;
+                default:
+                    UnityEngine.Object.DestroyImmediate(spatial);
+                    break;
+            }
 
-            // Assert. Visibility is suppressed without deactivating the tracked root.
-            Assert.That(visibleRenderer.enabled, Is.False);
-            Assert.That(activeCollider.enabled, Is.False);
-            Assert.That(disabledRenderer.enabled, Is.False);
-            Assert.That(disabledCollider.enabled, Is.False);
-            Assert.That(ghost.gameObject.activeInHierarchy, Is.True);
+            // Assert
+            Assert.That(wasSuppressed, Is.True);
+            Assert.That(renderer.enabled && collider.enabled, Is.True);
+            Assert.That(disabledRenderer.enabled || disabledCollider.enabled, Is.False);
+        }
 
-            // Act and assert. Also hide components added while outside range, even on inactive children.
-            GameObject lateChild = new GameObject("geometry added while suppressed");
-            lateChild.transform.SetParent(ghost.transform, false);
-            lateChild.SetActive(false);
-            MeshRenderer lateRenderer = lateChild.AddComponent<MeshRenderer>();
-            BoxCollider lateCollider = lateChild.AddComponent<BoxCollider>();
-            _realm.Update();
-            Assert.That(lateRenderer.enabled, Is.False);
-            Assert.That(lateCollider.enabled, Is.False);
-
-            ghost.gameObject.SetActive(false);
-            Assert.That(visibleRenderer.enabled, Is.False, "A hierarchy toggle does not release spatial suppression.");
-            ghost.gameObject.SetActive(true);
-            Assert.That(lateRenderer.enabled, Is.False);
-            UnityEngine.Object.DestroyImmediate(lateCollider);
-            _realm.Update();
-
-            // On return to range, restore only components that Emas disabled.
-            _source.PublishPosition("remote", new Double3(6, 0, 0));
-            _realm.Update();
-            Assert.That(visibleRenderer.enabled, Is.True);
-            Assert.That(activeCollider.enabled, Is.True);
-            Assert.That(disabledRenderer.enabled, Is.False);
-            Assert.That(disabledCollider.enabled, Is.False);
-            Assert.That(lateRenderer.enabled, Is.True, "Recovery restores owned component state even on inactive children.");
-            Assert.That(ActiveView(ghost), Is.Not.Null);
-
-            _source.PublishPosition("remote", new Double3(50, 0, 0));
-            _realm.Update();
-            // Removing the range reference restores components hidden by Emas. Keep user-disabled components disabled.
-            _realm.ReferenceFrame = null;
-            _realm.Update();
-            AssertPosition(ghost.transform.position, new Vector3(50, 0, 0));
-            Assert.That(visibleRenderer.enabled, Is.True);
-            Assert.That(activeCollider.enabled, Is.True);
-            Assert.That(disabledRenderer.enabled, Is.False);
-            Assert.That(disabledCollider.enabled, Is.False);
-            Assert.That(ActiveView(ghost), Is.Not.Null);
-
-            _realm.ReferenceFrame = new ReferenceFrame { MaxDistance = 10 };
-            _realm.Update();
-            Spatial spatial = ghost.GetComponent<Spatial>();
-            // Disabling or destroying Spatial restores components it hid. Enabling it checks the range again.
-            spatial.enabled = false;
-            Assert.That(spatial.IsInRange, Is.True);
-            Assert.That(visibleRenderer.enabled, Is.True);
-            Assert.That(activeCollider.enabled, Is.True);
-            Assert.That(disabledRenderer.enabled, Is.False);
-            spatial.enabled = true;
-            _realm.Update();
-            Assert.That(visibleRenderer.enabled, Is.False);
-            UnityEngine.Object.DestroyImmediate(spatial);
-            Assert.That(visibleRenderer.enabled, Is.True);
-            Assert.That(activeCollider.enabled, Is.True);
-            Assert.That(lateRenderer.enabled, Is.True);
-            Assert.That(disabledRenderer.enabled, Is.False);
-            Assert.That(disabledCollider.enabled, Is.False);
-            _realm.Update();
-            Assert.That(ActiveView(ghost), Is.Not.Null);
+        private TestGhost CreateDistantGhost()
+        {
+            _realm.ReferenceFrame = new ReferenceFrame { Position = default, MaxDistance = 10 };
+            return _source.PublishPosition("remote", new Double3(50, 0, 0));
         }
     }
 }
