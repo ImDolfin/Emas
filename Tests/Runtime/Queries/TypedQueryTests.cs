@@ -77,10 +77,11 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Typed enumeration includes disabled root providers and excludes prepared roots and child providers.
+        /// Typed enumeration observes unique disabled root contracts, replacement, ambiguity and availability without changing
+        /// its query.
         /// </summary>
         [Test]
-        public void Resolve_SelectsAvailableRootProviders()
+        public void Resolve_ReevaluatesLiveRootContractsAndAvailability()
         {
             // Arrange
             Ghost root = _source.Publish("selected");
@@ -98,102 +99,36 @@ namespace Emas.Tests
             IEnumerable<(IGhost Ghost, IPosition Part)> resolved = query.Resolve<IPosition>();
 
             // Act
-            (IGhost Ghost, IPosition Part)[] matches = resolved.ToArray();
+            // Typed resolution includes disabled root components and excludes prepared roots and child components.
+            (IGhost Ghost, IPosition Part)[] initial = resolved.ToArray();
+            OtherPositionPart duplicate = root.gameObject.AddComponent<OtherPositionPart>();
+            LogAssert.Expect(LogType.Error, new Regex("multiple root providers.*IPosition"));
+            int ambiguousCount = resolved.Count();
+            Object.DestroyImmediate(duplicate);
+            (IGhost Ghost, IPosition Part)[] unambiguous = resolved.ToArray();
+            Object.DestroyImmediate(position);
+            int missingCount = resolved.Count();
+            PositionPart replacement = root.gameObject.AddComponent<PositionPart>();
+            (IGhost Ghost, IPosition Part)[] replaced = resolved.ToArray();
+            _source.RemoveId("selected");
 
             // Assert
-            Assert.That(matches, Is.EqualTo(new[] { ((IGhost)root, (IPosition)position) }));
+            Assert.That(initial, Is.EqualTo(new[] { ((IGhost)root, (IPosition)position) }));
+            Assert.That(ambiguousCount, Is.Zero);
+            Assert.That(unambiguous, Is.EqualTo(initial));
+            Assert.That(missingCount, Is.Zero);
+            Assert.That(replaced, Is.EqualTo(new[] { ((IGhost)root, (IPosition)replacement) }));
+            Assert.That(resolved.Count(), Is.Zero);
         }
 
-        /// <summary>A root with competing providers does not match a typed query.</summary>
+        /// <summary>Requesting an enumerator copies typed membership immediately while component data stays live.</summary>
         [Test]
-        public void Resolve_ExcludesAmbiguousProviders()
-        {
-            Ghost root = _source.Publish("selected");
-            root.gameObject.AddComponent<PositionPart>();
-            root.gameObject.AddComponent<OtherPositionPart>();
-            _realm.Update();
-            IEnumerable<(IGhost Ghost, IPosition Part)> resolved = _realm.Query().Resolve<IPosition>();
-            LogAssert.Expect(LogType.Error, new Regex("multiple root providers.*IPosition"));
-
-            int matches = resolved.Count();
-
-            Assert.That(matches, Is.Zero);
-        }
-
-        /// <summary>A typed query includes a root once removal of a competing provider makes it unique.</summary>
-        [Test]
-        public void Resolve_RecoversWhenProviderBecomesUnique()
-        {
-            Ghost root = _source.Publish("selected");
-            PositionPart position = root.gameObject.AddComponent<PositionPart>();
-            OtherPositionPart duplicate = root.gameObject.AddComponent<OtherPositionPart>();
-            _realm.Update();
-            IEnumerable<(IGhost Ghost, IPosition Part)> resolved = _realm.Query().Resolve<IPosition>();
-            LogAssert.Expect(LogType.Error, new Regex("multiple root providers.*IPosition"));
-            resolved.ToArray();
-
-            Object.DestroyImmediate(duplicate);
-            (IGhost Ghost, IPosition Part)[] matches = resolved.ToArray();
-
-            Assert.That(matches, Is.EqualTo(new[] { ((IGhost)root, (IPosition)position) }));
-        }
-
-        /// <summary>A live typed query drops a root after its provider is destroyed.</summary>
-        [Test]
-        public void Resolve_ExcludesRootWithoutProvider()
-        {
-            Ghost root = _source.Publish("selected");
-            PositionPart position = root.gameObject.AddComponent<PositionPart>();
-            _realm.Update();
-            IEnumerable<(IGhost Ghost, IPosition Part)> resolved = _realm.Query().Resolve<IPosition>();
-            resolved.ToArray();
-
-            Object.DestroyImmediate(position);
-            int matches = resolved.Count();
-
-            Assert.That(matches, Is.Zero);
-        }
-
-        /// <summary>A live typed query resolves an added replacement provider.</summary>
-        [Test]
-        public void Resolve_UsesReplacementProvider()
-        {
-            Ghost root = _source.Publish("selected");
-            PositionPart position = root.gameObject.AddComponent<PositionPart>();
-            _realm.Update();
-            IEnumerable<(IGhost Ghost, IPosition Part)> resolved = _realm.Query().Resolve<IPosition>();
-            resolved.ToArray();
-            Object.DestroyImmediate(position);
-
-            PositionPart replacement = root.gameObject.AddComponent<PositionPart>();
-            (IGhost Ghost, IPosition Part)[] matches = resolved.ToArray();
-
-            Assert.That(matches, Is.EqualTo(new[] { ((IGhost)root, (IPosition)replacement) }));
-        }
-
-        /// <summary>A live typed query excludes an entity immediately after removal.</summary>
-        [Test]
-        public void Resolve_ExcludesRemovedGhost()
-        {
-            Ghost root = _source.Publish("selected");
-            root.gameObject.AddComponent<PositionPart>();
-            _realm.Update();
-            IEnumerable<(IGhost Ghost, IPosition Part)> resolved = _realm.Query().Resolve<IPosition>();
-            resolved.ToArray();
-
-            _source.RemoveId("selected");
-            int matches = resolved.Count();
-
-            Assert.That(matches, Is.Zero);
-        }
-
-        /// <summary>Requesting an enumerator copies typed membership immediately.</summary>
-        [Test]
-        public void Resolve_CapturesEnumerationMembership()
+        public void Resolve_CapturesEnumerationMembershipWithLiveComponentData()
         {
             // Arrange
             Ghost first = _source.Publish("first");
             PositionPart firstPosition = first.gameObject.AddComponent<PositionPart>();
+            firstPosition.Position = 1;
             _realm.Update();
             IEnumerable<(IGhost Ghost, IPosition Part)> resolved = _realm.Query().OfKind(TestKind).Resolve<IPosition>();
 
@@ -201,38 +136,24 @@ namespace Emas.Tests
             using (IEnumerator<(IGhost Ghost, IPosition Part)> captured = resolved.GetEnumerator())
             {
                 // Add a competing provider after capturing the enumerator to check which component it returns.
-                first.gameObject.AddComponent<OtherPositionPart>();
+                OtherPositionPart duplicate = first.gameObject.AddComponent<OtherPositionPart>();
+                firstPosition.Position = 42;
                 Ghost second = _source.Publish("second");
                 second.gameObject.AddComponent<PositionPart>();
                 _realm.Update();
 
-                var matches = new List<(IGhost Ghost, IPosition Part)>();
-                while (captured.MoveNext())
-                {
-                    matches.Add(captured.Current);
-                }
+                bool hasMatch = captured.MoveNext();
+                (IGhost Ghost, IPosition Part) match = captured.Current;
+                bool hasMoreMatches = captured.MoveNext();
+                Object.DestroyImmediate(duplicate);
 
                 // Assert
-                Assert.That(matches, Is.EqualTo(new[] { ((IGhost)first, (IPosition)firstPosition) }));
-            }
-        }
-
-        /// <summary>A captured typed enumerator returns the provider with its current component data.</summary>
-        [Test]
-        public void Resolve_CapturedProviderKeepsLiveComponentData()
-        {
-            Ghost first = _source.Publish("first");
-            PositionPart position = first.gameObject.AddComponent<PositionPart>();
-            position.Position = 1;
-            _realm.Update();
-            IEnumerable<(IGhost Ghost, IPosition Part)> resolved = _realm.Query().Resolve<IPosition>();
-
-            using (IEnumerator<(IGhost Ghost, IPosition Part)> captured = resolved.GetEnumerator())
-            {
-                position.Position = 42;
-                int? value = captured.MoveNext() ? captured.Current.Part.Position : (int?)null;
-
-                Assert.That(value, Is.EqualTo(42));
+                Assert.That(hasMatch, Is.True);
+                Assert.That(match.Ghost, Is.SameAs(first));
+                Assert.That(match.Part, Is.SameAs(firstPosition));
+                Assert.That(match.Part.Position, Is.EqualTo(42));
+                Assert.That(hasMoreMatches, Is.False);
+                Assert.That(resolved.Select(candidate => candidate.Ghost), Is.EquivalentTo(new IGhost[] { first, second }));
             }
         }
     }

@@ -110,7 +110,7 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Metadata and component changes report one departure and a fresh entry when the ghost matches again.
+        /// Changing a variant reports departure and restoring it reports a fresh entry.
         /// </summary>
         [Test]
         public void Observe_ReportsVariantMembershipChanges()
@@ -118,7 +118,7 @@ namespace Emas.Tests
             // Arrange
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             Variant red = new Variant("red");
-            TestGhost root = _source.Publish("one", red, "selected");
+            TestGhost root = _source.Publish("one", red);
             root.gameObject.AddComponent<Spatial>();
             _realm.Update();
             Query query = _realm.Query().WithVariant(red).With<Spatial>();
@@ -126,10 +126,10 @@ namespace Emas.Tests
             query.Observe(ghost => events.Add("enter"), key => events.Add("leave"));
 
             // Act. Make the same root stop matching the filter, then match it again.
-            _source.Publish("one", new Variant("blue"), "other");
+            _source.Publish("one", new Variant("blue"));
             _realm.Update();
             _realm.Update();
-            _source.Publish("one", red, "selected");
+            _source.Publish("one", red);
             _realm.Update();
 
             // Assert
@@ -140,6 +140,7 @@ namespace Emas.Tests
         [Test]
         public void Observe_ReportsComponentMembershipChanges()
         {
+            // Arrange
             SpatialSetup.For(_realm).Timing.Playback = new SynchronousPlayback();
             TestGhost root = _source.Publish("one");
             Spatial spatial = root.gameObject.AddComponent<Spatial>();

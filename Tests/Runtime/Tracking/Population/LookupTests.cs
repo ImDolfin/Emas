@@ -89,428 +89,303 @@ namespace Emas.Tests
             _assets.Clear();
         }
 
-        /// <summary>A missing or incomplete key returns a failed lookup with an empty result.</summary>
-        /// <param name="complete">Whether to use a complete missing identity.</param>
-        [TestCase(true, TestName = "Lookup_MissingKeyReturnsNoGhost")]
-        [TestCase(false, TestName = "Lookup_IncompleteKeyReturnsNoGhost")]
-        public void MissingKeys_ReturnNoGhost(bool complete)
-        {
-            // Arrange
-            Key key = complete ? new Key("anchor", Kind, "missing") : default(Key);
-
-            // Act
-            bool found = _realm.TryGetGhost(key, out IGhost ghost);
-
-            // Assert
-            Assert.That((found, ghost), Is.EqualTo((false, (IGhost)null)));
-        }
-
-        /// <summary>A lookup for an unknown Anchor does not create it.</summary>
+        /// <summary>
+        /// Missing and incomplete identities return null without creating tracking state.
+        /// </summary>
         [Test]
-        public void Lookup_MissingAnchorDoesNotCreateTrackingState()
+        public void MissingKeys_ReturnFalseWithoutSideEffects()
         {
             // Arrange
-            Key key = new Key("anchor", Kind, "missing");
+            Key[] keys = { default(Key), new Key("anchor", Kind, "missing") };
 
             // Act
-            _realm.TryGetGhost(key, out _);
+            (bool Found, IGhost Ghost)[] results = keys.Select(key =>
+                (_realm.TryGetGhost(key, out IGhost ghost), ghost)).ToArray();
 
             // Assert
+            Assert.That(results, Is.All.EqualTo((false, (IGhost)null)));
             Assert.That(_realm.Anchors, Is.Empty);
         }
 
-        /// <summary>Lookup distinguishes the exact Anchor, Kind and entity ID even when display names match.</summary>
+        /// <summary>
+        /// Case-sensitive anchor, kind and source IDs keep separate roots discoverable even when display names match.
+        /// </summary>
         [Test]
         public void Lookup_UsesWholeIdentity()
         {
-            // Arrange
-            Probe source = StartSource();
-            TestGhost first = source.Publish("one");
+            // Arrange. Give objects the same display name, but change the case of parts of their Keys.
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
+            TestGhost expected = source.Publish("one");
             TestGhost otherId = source.Publish("One");
             TestGhost otherKind = source.Publish("one", new Kind("Lookup"));
             Probe otherSource = new Probe();
             _realm.GetOrCreateAnchor("Anchor", otherSource);
             TestGhost otherAnchor = otherSource.Publish("one");
             _realm.Update();
-            IGhost[] roots = { first, otherId, otherKind, otherAnchor };
+
+            IGhost[] roots = { expected, otherId, otherKind, otherAnchor };
 
             // Act
-            IGhost[] matches = roots.Select(ghost => GetGhost(ghost.Key)).ToArray();
+            (bool Found, IGhost Ghost)[] results = roots.Select(ghost =>
+            {
+                Key key = new Key(ghost.Key.AnchorId, ghost.Key.Kind, ghost.Key.EntityId);
+                return (_realm.TryGetGhost(key, out IGhost found), found);
+            }).ToArray();
+            bool unknownCaseFound = _realm.TryGetGhost(new Key("anchor", Kind, "ONE"), out IGhost _);
 
             // Assert
-            Assert.That(matches, Is.EqualTo(roots));
+            Assert.That(results, Is.EqualTo(roots.Select(root => (true, root)).ToArray()));
+            Assert.That(unknownCaseFound, Is.False);
         }
 
-        /// <summary>Lookup does not match an ID with different casing.</summary>
-        [Test]
-        public void Lookup_UnknownCaseDoesNotMatchExistingEntity()
-        {
-            // Arrange
-            StartSource().Publish("one");
-
-            // Act
-            bool found = _realm.TryGetGhost(new Key("anchor", Kind, "ONE"), out _);
-
-            // Assert
-            Assert.That(found, Is.False);
-        }
-
-        /// <summary>A LINQ membership search can select a pending attachment parent during initialization.</summary>
+        /// <summary>Initializers can find a pending attachment parent by its partial ID.</summary>
         [Test]
         public void Ghosts_LinqSearchFindsPendingParentDuringInitialization()
         {
-            // Arrange
-            Probe source = StartSource();
-            Key key = source.Publish("vehicle-main-123").Key;
+            // Arrange. Include a matching ID in another anchor and a different ID in the local anchor.
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
+            TestGhost parent = source.Publish("vehicle-main-123");
             _realm.GetOrCreateAnchor("other");
             _realm.Prepare<TestGhost>("other", Kind, "vehicle-main-456");
             _realm.Prepare<TestGhost>("anchor", Kind, "vehicle-spare-789");
             Kind partKind = new Kind("lookup.part");
+            IGhost selectedParent = null;
+            bool selectedParentWasAvailable = true;
             _realm.RegisterPresenceInitializer<AttachedGhost>(partKind, (presence, root) =>
             {
-                IGhost parent = _realm.Ghosts.Single(ghost =>
-                    ghost.Key.AnchorId == presence.Key.AnchorId && ghost.Key.Kind == Kind
+                IGhost selectedParent = _realm.Ghosts.Single(ghost =>
+                    ghost.Key.AnchorId == presence.Key.AnchorId
+                    && ghost.Key.Kind == Kind
                     && ghost.Key.EntityId.Contains("vehicle-main-"));
-                root.GetRequired<Spatial>().Attach(parent.Key, new Vector3(1, 2, 3));
+                selectedParentWasAvailable = selectedParent.IsAvailable;
+                root.GetRequired<Spatial>().Attach(selectedParent.Key, Vector3.one);
             });
 
             // Act
             Presence part = source.PublishMetadata("part-1", partKind);
+            _realm.Update();
 
             // Assert
-            Assert.That(part.Root.GetRequired<Spatial>().AttachedTo, Is.EqualTo(key));
+            Assert.That(selectedParentWasAvailable, Is.False);
+            Assert.That(part.Root.GetRequired<Spatial>().AttachedTo, Is.EqualTo(parent.Key));
         }
 
-        /// <summary>A membership snapshot retains its original membership after discovery.</summary>
+        /// <summary>Membership snapshots are read-only and retain the roots captured when read.</summary>
         [Test]
-        public void Ghosts_SnapshotRetainsOriginalMembership()
+        public void Ghosts_MembershipSnapshotStaysStableAfterRemoval()
         {
             // Arrange
-            Probe source = StartSource();
-            TestGhost first = source.Publish("one");
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
+            TestGhost removed = source.Publish("removed");
+            TestGhost retained = source.Publish("retained");
+            _realm.Update();
             IReadOnlyList<IGhost> snapshot = _realm.Ghosts;
 
             // Act
-            source.Publish("two");
+            source.Delete("removed");
 
             // Assert
-            Assert.That(snapshot, Is.EqualTo(new IGhost[] { first }));
+            Assert.That(snapshot, Is.EquivalentTo(new IGhost[] { removed, retained }));
+            Assert.That(_realm.Ghosts, Is.EqualTo(new IGhost[] { retained }));
+            Assert.Throws<NotSupportedException>(() => ((IList<IGhost>)snapshot).Clear());
         }
 
-        /// <summary>A membership snapshot cannot be mutated by the caller.</summary>
-        [Test]
-        public void Ghosts_SnapshotIsReadOnly()
-        {
-            // Arrange
-            StartSource().Publish("one");
-            IReadOnlyList<IGhost> snapshot = _realm.Ghosts;
-
-            // Act
-            TestDelegate clear = () => ((IList<IGhost>)snapshot).Clear();
-
-            // Assert
-            Assert.That(clear, Throws.TypeOf<NotSupportedException>());
-        }
-
-        /// <summary>A fresh membership snapshot excludes explicitly removed roots before Unity destroys them.</summary>
-        [Test]
-        public void Ghosts_RemovalExcludesRootFromFreshSnapshot()
-        {
-            // Arrange
-            Probe source = StartSource();
-            source.Publish("one");
-            TestGhost surviving = source.Publish("two");
-
-            // Act
-            source.Delete("one");
-
-            // Assert
-            Assert.That(_realm.Ghosts, Is.EqualTo(new IGhost[] { surviving }));
-        }
-
-        /// <summary>A disposed Realm exposes an empty current membership snapshot.</summary>
-        [Test]
-        public void Ghosts_DisposalClearsCurrentMembership()
-        {
-            // Arrange
-            StartSource().Publish("one");
-
-            // Act
-            _realm.Dispose();
-
-            // Assert
-            Assert.That(_realm.Ghosts, Is.Empty);
-        }
-
-        /// <summary>Disappearance removes identity lookup before Unity destroys the object.</summary>
+        /// <summary>
+        /// Explicit disappearance removes an identity from public lookup before Unity destroys its object.
+        /// </summary>
         [Test]
         public void Removal_ReturnsFalseImmediately()
         {
             // Arrange
-            Probe source = StartSource();
-            Key key = source.Publish("one").Key;
-            _realm.Update();
-
-            // Act
-            source.Delete("one");
-            bool found = _realm.TryGetGhost(key, out IGhost ghost);
-
-            // Assert
-            Assert.That((found, ghost), Is.EqualTo((false, (IGhost)null)));
-        }
-
-        /// <summary>A root destroyed outside the Realm leaves public Ghost lookup immediately.</summary>
-        [Test]
-        public void DestroyedGhost_LeavesGhostLookupImmediately()
-        {
-            // Arrange
-            Probe source = StartSource();
-            Ghost ghost = source.PublishMetadata("one", Kind).Root;
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
+            TestGhost ghost = source.Publish("one");
             Key key = ghost.Key;
             _realm.Update();
 
             // Act
-            UnityEngine.Object.DestroyImmediate(ghost.gameObject);
+            source.Delete("one");
+            bool found = _realm.TryGetGhost(key, out IGhost removed);
 
             // Assert
-            Assert.That(_realm.TryGetGhost(key, out _), Is.False);
+            Assert.That(found, Is.False);
+            Assert.That(removed, Is.Null);
         }
 
-        /// <summary>A destroyed root leaves Presence lookup immediately.</summary>
+        /// <summary>Destroyed roots leave lookup and fresh snapshots before the next update.</summary>
         [Test]
-        public void DestroyedGhost_LeavesPresenceLookupImmediately()
+        public void DestroyedGhost_LeavesLookupImmediately()
         {
             // Arrange
-            Probe source = StartSource();
-            Presence presence = source.PublishMetadata("one", Kind);
-            _realm.Update();
-
-            // Act
-            UnityEngine.Object.DestroyImmediate(presence.Root.gameObject);
-
-            // Assert
-            Assert.That(_realm.TryGetPresence(presence.Key, out _), Is.False);
-        }
-
-        /// <summary>A fresh snapshot drops destroyed roots while retaining unaffected roots.</summary>
-        [Test]
-        public void DestroyedGhost_LeavesMembershipSnapshotImmediately()
-        {
-            // Arrange
-            Probe source = StartSource();
-            Ghost original = source.PublishMetadata("one", Kind).Root;
-            TestGhost surviving = source.Publish("two");
-            _realm.Update();
-
-            // Act
-            UnityEngine.Object.DestroyImmediate(original.gameObject);
-
-            // Assert
-            Assert.That(_realm.Ghosts, Is.EqualTo(new IGhost[] { surviving }));
-        }
-
-        /// <summary>Rediscovery starts a new Presence for the same identity after external destruction.</summary>
-        /// <param name="updateFirst">Whether the Realm cleans up the destroyed component before rediscovery.</param>
-        [TestCase(false, TestName = "DestroyedGhost_RediscoveryReplacesDeadPresenceImmediately")]
-        [TestCase(true, TestName = "DestroyedGhost_RediscoveryReplacesCleanedUpPresence")]
-        public void DestroyedGhost_RediscoveryStartsNewPresence(bool updateFirst)
-        {
-            // Arrange
-            Probe source = StartSource();
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
             Presence original = source.PublishMetadata("one", Kind);
+            TestGhost healthy = source.Publish("peer");
             _realm.Update();
-            DestroyTrackedRoot(original.Root, updateFirst);
 
             // Act
-            Presence replacement = source.PublishMetadata("one", Kind);
-
-            // Assert
-            Assert.That(replacement, Is.Not.SameAs(original));
-        }
-
-        /// <summary>Realm cleanup ends the Presence after only its Ghost component is destroyed.</summary>
-        [Test]
-        public void DestroyedGhost_ComponentRemovalEndsPresenceDuringUpdate()
-        {
-            // Arrange
-            Probe source = StartSource();
-            Presence original = source.PublishMetadata("one", Kind);
-            _realm.Update();
-            UnityEngine.Object.DestroyImmediate(original.Root);
-
-            // Act
-            _realm.Update();
-
-            // Assert
-            Assert.That(original.IsRemoved, Is.True);
-        }
-
-        /// <summary>Lookup returns the replacement Presence after rediscovering a destroyed identity.</summary>
-        [Test]
-        public void DestroyedGhost_RediscoveryReplacesLookupEntry()
-        {
-            // Arrange
-            Probe source = StartSource();
-            Presence original = source.PublishMetadata("one", Kind);
-            _realm.Update();
             UnityEngine.Object.DestroyImmediate(original.Root.gameObject);
 
-            // Act
-            Presence replacement = source.PublishMetadata("one", Kind);
-            bool found = _realm.TryGetPresence(original.Key, out Presence current);
-
             // Assert
-            Assert.That((found, current), Is.EqualTo((true, replacement)));
+            Assert.That(_realm.TryGetGhost(original.Key, out _), Is.False);
+            Assert.That(_realm.TryGetPresence(original.Key, out _), Is.False);
+            Assert.That(_realm.Ghosts, Is.EqualTo(new IGhost[] { healthy }));
         }
 
-        /// <summary>Rediscovery sends the departure of the destroyed lifetime before the new arrival.</summary>
+        /// <summary>Rediscovery starts a new lifetime and reports the old departure before the new arrival.</summary>
         [Test]
-        public void DestroyedGhost_RediscoveryDeliversDepartureBeforeArrival()
+        public void DestroyedGhost_RediscoveryReportsDepartureBeforeArrival()
         {
             // Arrange
-            Probe source = StartSource();
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
             Presence original = source.PublishMetadata("one", Kind);
+            Ghost root = original.Root;
             _realm.Update();
-            List<string> notifications = new List<string>();
-            using (_realm.Query().OfKind(Kind).Observe(match => notifications.Add("enter"),
-                key => notifications.Add("leave")))
+            List<(bool Arrived, Key Key)> notifications = new List<(bool Arrived, Key Key)>();
+            using (_realm.Query().Observe(
+                match => notifications.Add((true, match.Key)),
+                departed => notifications.Add((false, departed))))
             {
-                // Act
-                UnityEngine.Object.DestroyImmediate(original.Root.gameObject);
-                source.PublishMetadata("one", Kind);
+                // Act. Rediscover before an update can clean up the dead root.
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+                Presence replacement = source.PublishMetadata("one", Kind);
                 _realm.Update();
 
                 // Assert
-                Assert.That(notifications, Is.EqualTo(new[] { "enter", "leave", "enter" }));
+                Assert.That(replacement, Is.Not.SameAs(original));
+                Assert.That(original.IsRemoved, Is.True);
+                Assert.That(notifications, Is.EqualTo(new[]
+                {
+                    (true, original.Key), (false, original.Key), (true, original.Key)
+                }));
             }
         }
 
-        /// <summary>A stale cached Ghost cannot be published again after its lifetime ends.</summary>
+        /// <summary>Removing only the Ghost component also ends its remaining scene root's lifetime.</summary>
         [Test]
-        public void DestroyedGhost_RejectsStaleCachedPublication()
+        public void DestroyedGhost_UpdateCleansUpRootAfterMarkerRemoval()
         {
             // Arrange
-            Probe source = StartSource();
-            Ghost stale = source.PublishMetadata("one", Kind).Root;
-            _realm.Update();
-            UnityEngine.Object.DestroyImmediate(stale.gameObject);
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
+            Presence presence = source.PublishMetadata("one", Kind);
+            Ghost ghost = presence.Root;
+            GameObject root = ghost.gameObject;
             _realm.Update();
 
             // Act
-            TestDelegate publish = () => source.PublishCached(stale);
+            UnityEngine.Object.DestroyImmediate(ghost);
+            _realm.Update();
 
             // Assert
-            Assert.That(publish, Throws.ArgumentException);
+            Assert.That(presence.IsRemoved, Is.True);
+            Assert.That(root.activeSelf, Is.False);
         }
 
-        /// <summary>A new view request using the ended Presence does not manifest its replacement.</summary>
+        /// <summary>Cached handles from a destroyed lifetime cannot change the replacement's view.</summary>
         [Test]
-        public void DestroyedGhost_StalePresenceCannotRequestReplacementView()
+        public void DestroyedGhost_RejectsStalePublicationAndViewRequests()
         {
             // Arrange
-            RegisterLookupView();
-            Probe source = StartSource();
-            Presence stale = source.PublishMetadata("one", Kind);
+            GameObject viewPrefab = new GameObject("lookup view");
+            viewPrefab.SetActive(false);
+            _assets.Add(viewPrefab);
+            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
+            _assets.Add(blueprint);
+            blueprint.Configure(Kind, null, null, viewPrefab);
+            _realm.RegisterManifestationBlueprint(blueprint);
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
+            Presence original = source.PublishMetadata("one", Kind);
+            Ghost ghost = original.Root;
             _realm.Update();
-            UnityEngine.Object.DestroyImmediate(stale.Root.gameObject);
-            source.PublishMetadata("one", Kind);
-            _realm.Update();
-
-            // Act
-            View view = _realm.Manifest(stale);
-
-            // Assert
-            Assert.That(view, Is.Null);
-        }
-
-        /// <summary>A stale release cannot clear the replacement Presence's view.</summary>
-        [Test]
-        public void DestroyedGhost_StalePresenceCannotReleaseReplacementView()
-        {
-            // Arrange
-            RegisterLookupView();
-            Probe source = StartSource();
-            Presence stale = source.PublishMetadata("one", Kind);
-            _realm.Update();
-            UnityEngine.Object.DestroyImmediate(stale.Root.gameObject);
+            UnityEngine.Object.DestroyImmediate(ghost.gameObject);
             Presence replacement = source.PublishMetadata("one", Kind);
             _realm.Update();
-            View view = _realm.Manifest(replacement);
+            View replacementView = _realm.Manifest(replacement);
 
             // Act
-            _realm.Demanifest(stale);
+            View staleView = _realm.Manifest(original);
+            _realm.Demanifest(original);
             _realm.Update();
 
             // Assert
-            Assert.That(replacement.Root.GetComponentInChildren<View>(), Is.SameAs(view).And.Not.Null);
+            Assert.That(replacementView, Is.Not.Null);
+            Assert.That(staleView, Is.Null);
+            Assert.That(replacement.Root.GetComponentInChildren<View>(), Is.SameAs(replacementView));
+            Assert.Throws<ArgumentException>(() => source.PublishCached(ghost));
         }
 
-        /// <summary>Detection keeps the exact replacement reported during deactivation of a destroyed component.</summary>
+        /// <summary>
+        /// A surviving root's removal callback can report the same identity during dead-marker cleanup.
+        /// The outer detection retains that exact new lifetime, including after deferred destruction finishes.
+        /// </summary>
+        /// <returns>An iterator that waits for Unity to finish destroying the removed root.</returns>
         [UnityTest]
         public IEnumerator DestroyedGhost_CleanupRetainsReentrantReplacement()
         {
             // Arrange
-            Probe source = StartSource();
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
             Presence original = source.PublishMetadata("one", Kind);
-            Ghost root = original.Root;
+            Ghost originalRoot = original.Root;
+            GameObject originalObject = originalRoot.gameObject;
             _realm.Update();
             Presence callbackPresence = null;
-            RemovalCallback callback = root.gameObject.AddComponent<RemovalCallback>();
-            callback.Disabled = () => callbackPresence = source.PublishMetadata("one", Kind);
-
-            // Act
-            UnityEngine.Object.DestroyImmediate(root);
+            bool originalRemovedInCallback = false;
+            Anchor originalOwnerInCallback = source.Anchor;
+            RemovalCallback callback = originalObject.AddComponent<RemovalCallback>();
+            callback.Disabled = () =>
+            {
+                originalRemovedInCallback = original.IsRemoved;
+                originalOwnerInCallback = originalRoot.Anchor;
+                callbackPresence = source.PublishMetadata("one", Kind);
+            };
+            // Act. Removing just the marker leaves a root whose deactivation can reenter Detect.
+            UnityEngine.Object.DestroyImmediate(originalRoot);
             Presence replacement = source.PublishMetadata("one", Kind);
             _realm.Update();
             yield return null;
 
             // Assert
-            Assert.That(replacement, Is.SameAs(callbackPresence).And.Not.SameAs(original));
+            Assert.That(originalRemovedInCallback, Is.True);
+            Assert.That(originalOwnerInCallback, Is.Null);
+            Assert.That(callbackPresence, Is.Not.Null.And.Not.SameAs(original));
+            Assert.That(replacement, Is.SameAs(callbackPresence));
+            Assert.That(originalObject == null, Is.True);
+            Assert.That(_realm.TryGetPresence(original.Key, out Presence current), Is.True);
+            Assert.That(current, Is.SameAs(replacement));
+            Assert.That(_realm.Query().Single(), Is.SameAs(replacement.Root));
         }
 
-        /// <summary>Reentrant deactivation observes the original Presence as already removed.</summary>
-        [Test]
-        public void DestroyedGhost_MarksPresenceRemovedBeforeReentrantCleanup()
-        {
-            // Arrange
-            Probe source = StartSource();
-            Presence original = source.PublishMetadata("one", Kind);
-            Ghost root = original.Root;
-            _realm.Update();
-            bool wasRemoved = false;
-            RemovalCallback callback = root.gameObject.AddComponent<RemovalCallback>();
-            callback.Disabled = () => wasRemoved = original.IsRemoved;
-
-            // Act
-            UnityEngine.Object.DestroyImmediate(root);
-            _realm.Update();
-
-            // Assert
-            Assert.That(wasRemoved, Is.True);
-        }
-
-        /// <summary>Preparing a new inactive root can replace a destroyed root before the first Realm update.</summary>
+        /// <summary>A destroyed prepared root frees its key immediately, before the next update.</summary>
         [Test]
         public void DestroyedInactiveGhost_PrepareReusesDeadIdentity()
         {
             // Arrange
-            StartSource();
+            _realm.GetOrCreateAnchor("anchor");
             TestGhost prepared = _realm.Prepare<TestGhost>("anchor", Kind, "prepared");
-            UnityEngine.Object.DestroyImmediate(prepared.gameObject);
 
             // Act
+            UnityEngine.Object.DestroyImmediate(prepared.gameObject);
             TestGhost replacement = _realm.Prepare<TestGhost>("anchor", Kind, "prepared");
 
             // Assert
             Assert.That(replacement, Is.Not.SameAs(prepared));
+            Assert.That(_realm.Ghosts, Is.EqualTo(new IGhost[] { replacement }));
         }
 
-        /// <summary>Destroying a pending root ends its Presence during cleanup without requiring activation.</summary>
+        /// <summary>Cleanup ends a pending presence even if its root never became active.</summary>
         [Test]
         public void DestroyedInactiveGhost_CleanupEndsPendingPresence()
         {
             // Arrange
-            Probe source = StartSource();
+            Probe source = new Probe();
+            _realm.GetOrCreateAnchor("anchor", source);
             Presence pending = source.PublishMetadata("pending", Kind);
             UnityEngine.Object.DestroyImmediate(pending.Root.gameObject);
 
@@ -519,64 +394,32 @@ namespace Emas.Tests
 
             // Assert
             Assert.That(pending.IsRemoved, Is.True);
+            Assert.That(_realm.Ghosts, Is.Empty);
         }
 
-        /// <summary>Equal keys in separate Realms resolve only their local roots.</summary>
+        /// <summary>
+        /// Equal keys in separate realms resolve only their respective roots.
+        /// </summary>
         [Test]
         public void Lookup_StaysWithinItsRealm()
         {
+            // Arrange
             using (Realm other = new Realm())
             {
-                // Arrange
                 _realm.GetOrCreateAnchor("anchor");
                 other.GetOrCreateAnchor("anchor");
                 TestGhost first = _realm.Prepare<TestGhost>("anchor", Kind, "one");
                 TestGhost second = other.Prepare<TestGhost>("anchor", Kind, "one");
-
                 // Act
-                IGhost local = GetGhost(second.Key);
-                other.TryGetGhost(first.Key, out IGhost remote);
+                bool foundFirst = _realm.TryGetGhost(second.Key, out IGhost local);
+                bool foundSecond = other.TryGetGhost(first.Key, out IGhost remote);
 
                 // Assert
-                Assert.That(new[] { local, remote }, Is.EqualTo(new IGhost[] { first, second }));
+                Assert.That(foundFirst, Is.True);
+                Assert.That(local, Is.SameAs(first));
+                Assert.That(foundSecond, Is.True);
+                Assert.That(remote, Is.SameAs(second));
             }
-        }
-
-        private Probe StartSource()
-        {
-            Probe source = new Probe();
-            _realm.GetOrCreateAnchor("anchor", source);
-            return source;
-        }
-
-        private IGhost GetGhost(Key key)
-        {
-            _realm.TryGetGhost(key, out IGhost ghost);
-            return ghost;
-        }
-
-        private void DestroyTrackedRoot(Ghost root, bool updateFirst)
-        {
-            if (updateFirst)
-            {
-                UnityEngine.Object.DestroyImmediate(root);
-                _realm.Update();
-            }
-            else
-            {
-                UnityEngine.Object.DestroyImmediate(root.gameObject);
-            }
-        }
-
-        private void RegisterLookupView()
-        {
-            GameObject prefab = new GameObject("lookup view");
-            prefab.SetActive(false);
-            _assets.Add(prefab);
-            ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
-            _assets.Add(blueprint);
-            blueprint.Configure(Kind, null, null, prefab);
-            _realm.RegisterManifestationBlueprint(blueprint);
         }
     }
 }

@@ -99,64 +99,16 @@ namespace Emas.Tests
 
             // Act
             anchor.RestartDetector(source);
+            bool availableBeforeReport = ghost.IsAvailable;
             TestGhost recovered = source.Publish("one");
             _realm.Update();
 
             // Assert
-            Assert.That(ReferenceEquals(recovered, ghost), Is.EqualTo(!fail));
-        }
-
-        /// <summary>A restart stops the old startup and starts the same detector once more.</summary>
-        [Test]
-        public void Restart_RunsStopAndStartOnce()
-        {
-            Probe source = new Probe();
-            Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
-
-            anchor.RestartDetector(source);
-
-            Assert.That((source.Stops, source.Starts), Is.EqualTo((1, 2)));
-        }
-
-        /// <summary>A restart preserves one attachment for the detector.</summary>
-        [Test]
-        public void Restart_RetainsDetectorAttachment()
-        {
-            Probe source = new Probe();
-            Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
-
-            anchor.RestartDetector(source);
-
+            Assert.That(source.Starts, Is.EqualTo(2));
+            Assert.That(source.Stops, Is.EqualTo(1));
             Assert.That(anchor.Detectors, Is.EqualTo(new[] { source }));
-        }
-
-        /// <summary>A retained root stays unavailable until a new report.</summary>
-        [Test]
-        public void Restart_MakesRootUnavailableUntilReport()
-        {
-            Probe source = new Probe();
-            Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
-            TestGhost ghost = source.Publish("one");
-            _realm.Update();
-
-            anchor.RestartDetector(source);
-
-            Assert.That(ghost.IsAvailable, Is.False);
-        }
-
-        /// <summary>A report after restart makes the root available again.</summary>
-        [Test]
-        public void Restart_ReportRestoresAvailability()
-        {
-            Probe source = new Probe();
-            Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
-            source.Publish("one");
-            _realm.Update();
-            anchor.RestartDetector(source);
-
-            TestGhost recovered = source.Publish("one");
-            _realm.Update();
-
+            Assert.That(availableBeforeReport, Is.False);
+            Assert.That(ReferenceEquals(recovered, ghost), Is.EqualTo(!fail));
             Assert.That(recovered.IsAvailable, Is.True);
         }
 
@@ -164,51 +116,42 @@ namespace Emas.Tests
         /// Failed restart removes its population while keeping the source attached for a later retry.
         /// </summary>
         [Test]
-        public void RestartFailure_RemovesOldAndPartialRoots()
+        public void RestartFailure_RemovesGhostsAndCanRetry()
         {
+            // Arrange
+            Probe source = new Probe();
+            Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
+            TestGhost ghost = source.Publish("one");
+            _realm.Update();
             InvalidOperationException failure = new InvalidOperationException("retry failed");
-            RestartWithFailure(failure, out _, out _, out _);
+            TestGhost attemptedRoot = null;
+            // Use an old root and create a new one before failing. Check that both are cleaned up correctly.
+            source.Starting = () =>
+            {
+                attemptedRoot = source.Publish("one");
+                source.Publish("partial");
+                throw failure;
+            };
 
-            bool original = _realm.TryGetGhost(new Key("restart", Kind, "one"), out _);
-            bool partial = _realm.TryGetGhost(new Key("restart", Kind, "partial"), out _);
+            // Act
+            InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => anchor.RestartDetector(source));
+            bool faultedInPlace = source.IsAttached && !source.IsActive;
+            bool foundOriginal = _realm.TryGetGhost(ghost.Key, out IGhost _);
+            bool foundPartial = _realm.TryGetGhost(new Key("restart", Kind, "partial"), out IGhost _);
 
-            Assert.That(new[] { original, partial }, Is.All.False);
-        }
-
-        /// <summary>A failed restart rethrows its original error.</summary>
-        [Test]
-        public void RestartFailure_ThrowsOriginalError()
-        {
-            InvalidOperationException failure = new InvalidOperationException("retry failed");
-
-            Exception thrown = RestartWithFailure(failure, out _, out _, out _);
-
-            Assert.That(thrown, Is.SameAs(failure));
-        }
-
-        /// <summary>A failed restart leaves the detector attached but inactive for retry.</summary>
-        [Test]
-        public void RestartFailure_LeavesInactiveAttachment()
-        {
-            InvalidOperationException failure = new InvalidOperationException("retry failed");
-
-            RestartWithFailure(failure, out Probe source, out _, out _);
-
-            Assert.That((source.IsAttached, source.IsActive), Is.EqualTo((true, false)));
-        }
-
-        /// <summary>A successful retry publishes a new root for the original key.</summary>
-        [Test]
-        public void RestartFailure_RetryCreatesNewRootForOriginalKey()
-        {
-            InvalidOperationException failure = new InvalidOperationException("retry failed");
-            RestartWithFailure(failure, out Probe source, out Anchor anchor, out TestGhost ghost);
+            // Fix startup and retry after both roots from the failed attempt have been removed.
             source.Starting = () => source.Publish("one");
-
             anchor.RestartDetector(source);
-            _realm.TryGetGhost(ghost.Key, out IGhost recovered);
+            IGhost recovered = _realm.Query().Single();
 
-            Assert.That(recovered, Is.Not.Null.And.Not.SameAs(ghost));
+            // Assert
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(attemptedRoot, Is.SameAs(ghost));
+            Assert.That(faultedInPlace, Is.True);
+            Assert.That(foundOriginal, Is.False);
+            Assert.That(foundPartial, Is.False);
+            Assert.That(recovered, Is.Not.SameAs(ghost));
+            Assert.That(recovered.Key, Is.EqualTo(ghost.Key));
         }
 
         /// <summary>
@@ -231,15 +174,8 @@ namespace Emas.Tests
 
             // Assert
             Assert.That(source.IsActive, Is.True);
-        }
-
-        /// <summary>Capturing a dispatcher requires an active attachment.</summary>
-        [Test]
-        public void CapturedDispatcher_RejectsDetachedDetector()
-        {
-            Probe source = new Probe();
-
-            Assert.Throws<InvalidOperationException>(() => source.Capture());
+            Assert.That(source.Stops, Is.EqualTo(1));
+            Assert.That(source.LastError, Is.Null);
         }
 
         /// <summary>
@@ -254,6 +190,7 @@ namespace Emas.Tests
             int calls = 0;
 
             // Act
+            Exception detachedError = Assert.Catch(() => source.Capture());
             Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
             Action<Action> original = source.Captured;
             original(() => calls++);
@@ -264,52 +201,17 @@ namespace Emas.Tests
             original(() => calls += 100);
             current(() => calls += 10);
             _realm.Update();
-            // Assert
-            Assert.That(calls, Is.EqualTo(10));
-        }
+            int callsBeforeRemoval = calls;
 
-        /// <summary>A detached detector's captured dispatcher ignores new callbacks.</summary>
-        [Test]
-        public void CapturedDispatcher_IgnoresCallbacksAfterDetachment()
-        {
-            Probe source = new Probe();
-            source.Starting = () => source.Captured = source.Capture();
-            Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
-            Action<Action> dispatcher = source.Captured;
-            bool ran = false;
+            // Reuse the current dispatcher after detaching its detector.
             anchor.RemoveDetector(source);
-
-            dispatcher(() => ran = true);
+            current(() => calls += 100);
             _realm.Update();
 
-            Assert.That(ran, Is.False);
-        }
-
-        private Exception RestartWithFailure(
-            Exception failure, out Probe source, out Anchor anchor, out TestGhost ghost)
-        {
-            Probe detector = new Probe();
-            Anchor attached = _realm.GetOrCreateAnchor("restart", detector);
-            ghost = detector.Publish("one");
-            _realm.Update();
-            detector.Starting = () =>
-            {
-                detector.Publish("one");
-                detector.Publish("partial");
-                throw failure;
-            };
-            source = detector;
-            anchor = attached;
-
-            try
-            {
-                attached.RestartDetector(detector);
-                return null;
-            }
-            catch (InvalidOperationException thrown)
-            {
-                return thrown;
-            }
+            // Assert
+            Assert.That(detachedError, Is.TypeOf<InvalidOperationException>());
+            Assert.That(callsBeforeRemoval, Is.EqualTo(10));
+            Assert.That(calls, Is.EqualTo(callsBeforeRemoval));
         }
     }
 }

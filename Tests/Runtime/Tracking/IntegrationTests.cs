@@ -60,55 +60,26 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Reusing an anchor returns the existing attachment.
+        /// Reusing an anchor preserves its frame and starts only newly attached sources.
         /// </summary>
         [Test]
-        public void GetOrCreateAnchor_ReturnsExistingAnchor()
+        public void GetOrCreateAnchor_ReusesAnchorAndStartsOnlyNewSources()
         {
+            // Arrange
             SeedDetector first = new SeedDetector("a");
-            Anchor anchor = _realm.GetOrCreateAnchor("shared", first);
-
-            Anchor reused = _realm.GetOrCreateAnchor("shared", first, new SeedDetector("b"));
-
-            Assert.That(reused, Is.SameAs(anchor));
-        }
-
-        /// <summary>Reusing an anchor preserves its authored parent transform.</summary>
-        [Test]
-        public void GetOrCreateAnchor_PreservesExistingParent()
-        {
+            SeedDetector second = new SeedDetector("b");
             GameObject frame = new GameObject("source frame");
             _objects.Add(frame);
-            _realm.GetOrCreateAnchor("shared", frame.transform, new SeedDetector("a"));
+            Anchor anchor = _realm.GetOrCreateAnchor("shared", frame.transform, first);
 
-            Anchor reused = _realm.GetOrCreateAnchor("shared", frame.transform, new SeedDetector("b"));
+            // Act. Keep the same parent and existing source when adding another detector.
+            Anchor reused = _realm.GetOrCreateAnchor("shared", frame.transform, first, second);
 
+            // Assert
+            Assert.That(reused, Is.SameAs(anchor));
             Assert.That(reused.Transform.parent, Is.SameAs(frame.transform));
-        }
-
-        /// <summary>Reusing an anchor starts only the newly attached detector.</summary>
-        [Test]
-        public void GetOrCreateAnchor_StartsOnlyNewDetector()
-        {
-            SeedDetector first = new SeedDetector("a");
-            SeedDetector second = new SeedDetector("b");
-            _realm.GetOrCreateAnchor("shared", first);
-
-            _realm.GetOrCreateAnchor("shared", first, second);
-
-            Assert.That(new[] { first.Starts, second.Starts }, Is.EqualTo(new[] { 1, 1 }));
-        }
-
-        /// <summary>Publication by another detector adds to the reused anchor's population.</summary>
-        [Test]
-        public void GetOrCreateAnchor_RetainsExistingDetectorPopulation()
-        {
-            SeedDetector first = new SeedDetector("a");
-            SeedDetector second = new SeedDetector("b");
-            _realm.GetOrCreateAnchor("shared", first);
-
-            _realm.GetOrCreateAnchor("shared", first, second);
-
+            Assert.That(first.Starts, Is.EqualTo(1));
+            Assert.That(second.Starts, Is.EqualTo(1));
             Assert.That(_realm.Query().Count, Is.EqualTo(2));
         }
     }
