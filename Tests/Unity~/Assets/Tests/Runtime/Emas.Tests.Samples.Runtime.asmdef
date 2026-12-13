@@ -1,7 +1,7 @@
 {
   "name": "Emas.Tests.Samples.Runtime",
   "rootNamespace": "Emas.Tests.Samples",
-  "references": ["Emas.Runtime", "Emas.Sample", "Emas.RelativeWorld", "Emas.AircraftFormation"],
+  "references": ["Emas.Runtime", "Emas.Testing", "Emas.Sample", "Emas.RelativeWorld", "Emas.AircraftFormation"],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": false,

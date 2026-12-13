@@ -20,6 +20,10 @@ Each root has one Ghost marker and its authored components. Initializers bind ex
 
 A `ManifestationBlueprint` maps one Kind to a root prefab, named view variants and an optional fallback. A validated Kind definition captures root construction and bindings for each created root. A separate appearance snapshot refreshes requested views without replacing retained roots or their binding plans. Missing blueprints still permit viewless tracking.
 
+`Tests/Support` owns the `Emas.Testing` assembly. Its public API is `TestDetector`, `TestInitializer<TGhost>` and
+`TestRealmBuilder`. Unity test assemblies reference it explicitly. It depends on `Emas.Runtime` through public tracking
+APIs. The assembly checks enforce these dependency directions and its test-only compilation settings.
+
 ## Runtime boundaries
 
 | Area                | Owner                                                                                                                                                                                                                                                           | Responsibility                                                                                                                    |

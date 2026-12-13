@@ -13,6 +13,7 @@ $checker = Join-Path $PSScriptRoot 'Check-Assemblies.ps1'
 $runtimeGuid = '124fb91cbe20480d822e1ddc6bb68961'
 $editorGuid = '89c1d9a51e694d50a6b27f2ad3b7c9a1'
 $sampleGuid = 'f7f94215774546c5b22591d9df9c478d'
+$supportGuid = '9fd3311011a54b7cac2723902bfceb35'
 $cases = @(
     @{ Name = 'ResolvedGuidAndImportedCopies'; Expected = ''; Change = {} },
     @{ Name = 'ForbiddenGuidEdge'; Expected = 'Forbidden assembly edge Runtime -> Editor'; Change = {
@@ -39,6 +40,14 @@ $cases = @(
     @{ Name = 'RuntimeTestTooling'; Expected = 'Forbidden Unity test assembly reference'; Change = {
             $runtime.references = @('UnityEngine.TestRunner')
         }
+    },
+    @{ Name = 'RuntimeUsesTestSupport'; Expected = 'Forbidden assembly edge Runtime -> TestSupport'; Change = {
+            $runtime.references = @('GUID:' + $supportGuid)
+        }
+    },
+    @{ Name = 'TestSupportAutoReferenced'; Expected = 'Test support requires an explicit assembly reference'; Change = {
+            $testSupport.autoReferenced = $true
+        }
     }
 )
 
@@ -49,6 +58,10 @@ foreach ($case in $cases)
     $runtime = @{ name = 'Emas.Runtime'; references = @(); includePlatforms = @() }
     $editor = @{ name = 'Emas.Editor'; references = @('GUID:' + $runtimeGuid); includePlatforms = @('Editor') }
     $sample = @{ name = 'Emas.Fixture'; references = @('Emas.Runtime'); includePlatforms = @() }
+    $testSupport = @{
+        name = 'Emas.Testing'; references = @('GUID:' + $runtimeGuid); optionalUnityReferences = @('TestAssemblies')
+        defineConstraints = @('UNITY_INCLUDE_TESTS'); autoReferenced = $false
+    }
     $editorGuidValue = $editorGuid
     New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'Runtime') -Force | Out-Null
     . $case.Change
@@ -56,7 +69,8 @@ foreach ($case in $cases)
         @{ Path = 'Runtime/Emas.Runtime.asmdef'; Data = $runtime; Guid = $runtimeGuid },
         @{ Path = 'Editor/Emas.Editor.asmdef'; Data = $editor; Guid = $editorGuidValue },
         @{ Path = 'Samples~/Fixture/Emas.Fixture.asmdef'; Data = $sample; Guid = $sampleGuid },
-        @{ Path = 'Tests/Unity~/Assets/Samples/Fixture/Emas.Fixture.asmdef'; Data = $sample; Guid = $sampleGuid }
+        @{ Path = 'Tests/Unity~/Assets/Samples/Fixture/Emas.Fixture.asmdef'; Data = $sample; Guid = $sampleGuid },
+        @{ Path = 'Tests/Support/Emas.Testing.asmdef'; Data = $testSupport; Guid = $supportGuid }
     )
     foreach ($definition in $definitions)
     {
@@ -71,7 +85,7 @@ foreach ($case in $cases)
     $nativeExit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     $output | Set-Content -LiteralPath (Join-Path $fixtureRoot 'result.log') -Encoding UTF8
-    if (($case.Expected -eq '' -and ($nativeExit -ne 0 -or $output -notmatch 'IncludedProject: 3 definitions')) -or
+    if (($case.Expected -eq '' -and ($nativeExit -ne 0 -or $output -notmatch 'IncludedProject: 4 definitions')) -or
         ($case.Expected -ne '' -and ($nativeExit -eq 0 -or !$output.Contains($case.Expected))))
     {
         throw "Assembly check fixture $($case.Name) failed its control: $output"

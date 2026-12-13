@@ -69,6 +69,41 @@ Importing a UPM sample copies sample assets into that project. It does not impor
 
 Reopen Unity if the tests remain hidden. [Unity requires this opt-in for installed package tests](https://docs.unity3d.com/2022.3/Documentation/Manual/cus-tests.html). Use the included test project above to avoid this manual setup.
 
+### Build a test Realm
+
+Add `Emas.Testing` and `Emas.Runtime` to your test assembly's references. Enable the package's `testables` entry as above.
+Import the `Emas.Testing` namespace in your test code. The helpers use the same Realm, detector, and trait APIs as the
+application.
+
+```csharp
+using Emas;
+using Emas.Testing;
+
+// In a Unity PlayMode test, using your own Kind and initializer.
+var source = new TestDetector();
+using var realm = new TestRealmBuilder()
+    .ConfigureRealm(value => value.ReferenceFrame = new ReferenceFrame
+    {
+        Space = ReferenceSpace.Geographic,
+        GeographicPosition = new GeoPosition(52.52, 13.405, 45)
+    })
+    .AddInitializer(markerKind, new MarkerInitializer())
+    .AddAnchor("test", source)
+    .Build();
+Presence marker = source.Publish("marker-1", markerKind, source: markerReading);
+```
+
+- Derive from `TestInitializer<TGhost>` and override `Initialize(Presence, TGhost)` to seed data or bind the same traits
+  your application uses. For a geographic pose, call `Spatial.SetGeographicPosition` and `Spatial.SetGeographicRotation`
+  on the Ghost. Keep the published source object alive while the Ghost needs it.
+- Derive from `TestDetector` to publish in `OnStart` or to simulate source updates in `OnUpdate`. Use `Publish` and `Remove`
+  on an attached detector. Use the same Kind and blueprint as your application to exercise its root and view contracts.
+- Call `realm.Update()` as the test advances. In PlayMode, yield frames until `marker.IsAvailable` before asserting a pose
+  produced by the worker. Use `WithTimeSource` to control timestamps. Dispose the Realm to release its Anchors and Ghosts.
+
+The [consumer PlayMode test](../Tests/Unity~/Assets/Tests/Runtime/TestingLibraryTests.cs) contains a complete geographic
+example, including both subclasses and position and heading assertions.
+
 ## What the tests cover
 
 Tests exercise public Emas APIs, supported detector extension points and Unity serialized authoring. They do not use friend assemblies or reflection into private package state. Each test's XML summary states its consumer contract.

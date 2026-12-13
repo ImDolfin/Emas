@@ -16,7 +16,7 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot))
     $RepositoryRoot = Split-Path -Parent $PSScriptRoot
 }
 $RepositoryRoot = (Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
-$folders = @('Runtime', 'Editor', 'Tests\Runtime', 'Tests\Editor', 'Samples~', 'Tests\Unity~\Assets')
+$folders = @('Runtime', 'Editor', 'Tests\Runtime', 'Tests\Editor', 'Tests\Support', 'Samples~', 'Tests\Unity~\Assets')
 $seen = @{}
 $count = 0
 $failures = New-Object 'System.Collections.Generic.List[string]'

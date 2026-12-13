@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Threading;
+using Emas.Testing;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -10,7 +11,7 @@ namespace Emas.Tests
     /// <summary>Verifies asynchronous spatial processing through Realm and Spatial consumer contracts.</summary>
     public sealed class SpatialWorkerTests
     {
-        private sealed class Detector : PresenceDetector
+        private sealed class Detector : TestDetector
         {
             /// <summary>Publishes a pipeline Ghost under this test's entity kind.</summary>
             /// <param name="entityId">The source entity identity.</param>
@@ -24,7 +25,7 @@ namespace Emas.Tests
             /// <param name="entityId">The source entity identity.</param>
             internal void Lose(string entityId)
             {
-                Disappear(TestKind, entityId);
+                Remove(TestKind, entityId);
             }
         }
 
@@ -76,9 +77,11 @@ namespace Emas.Tests
         public void SetUp()
         {
             _time = new SimulatedTimeSource();
-            _realm = new Realm(_time);
             _detector = new Detector();
-            _realm.GetOrCreateAnchor("sdk", _detector);
+            _realm = new TestRealmBuilder()
+                .WithTimeSource(_time)
+                .AddAnchor("sdk", _detector)
+                .Build();
         }
 
         /// <summary>Releases the Realm and all of its tracked entities.</summary>

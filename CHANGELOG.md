@@ -2,6 +2,9 @@
 
 ## 0.5.0
 
+- Expose `Emas.Testing` to Unity test assemblies. Build isolated Realms and publish synthetic entities with reusable
+  detectors and typed initializers.
+
 - Process each entity's traits and Ghost hook before dispatching its packet; run the reference entity first. Start worker
   processing immediately and apply the current cycle after Unity's late behavior callbacks.
 

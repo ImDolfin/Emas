@@ -18,7 +18,7 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot))
 $RepositoryRoot = [System.IO.Path]::GetFullPath($RepositoryRoot)
 
 # Imported samples intentionally repeat package names and GUIDs in a separate Unity import context.
-$sharedRoots = @('Runtime', 'Editor', 'Tests/Runtime', 'Tests/Editor')
+$sharedRoots = @('Runtime', 'Editor', 'Tests/Runtime', 'Tests/Editor', 'Tests/Support')
 $contexts = @(
     @{ Name = 'Package'; Roots = $sharedRoots + @('Samples~') },
     @{ Name = 'IncludedProject'; Roots = $sharedRoots + @('Tests/Unity~/Assets') }
@@ -26,11 +26,12 @@ $contexts = @(
 $owners = @(
     @{ Root = 'Runtime'; Name = 'Runtime'; Canonical = 'Emas.Runtime'; Allows = @(); Test = $false; Editor = $false },
     @{ Root = 'Editor'; Name = 'Editor'; Canonical = 'Emas.Editor'; Allows = @('Runtime'); Test = $false; Editor = $true },
-    @{ Root = 'Tests/Runtime'; Name = 'RuntimeTests'; Canonical = 'Emas.Tests.Runtime'; Allows = @('Runtime'); Test = $true; Editor = $false },
+    @{ Root = 'Tests/Support'; Name = 'TestSupport'; Canonical = 'Emas.Testing'; Allows = @('Runtime'); Test = $true; Editor = $false },
+    @{ Root = 'Tests/Runtime'; Name = 'RuntimeTests'; Canonical = 'Emas.Tests.Runtime'; Allows = @('Runtime', 'TestSupport'); Test = $true; Editor = $false },
     @{ Root = 'Tests/Editor'; Name = 'EditorTests'; Canonical = 'Emas.Tests.Editor'; Allows = @('Runtime', 'Editor'); Test = $true; Editor = $true },
     @{ Root = 'Samples~'; Name = 'Samples'; Canonical = $null; Allows = @('Runtime'); Test = $false; Editor = $false },
     @{ Root = 'Tests/Unity~/Assets/Samples'; Name = 'Samples'; Canonical = $null; Allows = @('Runtime'); Test = $false; Editor = $false },
-    @{ Root = 'Tests/Unity~/Assets/Tests/Runtime'; Name = 'SampleRuntimeTests'; Canonical = 'Emas.Tests.Samples.Runtime'; Allows = @('Runtime', 'Samples'); Test = $true; Editor = $false },
+    @{ Root = 'Tests/Unity~/Assets/Tests/Runtime'; Name = 'SampleRuntimeTests'; Canonical = 'Emas.Tests.Samples.Runtime'; Allows = @('Runtime', 'Samples', 'TestSupport'); Test = $true; Editor = $false },
     @{ Root = 'Tests/Unity~/Assets/Tests/Editor'; Name = 'SampleEditorTests'; Canonical = 'Emas.Tests.Samples.Editor'; Allows = @('Runtime', 'Editor', 'Samples'); Test = $true; Editor = $true }
 )
 $builtInTests = @('UnityEngine.TestRunner', 'UnityEditor.TestRunner')
@@ -126,13 +127,17 @@ foreach ($context in $contexts)
                 {
                     $data.precompiledReferences
                 })
-            $expectedPrecompiled = @(if ($owner.Test)
+            $expectedPrecompiled = @(if ($owner.Test -and $owner.Name -ne 'TestSupport')
                 {
                     'nunit.framework.dll'
                 })
             if (@(Compare-Object $precompiled $expectedPrecompiled).Count -ne 0)
             {
                 throw "Undeclared precompiled assembly reference: $relative"
+            }
+            if ($owner.Name -eq 'TestSupport' -and ($properties -notcontains 'autoReferenced' -or $data.autoReferenced -ne $false))
+            {
+                throw "Test support requires an explicit assembly reference: $relative"
             }
             $references = @(if ($properties -contains 'references')
                 {
@@ -184,7 +189,8 @@ foreach ($context in $contexts)
         {
             if ($builtInTests -contains $reference)
             {
-                if (!$definition.Owner.Test -or ($reference -eq 'UnityEditor.TestRunner' -and !$definition.Owner.Editor))
+                if (!$definition.Owner.Test -or $definition.Owner.Name -eq 'TestSupport' -or
+                    ($reference -eq 'UnityEditor.TestRunner' -and !$definition.Owner.Editor))
                 {
                     throw "Forbidden Unity test assembly reference: $($definition.Path) -> $reference"
                 }
