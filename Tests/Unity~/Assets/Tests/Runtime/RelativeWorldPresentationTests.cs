@@ -146,56 +146,13 @@ namespace Emas.Tests.Samples
             }
         }
 
-        private static readonly string[] BufferedPresentationFiltersNoiseAndPacketTimingChecks =
-        {
-            "AuthoredDelay",
-            "AuthoredSpeed",
-            "AuthoredImpairments",
-            "AuthoredPredictionHorizon",
-            "BufferedVisibility",
-            "SharedTimestamp",
-            "StopRestartAlignment",
-            "StopRestartSpeed",
-            "BufferReducesCadenceRipple",
-            "SmoothingReducesDistanceError",
-            "MaximumRelativeDistance"
-        };
-
-        private static readonly string[] FastMotionDoesNotDegradeOverTimeOrExtrapolateHeldBirdPacketsChecks =
-        {
-            "StartsWithImpairments",
-            "InitialBirdView",
-            "BirdIdentity",
-            "TimedMotionData",
-            "ViewRetained",
-            "SustainedTravel",
-            "InitialBirdViewWithoutPrediction",
-            "VisibleWithoutPrediction",
-            "MotionWithoutPrediction",
-            "MonotonicWithoutPrediction",
-            "RelativeDistanceWithoutPrediction",
-            "FreshMotionWithoutPrediction",
-            "HeldSampleAndRange",
-            "HeldPoseDrift",
-            "HeldPoseConvergence",
-            "SourceClockRate",
-            "ReferenceTravelRate",
-            "ReferenceErrorBound",
-            "ReferenceErrorGrowth",
-            "RelativeDistanceErrorBound",
-            "RelativeDistanceErrorGrowth",
-            "RelativeVelocityErrorGrowth"
-        };
-
         /// <summary>
         /// The authored shared buffer reduces packet stepping and observation noise at 100 m/s while keeping the bird aligned
         /// through abrupt stops and restarts.
         /// </summary>
-        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that measures the actual sample at its requested presentation rate.</returns>
         [UnityTest]
-        public IEnumerator RelativeWorld_BufferedPresentationFiltersNoiseAndPacketTiming(
-            [ValueSource(nameof(BufferedPresentationFiltersNoiseAndPacketTimingChecks))] string check)
+        public IEnumerator RelativeWorld_BufferedPresentationFiltersNoiseAndPacketTiming()
         {
             // Arrange
             int targetFrameRate = Application.targetFrameRate;
@@ -210,70 +167,27 @@ namespace Emas.Tests.Samples
                 float authoredDelay = ((BufferedInterpolation)SpatialSetup.For(realm).Timing.Playback).Delay;
                 float authoredSpeed = source.SpeedKilometersPerHour;
                 bool authoredImpairments = source.SimulateJitterAndDelay;
-
-                switch (check)
-                {
-                    case "AuthoredDelay":
-                        Assert.That(authoredDelay, Is.EqualTo(0.1f));
-                        yield break;
-                    case "AuthoredSpeed":
-                        Assert.That(authoredSpeed, Is.EqualTo(360));
-                        yield break;
-                    case "AuthoredImpairments":
-                        Assert.That(authoredImpairments, Is.True);
-                        yield break;
-                }
                 SampleMotionMetrics immediate = new SampleMotionMetrics();
                 SampleMotionMetrics buffered = new SampleMotionMetrics();
                 List<string> deviations = new List<string>();
 
                 // Act. Measure the same source with immediate and buffered playback.
-                if (check == "BufferReducesCadenceRipple")
-                {
-                    yield return MeasureSampleMotion(realm, source, 0, immediate, deviations);
-                }
-
+                yield return MeasureSampleMotion(realm, source, 0, immediate, deviations);
                 yield return MeasureSampleMotion(realm, source, 0.1f, buffered, deviations);
-
-                switch (check)
-                {
-                    case "AuthoredPredictionHorizon":
-                        Assert.That(deviations, Has.No.Member("Authored extrapolation horizon"));
-                        yield break;
-                    case "BufferedVisibility":
-                        Assert.That(deviations, Has.No.Member("Buffered visibility"));
-                        yield break;
-                    case "SharedTimestamp":
-                        Assert.That(deviations, Has.No.Member("Shared observation timestamp"));
-                        yield break;
-                    case "BufferReducesCadenceRipple":
-                        immediate.WriteReport("Immediate timeline");
-                        buffered.WriteReport("100 ms shared buffer");
-                        Assert.That(buffered.VelocityError, Is.LessThan(immediate.VelocityError * 0.5),
-                            "A shared playback timeline must substantially reduce visible packet-cadence ripple.");
-                        yield break;
-                    case "SmoothingReducesDistanceError":
-                        Assert.That(buffered.DistanceError, Is.LessThan(buffered.RawDistanceError * 0.7),
-                            "Residual smoothing must reduce positional measurement error, independently of packet stepping.");
-                        yield break;
-                    case "MaximumRelativeDistance":
-                        Assert.That(buffered.MaximumRelativeDistance, Is.LessThan(25));
-                        yield break;
-                }
                 yield return MeasureBufferedStopAndRestart(realm, source, deviations);
+                immediate.WriteReport("Immediate timeline");
+                buffered.WriteReport("100 ms shared buffer");
 
                 // Assert
-                switch (check)
-                {
-                    case "StopRestartAlignment":
-                        Assert.That(deviations, Has.No.Member("Stop or restart alignment"));
-                        break;
-                    case "StopRestartSpeed":
-                        Assert.That(deviations, Has.No.Member("Stop or restart speed"));
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-                }
+                Assert.That(authoredDelay, Is.EqualTo(0.1f));
+                Assert.That(authoredSpeed, Is.EqualTo(360));
+                Assert.That(authoredImpairments, Is.True);
+                Assert.That(deviations, Is.Empty);
+                Assert.That(buffered.VelocityError, Is.LessThan(immediate.VelocityError * 0.5),
+                    "A shared playback timeline must substantially reduce visible packet-cadence ripple.");
+                Assert.That(buffered.DistanceError, Is.LessThan(buffered.RawDistanceError * 0.7),
+                    "Residual smoothing must reduce positional measurement error, independently of packet stepping.");
+                Assert.That(buffered.MaximumRelativeDistance, Is.LessThan(25));
 
             }
             finally
@@ -287,11 +201,9 @@ namespace Emas.Tests.Samples
         /// Noisy 560-knot motion retains extrapolation and smoothing quality over time; disabling bird extrapolation preserves
         /// moving observations and only settles corrections once a packet is held.
         /// </summary>
-        /// <param name="check">The observed result to verify.</param>
         /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator RelativeWorld_FastMotionDoesNotDegradeOverTimeOrExtrapolateHeldBirdPackets(
-            [ValueSource(nameof(FastMotionDoesNotDegradeOverTimeOrExtrapolateHeldBirdPacketsChecks))] string check)
+        public IEnumerator RelativeWorld_FastMotionDoesNotDegradeOverTimeOrExtrapolateHeldBirdPackets()
         {
             // Arrange
             int targetFrameRate = Application.targetFrameRate;
@@ -305,12 +217,6 @@ namespace Emas.Tests.Samples
                 SpatialSetup.For(realm).Timing.Playback = null;
                 Emas.RelativeWorld.GeoSource source = Find<Emas.RelativeWorld.GeoSource>();
                 bool startedWithImpairments = source.AutomaticAdvance && source.SimulateJitterAndDelay;
-
-                if (check == "StartsWithImpairments")
-                {
-                    Assert.That(startedWithImpairments, Is.True);
-                    yield break;
-                }
                 source.SpeedKilometersPerHour = 1037.12f;
                 source.enabled = false;
                 double sdkStarted = Time.realtimeSinceStartupAsDouble;
@@ -337,82 +243,20 @@ namespace Emas.Tests.Samples
                     ghost.GetRequired<Smoothing>().PositionHalfLife = 0.3f;
                 }
 
-                if (check == "InitialBirdView")
-                {
-                    Assert.That(bird.GetComponentInChildren<View>(), Is.Not.Null);
-                    yield break;
-                }
-
                 List<string> deviations = new List<string>();
-                switch (check)
-                {
-                    case "BirdIdentity":
-                    case "TimedMotionData":
-                    case "ViewRetained":
-                    case "SustainedTravel":
-                    case "SourceClockRate":
-                    case "ReferenceTravelRate":
-                    case "ReferenceErrorBound":
-                    case "ReferenceErrorGrowth":
-                    case "RelativeDistanceErrorBound":
-                    case "RelativeDistanceErrorGrowth":
-                    case "RelativeVelocityErrorGrowth":
-                        yield return CheckSustainedFlight(realm, bird, origin, sdkStarted, check);
-                        yield break;
-                }
+                SampleMotionMetrics early = new SampleMotionMetrics();
+                SampleMotionMetrics late = new SampleMotionMetrics();
 
-                // Arrange. Give the newly enabled filter time to settle on the available flight feed.
-                yield return new WaitForSecondsRealtime(1.2f);
-
-                // Act. Disable prediction for the bird while the origin continues to predict.
+                // Act. Measure sustained flight, then observe fresh and held samples without bird extrapolation.
+                yield return MeasureFastMotion(realm, bird, origin, sdkStarted, early, late, deviations);
                 bird.GetRequired<Extrapolation>().enabled = false;
-                if (check == "InitialBirdViewWithoutPrediction")
-                {
-                    Assert.That(bird.GetComponentInChildren<View>(), Is.Not.Null);
-                    yield break;
-                }
-
-                bool heldPacket = check == "HeldSampleAndRange" || check == "HeldPoseDrift" || check == "HeldPoseConvergence";
-                if (!heldPacket)
-                {
-                    yield return MeasureMovingBirdWithoutExtrapolation(source, bird, origin, deviations);
-                }
-
-                switch (check)
-                {
-                    case "VisibleWithoutPrediction":
-                        Assert.That(deviations, Has.No.Member("Visibility and view identity without bird extrapolation"));
-                        yield break;
-                    case "MotionWithoutPrediction":
-                        Assert.That(deviations, Has.No.Member("Motion data without bird extrapolation"));
-                        yield break;
-                    case "MonotonicWithoutPrediction":
-                        Assert.That(deviations, Has.No.Member("Sample time moved backwards"));
-                        yield break;
-                    case "RelativeDistanceWithoutPrediction":
-                        Assert.That(deviations, Has.No.Member("Relative distance without bird extrapolation"));
-                        yield break;
-                    case "FreshMotionWithoutPrediction":
-                        Assert.That(deviations, Has.No.Member("Fresh motion without bird extrapolation"));
-                        yield break;
-                }
+                yield return MeasureMovingBirdWithoutExtrapolation(source, bird, origin, deviations);
                 yield return MeasureHeldBirdPacket(realm, source, bird, deviations);
 
                 // Assert
-                switch (check)
-                {
-                    case "HeldSampleAndRange":
-                        Assert.That(deviations, Has.No.Member("Held sample and range"));
-                        break;
-                    case "HeldPoseDrift":
-                        Assert.That(deviations, Has.No.Member("Held pose drift"));
-                        break;
-                    case "HeldPoseConvergence":
-                        Assert.That(deviations, Has.No.Member("Held pose convergence"));
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-                }
+                Assert.That(startedWithImpairments, Is.True);
+                Assert.That(deviations, Is.Empty);
+                AssertFastMotionWindows(early, late);
             }
             finally
             {
@@ -501,64 +345,6 @@ namespace Emas.Tests.Samples
             }
         }
 
-        private static IEnumerator CheckSustainedFlight(Realm realm, Ghost bird, Ghost origin, double sdkStarted,
-            string check)
-        {
-            // Arrange
-            List<string> deviations = new List<string>();
-            SampleMotionMetrics early = new SampleMotionMetrics();
-            SampleMotionMetrics late = new SampleMotionMetrics();
-
-            // Act
-            yield return MeasureFastMotion(realm, bird, origin, sdkStarted, early, late, deviations);
-
-            // Assert
-            switch (check)
-            {
-                case "BirdIdentity":
-                    Assert.That(deviations, Has.No.Member("Bird identity during sustained flight"));
-                    yield break;
-                case "TimedMotionData":
-                    Assert.That(deviations, Has.No.Member("Motion data during sustained flight"));
-                    yield break;
-                case "ViewRetained":
-                    Assert.That(deviations, Has.No.Member("View retained during sustained flight"));
-                    yield break;
-                case "SustainedTravel":
-                    Assert.That(deviations, Has.No.Member("Sustained flight travel"));
-                    yield break;
-                case "SourceClockRate":
-                    Assert.That(
-                        late.SourceProgress,
-                            Is.InRange(0.95, 1.05), "SDK timestamps must advance at the realtime clock rate.");
-                    yield break;
-                case "ReferenceTravelRate":
-                    Assert.That(late.ReferenceProgress,
-                        Is.InRange(0.95, 1.05), "Reference travel must keep pace with the SDK.");
-                    yield break;
-                case "ReferenceErrorBound":
-                    Assert.That(
-                        late.ReferenceError, Is.LessThan(5), "Reference lag must remain bounded.");
-                    yield break;
-                case "ReferenceErrorGrowth":
-                    Assert.That(late.ReferenceError, Is.LessThan(early.ReferenceError * 2 + 1));
-                    yield break;
-                case "RelativeDistanceErrorBound":
-                    Assert.That(
-                        late.DistanceError, Is.LessThan(1.5), "The bird must stay within its relative orbit.");
-                    yield break;
-                case "RelativeDistanceErrorGrowth":
-                    Assert.That(late.DistanceError, Is.LessThan(early.DistanceError * 2 + 0.25));
-                    yield break;
-                case "RelativeVelocityErrorGrowth":
-                    Assert.That(late.VelocityError, Is.LessThan(early.VelocityError * 2 + 2),
-                        "Frame-to-frame jitter must not grow with time spent tracking the moving source.");
-                    yield break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown sustained-flight case.");
-            }
-        }
-
         private static IEnumerator MeasureFastMotion(Realm realm, Ghost bird, Ghost origin, double sdkStarted,
             SampleMotionMetrics early, SampleMotionMetrics late, List<string> deviations)
         {
@@ -566,6 +352,7 @@ namespace Emas.Tests.Samples
             Spatial originSpatial = origin.GetRequired<Spatial>();
             Extrapolation originExtrapolation = origin.GetRequired<Extrapolation>();
             View view = bird.GetComponentInChildren<View>();
+            RecordDeviation(deviations, view != null, "Bird view before sustained flight");
             Double3 initialObservation = spatial.Position;
             SampleMotionMetrics entire = new SampleMotionMetrics();
             bool retainedView = true;
@@ -618,12 +405,28 @@ namespace Emas.Tests.Samples
             RecordDeviation(deviations, travel > 5000, "Sustained flight travel");
         }
 
+        private static void AssertFastMotionWindows(SampleMotionMetrics early, SampleMotionMetrics late)
+        {
+            Assert.That(
+                late.SourceProgress, Is.InRange(0.95, 1.05), "Fresh SDK timestamps must retain the realtime clock rate.");
+            Assert.That(late.ReferenceProgress, Is.InRange(0.95, 1.05), "The reference must continue travelling with the SDK.");
+            Assert.That(
+                late.ReferenceError, Is.LessThan(5), "Strong filtering must not accumulate lag behind the capped SDK target.");
+            Assert.That(late.ReferenceError, Is.LessThan(early.ReferenceError * 2 + 1));
+            Assert.That(
+                late.DistanceError, Is.LessThan(1.5), "The noisy bird must remain on its relative orbit after long travel.");
+            Assert.That(late.DistanceError, Is.LessThan(early.DistanceError * 2 + 0.25));
+            Assert.That(late.VelocityError, Is.LessThan(early.VelocityError * 2 + 2),
+                "Frame-to-frame jitter must not grow with time spent tracking the moving source.");
+        }
+
         private static IEnumerator MeasureMovingBirdWithoutExtrapolation(Emas.RelativeWorld.GeoSource source,
             Ghost bird, Ghost origin, List<string> deviations)
         {
             Spatial spatial = bird.GetRequired<Spatial>();
             Extrapolation extrapolation = bird.GetRequired<Extrapolation>();
             View view = bird.GetComponentInChildren<View>();
+            RecordDeviation(deviations, view != null, "Bird view before disabling extrapolation");
             Double3 initialObservation = spatial.Position;
             Timestamp previousSample = spatial.PositionTime.Value;
             int freshObservations = 0;

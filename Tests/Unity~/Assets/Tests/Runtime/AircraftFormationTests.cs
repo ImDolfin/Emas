@@ -11,36 +11,6 @@ namespace Emas.Tests.Samples
     /// <summary>Exercises the cockpit sample through authored assets and public observation and presentation APIs.</summary>
     public sealed class AircraftFormationTests
     {
-        private static readonly string[] EqualSpeedAndCameraRelativeProjectionThroughManeuversChecks =
-        {
-            "ReferenceSpeed",
-            "WingmanSpeed",
-            "FormationSeparation",
-            "ReferenceAtUnityOrigin",
-            "ReferenceRotation",
-            "FixedCamera",
-            "WingmanProjection",
-            "WingmanForwardPosition",
-            "AlignedTimestamps",
-            "AngularObservation",
-            "CombinedTurn"
-        };
-
-        private static readonly string[] IndependentTimestampsAndBoundedAngularPresentationChecks =
-        {
-            "WingmanViewsStayVisible",
-            "MonotonicTimestamps",
-            "ReferenceAtUnityOrigin",
-            "WingmenStayForward",
-            "MinimumSeparation",
-            "MaximumSeparation",
-            "FreshWingmanPackets",
-            "IndependentTimestamps",
-            "VariableTransportAge",
-            "BoundedBearingError",
-            "CombinedTurn"
-        };
-
         private Scene _scene;
 
         /// <summary>Unloads the authored scene and its tracked aircraft after each consumer scenario.</summary>
@@ -57,10 +27,8 @@ namespace Emas.Tests.Samples
         /// All three aircraft retain equal Mach 1 velocity and forward separation through combined turns, pitch and bank with
         /// irregular manual steps.
         /// </summary>
-        /// <param name="check">The observed result to verify.</param>
         [UnityTest]
-        public IEnumerator CleanFlight_EqualSpeedAndCameraRelativeProjectionThroughManeuvers(
-            [ValueSource(nameof(EqualSpeedAndCameraRelativeProjectionThroughManeuversChecks))] string check)
+        public IEnumerator CleanFlight_EqualSpeedAndCameraRelativeProjectionThroughManeuvers()
         {
             // Arrange
             yield return Load(false);
@@ -131,54 +99,25 @@ namespace Emas.Tests.Samples
             }
 
             // Assert
-            switch (check)
-            {
-                case "ReferenceSpeed":
-                    Assert.That(speedError, Is.LessThanOrEqualTo(0.02));
-                    break;
-                case "WingmanSpeed":
-                    Assert.That(wingmanSpeedError, Is.LessThanOrEqualTo(0.00001));
-                    break;
-                case "FormationSeparation":
-                    Assert.That(separationError, Is.LessThan(0.00001));
-                    break;
-                case "ReferenceAtUnityOrigin":
-                    Assert.That(referenceDrift, Is.LessThan(0.001f));
-                    break;
-                case "ReferenceRotation":
-                    Assert.That(referenceRotation, Is.LessThan(0.02f));
-                    break;
-                case "FixedCamera":
-                    Assert.That(cameraStayedFixed, Is.True);
-                    break;
-                case "WingmanProjection":
-                    Assert.That(projectionError, Is.LessThan(0.002f));
-                    break;
-                case "WingmanForwardPosition":
-                    Assert.That(smallestForwardPosition, Is.GreaterThan(200));
-                    break;
-                case "AlignedTimestamps":
-                    Assert.That(capturesAligned, Is.True);
-                    break;
-                case "AngularObservation":
-                    Assert.That(angularMotionPresent, Is.True);
-                    break;
-                case "CombinedTurn":
-                    Assert.That(maximumTurn, Is.GreaterThan(35), "The scenario must actually exercise combined angular motion.");
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+            Assert.That(speedError, Is.LessThanOrEqualTo(0.02));
+            Assert.That(wingmanSpeedError, Is.LessThanOrEqualTo(0.00001));
+            Assert.That(separationError, Is.LessThan(0.00001));
+            Assert.That(referenceDrift, Is.LessThan(0.001f));
+            Assert.That(referenceRotation, Is.LessThan(0.02f));
+            Assert.That(cameraStayedFixed, Is.True);
+            Assert.That(projectionError, Is.LessThan(0.002f));
+            Assert.That(smallestForwardPosition, Is.GreaterThan(200));
+            Assert.That(capturesAligned, Is.True);
+            Assert.That(angularMotionPresent, Is.True);
+            Assert.That(maximumTurn, Is.GreaterThan(35), "The scenario must actually exercise combined angular motion.");
         }
 
         /// <summary>
         /// Independent noisy, delayed capture streams preserve forward wingmen, monotonic timestamps and bounded bearing error
         /// through irregular presentation frames.
         /// </summary>
-        /// <param name="check">The observed result to verify.</param>
         [UnityTest]
-        public IEnumerator DelayedFlight_IndependentTimestampsAndBoundedAngularPresentation(
-            [ValueSource(nameof(IndependentTimestampsAndBoundedAngularPresentationChecks))] string check)
+        public IEnumerator DelayedFlight_IndependentTimestampsAndBoundedAngularPresentation()
         {
             // Arrange
             yield return Load(true);
@@ -252,48 +191,20 @@ namespace Emas.Tests.Samples
                 + " deg; capture ages=" + minimumAge + ".." + maximumAge + " s; max turn=" + maximumTurn + " deg");
 
             // Assert
-            switch (check)
-            {
-                case "WingmanViewsStayVisible":
-                    Assert.That(viewsStayedVisible, Is.True);
-                    break;
-                case "MonotonicTimestamps":
-                    Assert.That(samplesStayedMonotonic, Is.True);
-                    break;
-                case "ReferenceAtUnityOrigin":
-                    Assert.That(maximumReferenceDrift, Is.LessThan(0.001f));
-                    break;
-                case "WingmenStayForward":
-                    Assert.That(minimumForward, Is.GreaterThan(200));
-                    break;
-                case "MinimumSeparation":
-                    Assert.That(minimumDistance, Is.GreaterThanOrEqualTo(290));
-                    break;
-                case "MaximumSeparation":
-                    Assert.That(maximumDistance, Is.LessThanOrEqualTo(430));
-                    break;
-                case "FreshWingmanPackets":
-                    Assert.That(fresh, Has.All.GreaterThan(25));
-                    break;
-                case "IndependentTimestamps":
-                    Assert.That(independentCaptures, Is.True);
-                    break;
-                case "VariableTransportAge":
-                    Assert.That(maximumAge - minimumAge,
-                        Is.GreaterThan(0.02), "Transport age must vary across streams and frames.");
-                    break;
-                case "BoundedBearingError":
-                    Assert.That(
-                        maximumBearingError,
-                        Is.LessThan(10),
-                        "Wingmen must remain useful angular references under default impairments.");
-                    break;
-                case "CombinedTurn":
-                    Assert.That(maximumTurn, Is.GreaterThan(20));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+            Assert.That(viewsStayedVisible, Is.True);
+            Assert.That(samplesStayedMonotonic, Is.True);
+            Assert.That(maximumReferenceDrift, Is.LessThan(0.001f));
+            Assert.That(minimumForward, Is.GreaterThan(200));
+            Assert.That(minimumDistance, Is.GreaterThanOrEqualTo(290));
+            Assert.That(maximumDistance, Is.LessThanOrEqualTo(430));
+            Assert.That(fresh, Has.All.GreaterThan(25));
+            Assert.That(independentCaptures, Is.True);
+            Assert.That(maximumAge - minimumAge, Is.GreaterThan(0.02), "Transport age must vary across streams and frames.");
+            Assert.That(
+                maximumBearingError,
+                Is.LessThan(10),
+                "Wingmen must remain useful angular references under default impairments.");
+            Assert.That(maximumTurn, Is.GreaterThan(20));
         }
 
         private IEnumerator Load(bool impairments)
@@ -325,22 +236,23 @@ namespace Emas.Tests.Samples
                     return component;
                 }
             }
-            throw new System.InvalidOperationException("Missing authored sample component: " + typeof(T).Name);
+            throw new InvalidOperationException("Missing authored sample component: " + typeof(T).Name);
         }
 
         private static SpatialSource FrameSource(Realm realm)
         {
             if (!SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context))
             {
-                throw new System.InvalidOperationException("The authored reference has no projection context.");
+                throw new InvalidOperationException("The authored reference has no projection context.");
             }
             return context.Source;
         }
+
         private static Ghost Aircraft(Realm realm, string id)
         {
             if (!realm.TryGetGhost(new Key("aircraft-formation", FlightSource.Kind, id), out IGhost ghost))
             {
-                throw new System.InvalidOperationException("Missing published aircraft: " + id);
+                throw new InvalidOperationException("Missing published aircraft: " + id);
             }
             return (Ghost)ghost;
         }

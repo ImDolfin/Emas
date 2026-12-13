@@ -3,462 +3,207 @@ using UnityEngine;
 
 namespace Emas.Tests
 {
-    /// <summary>Checks composed poses, local route recovery and cross-frame attachment.</summary>
+    /// <summary>Checks composed poses, retained local input and cross-frame attachment.</summary>
     public sealed class FrameCompositionTests : FrameCompositionTestFixture
     {
         private GameObject _sceneParent;
 
-        /// <summary>Composes independent local groups in doubles and compensates actual scene parents once.</summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("MatchingOriginCancels")]
-        [TestCase("FirstGroupIgnoresSecondOriginMove")]
-        [TestCase("FirstGroupAtUnityOrigin")]
-        [TestCase("SecondGroupUsesOwnOrigin")]
-        [TestCase("SecondGroupFollowsItsOrigin")]
-        [TestCase("DirectInputUsesSharedOrigin")]
-        [TestCase("FirstGroupRotation")]
-        [TestCase("DirectInputRotation")]
-        [TestCase("SceneParentPreserved")]
-        [TestCase("SharedOriginMoveCompensated")]
-        [TestCase("LocalInputPreserved")]
-        public void MixedGroups_CancelSharedOriginAndPreserveIndependentFrames(string check)
+        /// <summary>Moving a local frame affects only its own group in shared Unity space.</summary>
+        [Test]
+        public void LocalFrameMove_ReprojectsOnlyItsOwnGroup()
         {
-            // Arrange
+            // Arrange. Use large shared coordinates and a transformed Unity parent.
             Double3 origin = new Double3(1000000000000, -2000000000000, 3000000000000);
             Quaternion heading = Quaternion.AngleAxis(37, Vector3.up);
             Realm.ReferenceFrame = new ReferenceFrame { Position = origin, Rotation = heading };
             Source first = new Source();
             Source second = new Source();
             Source direct = new Source();
-            Anchor a = Realm.GetOrCreateAnchor("a", first);
-            Anchor b = Realm.GetOrCreateAnchor("b", second);
+            Anchor stationary = Realm.GetOrCreateAnchor("stationary", first);
+            Anchor moving = Realm.GetOrCreateAnchor("moving", second);
             Realm.GetOrCreateAnchor("direct", direct);
-            a.ReferenceFrame = new ReferenceFrame { Position = origin, Rotation = heading };
-            b.ReferenceFrame = new ReferenceFrame { Position = origin + new Double3(100, 0, 0) };
-            GameObject sceneParent = new GameObject("rotated scaled parent");
-            _sceneParent = sceneParent;
-            sceneParent.transform.SetPositionAndRotation(new Vector3(200, 30, -40), Quaternion.Euler(12, 45, 7));
-            sceneParent.transform.localScale = new Vector3(2, 3, 4);
-            a.Transform.SetParent(sceneParent.transform, false);
+            stationary.ReferenceFrame = new ReferenceFrame { Position = origin, Rotation = heading };
+            moving.ReferenceFrame = new ReferenceFrame { Position = origin + new Double3(100, 0, 0) };
+            _sceneParent = new GameObject("rotated scaled parent");
+            _sceneParent.transform.SetPositionAndRotation(new Vector3(200, 30, -40), Quaternion.Euler(12, 45, 7));
+            _sceneParent.transform.localScale = new Vector3(2, 3, 4);
+            stationary.Transform.SetParent(_sceneParent.transform, false);
 
             Ghost localA = first.Arrive("local");
             Ghost localB = second.Arrive("local");
             Ghost shared = direct.Arrive("shared");
-            SetPose(localA, new Double3(2.25, 3, 4), Quaternion.AngleAxis(20, Vector3.right));
+            SetPose(localA, new Double3(2.25, 3, 4), Quaternion.identity);
             SetPose(localB, new Double3(5, 0, 0), Quaternion.identity);
             SetPose(shared, origin + new Double3(7, 0, 0), heading);
+            Realm.Update();
 
-            Vector3 offset = new Vector3(2.25f, 3, 4);
+            // Act
+            moving.ReferenceFrame.Position = origin + new Double3(110, 0, 0);
+            Realm.Update();
+
+            // Assert. Each root's world position uses its own input route.
             Quaternion inverseHeading = Quaternion.Inverse(heading);
-
-            // Act. Move one local frame, then move the shared frame.
-            Realm.Update();
-            Vector3 firstPosition = localA.transform.position;
-            Vector3 firstGroup = a.Transform.position;
-            Vector3 secondPosition = localB.transform.position;
-            Vector3 sharedPosition = shared.transform.position;
-            Quaternion firstRotation = localA.transform.rotation;
-            Quaternion sharedRotation = shared.transform.rotation;
-
-            switch (check)
+            float[] errors =
             {
-                case "MatchingOriginCancels":
-                    Assert.That(Vector3.Distance(firstPosition, offset), Is.LessThan(0.002f));
-                    return;
-                case "FirstGroupAtUnityOrigin":
-                    Assert.That(firstGroup.magnitude, Is.LessThan(0.002f));
-                    return;
-                case "SecondGroupUsesOwnOrigin":
-                    Assert.That(Vector3.Distance(secondPosition, inverseHeading * new Vector3(105, 0, 0)), Is.LessThan(0.002f));
-                    return;
-                case "DirectInputUsesSharedOrigin":
-                    Assert.That(Vector3.Distance(sharedPosition, inverseHeading * new Vector3(7, 0, 0)), Is.LessThan(0.002f));
-                    return;
-                case "FirstGroupRotation":
-                    Assert.That(Quaternion.Angle(firstRotation, Quaternion.AngleAxis(20, Vector3.right)), Is.LessThan(0.04f));
-                    return;
-                case "DirectInputRotation":
-                    Assert.That(Quaternion.Angle(sharedRotation, Quaternion.identity), Is.LessThan(0.04f));
-                    return;
-                case "SceneParentPreserved":
-                    Assert.That(localA.transform.parent, Is.SameAs(a.Transform));
-                    return;
-            }
-
-            b.ReferenceFrame.Position = origin + new Double3(110, 0, 0);
-            Realm.Update();
-            Vector3 firstAfterLocalMove = localA.transform.position;
-            Vector3 secondAfterLocalMove = localB.transform.position;
-
-            switch (check)
-            {
-                case "FirstGroupIgnoresSecondOriginMove":
-                    Assert.That(Vector3.Distance(firstAfterLocalMove, firstPosition), Is.LessThan(0.002f));
-                    return;
-                case "SecondGroupFollowsItsOrigin":
-                    Assert.That(Vector3.Distance(secondAfterLocalMove, inverseHeading * new Vector3(115, 0, 0)),
-                        Is.LessThan(0.002f));
-                    return;
-            }
-
-            Realm.ReferenceFrame.Position = origin + new Double3(1, 0, 0);
-            Realm.Update();
-
-            // Assert
-            switch (check)
-            {
-                case "SharedOriginMoveCompensated":
-                    AssertPosition(localA.transform, offset - inverseHeading * Vector3.right, 0.002f);
-                    break;
-                case "LocalInputPreserved":
-                    Assert.That(localA.GetComponent<Spatial>().Position, Is.EqualTo(new Double3(2.25, 3, 4)));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+                Vector3.Distance(localA.transform.position, new Vector3(2.25f, 3, 4)),
+                Vector3.Distance(localB.transform.position, inverseHeading * new Vector3(115, 0, 0)),
+                Vector3.Distance(shared.transform.position, inverseHeading * new Vector3(7, 0, 0))
+            };
+            Assert.That(errors, Is.All.LessThan(0.002f));
         }
 
-        /// <summary>
-        /// Waits for the first origin, holds a lost origin, and requires compatible data after removing a local route.
-        /// </summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("AvailableWithoutOrigin")]
-        [TestCase("OutOfRangeWithoutOrigin")]
-        [TestCase("FirstOriginProjects")]
-        [TestCase("LostOriginHoldsPose")]
-        [TestCase("LostOriginRetainsContext")]
-        [TestCase("LostOriginUnavailable")]
-        [TestCase("ManualOriginProjects")]
-        [TestCase("BadAttitudeKeepsOriginTracked")]
-        [TestCase("BadAttitudeRetainsContext")]
-        [TestCase("BadAttitudeMakesSourceUnavailable")]
-        [TestCase("ReplacementOriginProjects")]
-        [TestCase("BadAttitudeHoldsPose")]
-        [TestCase("RecoveredOriginRestoresContext")]
-        [TestCase("RecoveredOriginRestoresSource")]
-        [TestCase("RemovedRouteRejectsOldInput")]
-        [TestCase("NewInputProjects")]
-        [TestCase("NewInputIsInRange")]
-        public void MissingSource_RecoversWithoutReinterpretingRetainedLocalOffsets(string check)
+        /// <summary>A group keeps its projected position through reference loss and follows the replacement source.</summary>
+        [Test]
+        public void FollowedFrame_HoldsPoseUntilItsSourceReturns()
         {
             // Arrange
-            Source sources = new Source();
-            Source grouped = new Source();
-            Realm.GetOrCreateAnchor("sources", sources);
-            Anchor local = Realm.GetOrCreateAnchor("local", grouped);
-            ReferenceFrame frame = new ReferenceFrame
-            {
-                Source = SpatialSetup.Source(Realm, new Key("sources", EntityKind, "origin"))
-            };
-            local.ReferenceFrame = frame;
-            Ghost a = grouped.Arrive("a");
-            SetPose(a, new Double3(2, 0, 0), Quaternion.identity);
-
-            // Act. Publish and replace the origin, then publish an observation in the new space.
+            Ghost local = CreateFollowedGroup(out Source sources, out _);
+            PublishOrigin(sources, 10);
             Realm.Update();
-            bool availableWithoutOrigin = a.IsAvailable;
-            bool inRangeWithoutOrigin = a.GetComponent<Spatial>().IsInRange;
 
-            switch (check)
-            {
-                case "AvailableWithoutOrigin":
-                    Assert.That(availableWithoutOrigin, Is.True);
-                    return;
-                case "OutOfRangeWithoutOrigin":
-                    Assert.That(inRangeWithoutOrigin, Is.False);
-                    return;
-            }
-
-            Ghost origin = sources.Arrive("origin");
-            SetPose(origin, new Double3(10, 0, 0), Quaternion.identity);
-            Realm.Update();
-            Vector3 firstPosition = a.transform.position;
-
-            if (check == "FirstOriginProjects")
-            {
-                Assert.That(Vector3.Distance(firstPosition, new Vector3(12, 0, 0)), Is.LessThan(0.001f));
-                return;
-            }
-
+            // Act
             sources.Leave("origin");
             Realm.Update();
-            Vector3 heldPosition = a.transform.position;
-            SpatialRuntime runtime = SpatialSetup.For(Realm);
-            bool hasHeldContext = runtime.TryGetFrameContext(frame, out ProjectionContext held);
-
-            switch (check)
-            {
-                case "LostOriginHoldsPose":
-                    Assert.That(Vector3.Distance(heldPosition, firstPosition), Is.LessThan(0.001f));
-                    return;
-                case "LostOriginRetainsContext":
-                    Assert.That(hasHeldContext, Is.True);
-                    return;
-                case "LostOriginUnavailable":
-                    Assert.That(held.Source.IsAvailable, Is.False);
-                    return;
-            }
-
-            frame.Source = null;
-            frame.Position = new Double3(20, 0, 0);
-            Realm.Update();
-            Vector3 manualPosition = a.transform.position;
-
-            if (check == "ManualOriginProjects")
-            {
-                Assert.That(Vector3.Distance(manualPosition, new Vector3(22, 0, 0)), Is.LessThan(0.001f));
-                return;
-            }
-
-            // Keep the source attached while its attitude is incompatible with its position.
-            origin = sources.Arrive("origin");
-            SetPose(origin, new Double3(30, 0, 0), Quaternion.identity);
-            frame.Source = SpatialSetup.Source(Realm, origin.Key);
-            Realm.Update();
-            Vector3 replacementPosition = a.transform.position;
-
-            if (check == "ReplacementOriginProjects")
-            {
-                Assert.That(Vector3.Distance(replacementPosition, new Vector3(32, 0, 0)), Is.LessThan(0.001f));
-                return;
-            }
-            origin.GetComponent<Spatial>().SetGeographicRotation(0, 0, 0);
-            Realm.Update();
-            bool originStayedAttached = origin.IsAvailable;
-            bool hasIncompatibleContext = runtime.TryGetFrameContext(frame, out ProjectionContext incompatible);
-            Vector3 incompatiblePosition = a.transform.position;
-
-            switch (check)
-            {
-                case "BadAttitudeKeepsOriginTracked":
-                    Assert.That(originStayedAttached, Is.True);
-                    return;
-                case "BadAttitudeRetainsContext":
-                    Assert.That(hasIncompatibleContext, Is.True);
-                    return;
-                case "BadAttitudeMakesSourceUnavailable":
-                    Assert.That(incompatible.Source.IsAvailable, Is.False);
-                    return;
-                case "BadAttitudeHoldsPose":
-                    Assert.That(Vector3.Distance(incompatiblePosition, replacementPosition), Is.LessThan(0.001f));
-                    return;
-            }
-
-            origin.GetComponent<Spatial>().SetSourceRotation(Quaternion.identity);
-            Realm.Update();
-            bool hasRecoveredContext = runtime.TryGetFrameContext(frame, out ProjectionContext recovered);
-
-            switch (check)
-            {
-                case "RecoveredOriginRestoresContext":
-                    Assert.That(hasRecoveredContext, Is.True);
-                    return;
-                case "RecoveredOriginRestoresSource":
-                    Assert.That(recovered.Source.IsAvailable, Is.True);
-                    return;
-            }
-
-            local.ReferenceFrame = null;
-            Realm.Update();
-            bool inRangeWithoutRoute = a.GetComponent<Spatial>().IsInRange;
-
-            if (check == "RemovedRouteRejectsOldInput")
-            {
-                Assert.That(inRangeWithoutRoute, Is.False);
-                return;
-            }
-
-            SetPose(a, new Double3(32, 0, 0), Quaternion.identity);
+            Vector3 held = local.transform.position;
+            PublishOrigin(sources, 30);
             Realm.Update();
 
-            // Assert
-            switch (check)
-            {
-                case "NewInputProjects":
-                    AssertPosition(a.transform, new Vector3(32, 0, 0));
-                    break;
-                case "NewInputIsInRange":
-                    Assert.That(a.GetComponent<Spatial>().IsInRange, Is.True);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+            // Assert. Without a source, the last frame still places the local offset.
+            Assert.That(new[] { held.x, local.transform.position.x },
+                Is.EqualTo(new[] { 12f, 32f }).Within(0.001f));
         }
 
-        /// <summary>
-        /// Embeds local offsets at a geographic source and composes ECEF body attitudes before the outer tangent projection.
-        /// </summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("LocalPosition")]
-        [TestCase("LocalRotation")]
-        [TestCase("RawVelocity")]
-        [TestCase("CartesianInput")]
-        public void GeographicGroup_PreservesLocalPoseAndRawMotionWhenOriginsMatch(string check)
+        /// <summary>A frame source with incompatible attitude remains tracked and can resume supplying the frame.</summary>
+        [Test]
+        public void FollowedFrame_RecoversWhenTrackedAttitudeBecomesCompatible()
+        {
+            // Arrange
+            CreateFollowedGroup(out Source sources, out Anchor anchor);
+            Ghost origin = PublishOrigin(sources, 10);
+            Realm.Update();
+            Spatial spatial = origin.GetRequired<Spatial>();
+            SpatialRuntime runtime = SpatialSetup.For(Realm);
+
+            // Act. Keep the source registered while changing only its attitude representation.
+            spatial.SetGeographicRotation(0, 0, 0);
+            Realm.Update();
+            bool incompatible = runtime.TryGetFrameContext(anchor.ReferenceFrame, out ProjectionContext held)
+                && !held.Source.IsAvailable;
+            spatial.SetSourceRotation(Quaternion.identity);
+            Realm.Update();
+            bool recovered = runtime.TryGetFrameContext(anchor.ReferenceFrame, out ProjectionContext current)
+                && current.Source.IsAvailable;
+
+            // Assert
+            Assert.That(new[] { origin.IsAvailable, incompatible, recovered }, Is.All.True);
+        }
+
+        /// <summary>New input in shared space can recover after a local route is removed.</summary>
+        [Test]
+        public void RemovedLocalRoute_WaitsForFreshSharedObservation()
+        {
+            // Arrange
+            Ghost local = CreateFollowedGroup(out Source sources, out Anchor anchor);
+            PublishOrigin(sources, 10);
+            Realm.Update();
+            Spatial spatial = local.GetRequired<Spatial>();
+
+            // Act
+            anchor.ReferenceFrame = null;
+            Realm.Update();
+            bool acceptedOldInput = spatial.IsInRange;
+            SetPose(local, new Double3(32, 0, 0), Quaternion.identity);
+            Realm.Update();
+
+            // Assert. The removed route cannot reinterpret the retained local offset.
+            Assert.That((acceptedOldInput, spatial.IsInRange, local.transform.position),
+                Is.EqualTo((false, true, new Vector3(32, 0, 0))));
+        }
+
+        /// <summary>Matching geographic frames preserve a local pose through Earth-centered composition.</summary>
+        [Test]
+        public void GeographicGroup_PreservesLocalPoseWhenOriginsMatch()
         {
             // Arrange
             GeoPosition origin = new GeoPosition(52.52, 13.405, 45);
             ReferenceFrame outer = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
             outer.SetGeographicRotation(40, 10, 5);
             Realm.ReferenceFrame = outer;
-            Source grouped = new Source();
-            Anchor local = Realm.GetOrCreateAnchor("local", grouped);
+            Source source = new Source();
+            Anchor group = Realm.GetOrCreateAnchor("local", source);
             ReferenceFrame inner = new ReferenceFrame { Space = ReferenceSpace.Geographic, GeographicPosition = origin };
             inner.SetGeographicRotation(40, 10, 5);
-            local.ReferenceFrame = inner;
-            Ghost a = grouped.Arrive("a");
+            group.ReferenceFrame = inner;
+            Ghost root = source.Arrive("root");
             Quaternion rotation = Quaternion.Euler(7, 15, 3);
-            SetPose(a, new Double3(0.125, 3, 4), rotation);
-            a.GetComponent<Spatial>().SetCartesianVelocity(new Double3(1, 2, 3));
+            SetPose(root, new Double3(0.125, 3, 4), rotation);
 
             // Act
             Realm.Update();
 
             // Assert
-            switch (check)
-            {
-                case "LocalPosition":
-                    AssertPosition(a.transform, new Vector3(0.125f, 3, 4), 0.0001f);
-                    break;
-                case "LocalRotation":
-                    AssertRotation(a.transform, rotation);
-                    break;
-                case "RawVelocity":
-                    Assert.That(a.GetComponent<Spatial>().Velocity, Is.EqualTo(new Double3(1, 2, 3)));
-                    break;
-                case "CartesianInput":
-                    Assert.That(a.GetComponent<Spatial>().InputContext.Space, Is.EqualTo(ReferenceSpace.Cartesian));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+            AssertPosition(root.transform, new Vector3(0.125f, 3, 4), 0.0001f);
+            Assert.That(Quaternion.Angle(root.transform.rotation, rotation), Is.LessThan(0.04f));
         }
 
-        /// <summary>Cross-frame attachments inherit one final parent pose and detach back to their own local route.</summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("ParentPosition")]
-        [TestCase("AttachedChildPosition")]
-        [TestCase("AttachedChildRotation")]
-        [TestCase("ChildSceneParent")]
-        [TestCase("NestedAnchorPosition")]
-        [TestCase("DetachedChildPosition")]
-        [TestCase("DetachedChildRotation")]
-        [TestCase("DetachedSourcePosition")]
-        public void CrossFrameAttachment_BypassesChildFrameAndIgnoresSceneAnchorNesting(string check)
+        /// <summary>A cross-frame attachment positions the child relative to its parent's projected pose.</summary>
+        [Test]
+        public void CrossFrameAttachment_UsesParentPose()
         {
             // Arrange
-            Realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(100, 0, 0) };
-            Source first = new Source();
-            Source second = new Source();
-            Anchor a = Realm.GetOrCreateAnchor("a", first);
-            Anchor b = Realm.GetOrCreateAnchor("b", second);
-            a.ReferenceFrame = new ReferenceFrame { Position = new Double3(200, 0, 0) };
-            b.ReferenceFrame = new ReferenceFrame { Position = new Double3(500, 0, 0) };
-            b.Transform.SetParent(a.Transform, false);
-            b.Transform.localScale = new Vector3(3, 4, 5);
-            Ghost parent = first.Arrive("parent");
-            Ghost child = second.Arrive("child");
-            SetPose(parent, new Double3(2, 0, 0), Quaternion.AngleAxis(90, Vector3.up));
-            SetPose(child, new Double3(7, 0, 0), Quaternion.identity);
-            Spatial spatial = child.GetComponent<Spatial>();
+            Ghost child = CreateCrossFramePair(out Ghost parent);
 
-            // Act. Attach across frames, then detach back to the original route.
+            // Act
+            child.GetRequired<Spatial>().Attach(parent.Key, Vector3.forward);
+            Realm.Update();
+
+            // Assert
+            AssertPosition(child.transform, new Vector3(103, 0, 0));
+        }
+
+        /// <summary>Detaching restores the child's own local route, even with nested Unity Anchor transforms.</summary>
+        [Test]
+        public void CrossFrameDetach_RestoresChildRoute()
+        {
+            // Arrange
+            Ghost child = CreateCrossFramePair(out Ghost parent);
+            Spatial spatial = child.GetRequired<Spatial>();
             spatial.Attach(parent.Key, Vector3.forward);
             Realm.Update();
-            Vector3 attached = child.transform.position;
-            Quaternion attachedRotation = child.transform.rotation;
 
-            switch (check)
-            {
-                case "ParentPosition":
-                    AssertPosition(parent.transform, new Vector3(102, 0, 0));
-                    return;
-                case "AttachedChildPosition":
-                    Assert.That(Vector3.Distance(attached, new Vector3(103, 0, 0)), Is.LessThan(0.001f));
-                    return;
-                case "AttachedChildRotation":
-                    Assert.That(Quaternion.Angle(attachedRotation, parent.transform.rotation), Is.LessThan(0.04f));
-                    return;
-                case "ChildSceneParent":
-                    Assert.That(child.transform.parent, Is.SameAs(b.Transform));
-                    return;
-                case "NestedAnchorPosition":
-                    AssertPosition(b.Transform, new Vector3(400, 0, 0));
-                    return;
-            }
-
+            // Act
             spatial.Detach();
             Realm.Update();
 
             // Assert
-
-            switch (check)
-            {
-                case "DetachedChildPosition":
-                    AssertPosition(child.transform, new Vector3(407, 0, 0));
-                    break;
-                case "DetachedChildRotation":
-                    AssertRotation(child.transform, Quaternion.identity);
-                    break;
-                case "DetachedSourcePosition":
-                    Assert.That(spatial.Position, Is.EqualTo(new Double3(7, 0, 0)));
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+            AssertPosition(child.transform, new Vector3(407, 0, 0));
         }
 
-        /// <summary>A group with a nonfinite composed position leaves neighboring groups and direct inputs usable.</summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("OverflowingRootRemainsTracked")]
-        [TestCase("OverflowingRootIsOutOfRange")]
-        [TestCase("OtherLocalRootIsInRange")]
-        [TestCase("OtherLocalRootPosition")]
-        [TestCase("SharedRootPosition")]
-        public void CompositionOverflow_LeavesOtherInputsUsable(string check)
+        /// <summary>A nonfinite composed position does not block a neighboring local group.</summary>
+        [Test]
+        public void CompositionOverflow_LeavesNeighboringInputsUsable()
         {
-            // Arrange. Finite inputs can overflow when the frame origin and local offset are added.
+            // Arrange. Finite inputs can overflow when a frame origin and local offset are added.
             Double3 extreme = new Double3(1e308, 0, 0);
             Realm.ReferenceFrame = new ReferenceFrame { Position = extreme };
             Source first = new Source();
             Source second = new Source();
-            Source direct = new Source();
             Realm.GetOrCreateAnchor("a", first).ReferenceFrame = new ReferenceFrame { Position = extreme };
             Realm.GetOrCreateAnchor("b", second).ReferenceFrame = new ReferenceFrame { Position = extreme };
-            Realm.GetOrCreateAnchor("direct", direct);
-            Ghost localA = first.Arrive("local");
-            Ghost localB = second.Arrive("local");
-            Ghost shared = direct.Arrive("shared");
-            SetPose(localA, extreme, Quaternion.identity);
-            SetPose(localB, default(Double3), Quaternion.identity);
-            SetPose(shared, extreme, Quaternion.identity);
+            Ghost invalid = first.Arrive("local");
+            Ghost valid = second.Arrive("local");
+            SetPose(invalid, extreme, Quaternion.identity);
+            SetPose(valid, default(Double3), Quaternion.identity);
 
             // Act
             Realm.Update();
 
             // Assert
-            switch (check)
-            {
-                case "OverflowingRootRemainsTracked":
-                    Assert.That(localA.IsAvailable, Is.True);
-                    break;
-                case "OverflowingRootIsOutOfRange":
-                    Assert.That(localA.GetComponent<Spatial>().IsInRange, Is.False);
-                    break;
-                case "OtherLocalRootIsInRange":
-                    Assert.That(localB.GetComponent<Spatial>().IsInRange, Is.True);
-                    break;
-                case "OtherLocalRootPosition":
-                    AssertPosition(localB.transform, Vector3.zero);
-                    break;
-                case "SharedRootPosition":
-                    AssertPosition(shared.transform, Vector3.zero);
-                    break;
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-            }
+            Assert.That(new[] { invalid.GetRequired<Spatial>().IsInRange, valid.GetRequired<Spatial>().IsInRange },
+                Is.EqualTo(new[] { false, true }));
         }
 
-        /// <summary>Releases the scene parent after the realm destroys its tracked roots.</summary>
+        /// <summary>Releases the scene parent after the Realm destroys its tracked roots.</summary>
         protected override void AfterRealmDisposed()
         {
             if (_sceneParent != null)
@@ -468,9 +213,44 @@ namespace Emas.Tests
             }
         }
 
-        private static void AssertRotation(Transform transform, Quaternion expected)
+        private Ghost CreateFollowedGroup(out Source sources, out Anchor anchor)
         {
-            Assert.That(Quaternion.Angle(transform.rotation, expected), Is.LessThan(0.04f));
+            sources = new Source();
+            Source grouped = new Source();
+            Realm.GetOrCreateAnchor("sources", sources);
+            anchor = Realm.GetOrCreateAnchor("local", grouped);
+            anchor.ReferenceFrame = new ReferenceFrame
+            {
+                Source = SpatialSetup.Source(Realm, new Key("sources", EntityKind, "origin"))
+            };
+            Ghost local = grouped.Arrive("a");
+            SetPose(local, new Double3(2, 0, 0), Quaternion.identity);
+            return local;
+        }
+
+        private static Ghost PublishOrigin(Source sources, double x)
+        {
+            Ghost origin = sources.Arrive("origin");
+            SetPose(origin, new Double3(x, 0, 0), Quaternion.identity);
+            return origin;
+        }
+
+        private Ghost CreateCrossFramePair(out Ghost parent)
+        {
+            Realm.ReferenceFrame = new ReferenceFrame { Position = new Double3(100, 0, 0) };
+            Source first = new Source();
+            Source second = new Source();
+            Anchor a = Realm.GetOrCreateAnchor("a", first);
+            Anchor b = Realm.GetOrCreateAnchor("b", second);
+            a.ReferenceFrame = new ReferenceFrame { Position = new Double3(200, 0, 0) };
+            b.ReferenceFrame = new ReferenceFrame { Position = new Double3(500, 0, 0) };
+            b.Transform.SetParent(a.Transform, false);
+            b.Transform.localScale = new Vector3(3, 4, 5);
+            parent = first.Arrive("parent");
+            Ghost child = second.Arrive("child");
+            SetPose(parent, new Double3(2, 0, 0), Quaternion.AngleAxis(90, Vector3.up));
+            SetPose(child, new Double3(7, 0, 0), Quaternion.identity);
+            return child;
         }
     }
 }

@@ -25,14 +25,6 @@ namespace Emas.Tests
                 return GetOrCreate<PreparedRoot>(id, EntityKind);
             }
 
-            /// <summary>Publishes a root that permits Spatial to be added later.</summary>
-            /// <param name="id">The source identity.</param>
-            /// <returns>The tracked root.</returns>
-            internal Ghost ArriveBare(string id)
-            {
-                return GetOrCreate<Ghost>(id, new Kind("frame.bare"));
-            }
-
             /// <summary>Removes one current source identity.</summary>
             /// <param name="id">The source identity.</param>
             internal void Leave(string id)

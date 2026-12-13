@@ -45,6 +45,9 @@ namespace Emas.Editor.Tests
 
         private sealed class DragScenario : IDisposable
         {
+            private readonly UnityEditor.Editor _inspector;
+            private readonly InspectorWindow _window;
+
             /// <summary>Gets the GameObject whose component order is edited.</summary>
             internal GameObject Root { get; }
 
@@ -59,9 +62,6 @@ namespace Emas.Editor.Tests
 
             /// <summary>Gets the final trait in the initial order.</summary>
             internal Extrapolation Extrapolation { get; }
-
-            private readonly UnityEditor.Editor _inspector;
-            private readonly InspectorWindow _window;
 
             /// <summary>Creates a Ghost with traits interleaved with an unrelated collider.</summary>
             internal DragScenario()
@@ -135,132 +135,69 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>A trait move waits for the current Inspector GUI pass to finish.</summary>
+        /// <summary>A deferred Inspector drag updates native trait order and preserves unrelated components.</summary>
+        /// <returns>Unity frames while the Inspector lays out and applies the two moves.</returns>
         [UnityTest]
-        public IEnumerator GhostInspector_DragDefersComponentMove()
+        public IEnumerator GhostInspector_DragReordersNativeTraits()
         {
             using (var scenario = new DragScenario())
             {
                 // Arrange
                 yield return scenario.Open();
+                Trait[] original = scenario.Ghost.Traits.ToArray();
+                Component[] unrelated = Array.FindAll(scenario.Root.GetComponents<Component>(), value => !(value is Trait));
+                BoxCollider collider = scenario.Root.GetComponent<BoxCollider>();
+                HideFlags flags = collider.hideFlags;
 
-                // Act
+                // Act. Move the first filter to the last row, then return it to the first row.
                 scenario.Drag(scenario.Smoothing, false);
                 Trait firstDuringDrag = scenario.Ghost.Traits[0];
                 yield return scenario.WaitForFirst(scenario.Packet);
-
-                // Assert
-                Assert.That(firstDuringDrag, Is.SameAs(scenario.Smoothing));
-            }
-        }
-
-        /// <summary>Dragging the first trait to the last row updates the Ghost trait order.</summary>
-        [UnityTest]
-        public IEnumerator GhostInspector_DragMovesTraitToLastRow()
-        {
-            using (var scenario = new DragScenario())
-            {
-                // Arrange
-                yield return scenario.Open();
-
-                // Act
-                scenario.Drag(scenario.Smoothing, false);
-                yield return scenario.WaitForFirst(scenario.Packet);
-
-                // Assert
-                Assert.That(scenario.Ghost.Traits, Is.EqualTo(new Trait[]
-                {
-                    scenario.Packet, scenario.Extrapolation, scenario.Smoothing
-                }));
-            }
-        }
-
-        /// <summary>Dragging a filter changes the order in which the native components appear.</summary>
-        [UnityTest]
-        public IEnumerator GhostInspector_DragReordersNativeFilters()
-        {
-            using (var scenario = new DragScenario())
-            {
-                // Arrange
-                yield return scenario.Open();
-
-                // Act
-                scenario.Drag(scenario.Smoothing, false);
-                yield return scenario.WaitForFirst(scenario.Packet);
-
-                // Assert
-                Assert.That(scenario.Root.GetComponents<Filter>(), Is.EqualTo(new Filter[]
-                {
-                    scenario.Packet, scenario.Smoothing
-                }));
-            }
-        }
-
-        /// <summary>Undo restores the order of the original trait components.</summary>
-        [UnityTest]
-        public IEnumerator GhostInspector_UndoRestoresTraitOrder()
-        {
-            using (var scenario = new DragScenario())
-            {
-                // Arrange
-                yield return scenario.Open();
-                Trait[] original = scenario.Ghost.Traits.ToArray();
-                scenario.Drag(scenario.Smoothing, false);
-                yield return scenario.WaitForFirst(scenario.Packet);
-
-                // Act
-                Undo.PerformUndo();
-
-                // Assert
-                Assert.That(scenario.Ghost.Traits, Is.EqualTo(original));
-            }
-        }
-
-        /// <summary>Redo reapplies the deferred trait move.</summary>
-        [UnityTest]
-        public IEnumerator GhostInspector_RedoReappliesTraitOrder()
-        {
-            using (var scenario = new DragScenario())
-            {
-                // Arrange
-                yield return scenario.Open();
-                scenario.Drag(scenario.Smoothing, false);
-                yield return scenario.WaitForFirst(scenario.Packet);
-                Undo.PerformUndo();
-
-                // Act
-                Undo.PerformRedo();
-
-                // Assert
-                Assert.That(scenario.Ghost.Traits, Is.EqualTo(new Trait[]
-                {
-                    scenario.Packet, scenario.Extrapolation, scenario.Smoothing
-                }));
-            }
-        }
-
-        /// <summary>Dragging the last trait to the first row restores its original position.</summary>
-        [UnityTest]
-        public IEnumerator GhostInspector_DragMovesTraitToFirstRow()
-        {
-            using (var scenario = new DragScenario())
-            {
-                // Arrange
-                yield return scenario.Open();
-                Trait[] original = scenario.Ghost.Traits.ToArray();
-                scenario.Drag(scenario.Smoothing, false);
-                yield return scenario.WaitForFirst(scenario.Packet);
-
-                // Act
+                Trait[] moved = scenario.Ghost.Traits.ToArray();
+                Filter[] filters = scenario.Root.GetComponents<Filter>();
                 scenario.Drag(scenario.Smoothing, true);
                 yield return scenario.WaitForFirst(scenario.Smoothing);
 
                 // Assert
+                Assert.That(firstDuringDrag, Is.SameAs(scenario.Smoothing));
+                Assert.That(moved, Is.EqualTo(new Trait[] { scenario.Packet, scenario.Extrapolation, scenario.Smoothing }));
+                Assert.That(filters, Is.EqualTo(new Filter[] { scenario.Packet, scenario.Smoothing }));
                 Assert.That(scenario.Ghost.Traits, Is.EqualTo(original));
+                Assert.That(Array.FindAll(scenario.Root.GetComponents<Component>(), value => !(value is Trait)),
+                    Is.EqualTo(unrelated));
+                Assert.That(collider.hideFlags, Is.EqualTo(flags));
+            }
+        }
+
+        /// <summary>One Undo and Redo replay a deferred Inspector drag.</summary>
+        /// <returns>Unity frames while the Inspector lays out and applies the initial move.</returns>
+        [UnityTest]
+        public IEnumerator GhostInspector_ReplaysTraitMoveThroughUndoAndRedo()
+        {
+            using (var scenario = new DragScenario())
+            {
+                // Arrange
+                yield return scenario.Open();
+                Trait[] original = scenario.Ghost.Traits.ToArray();
+                scenario.Drag(scenario.Smoothing, false);
+                yield return scenario.WaitForFirst(scenario.Packet);
+
+                // Act
+                Undo.PerformUndo();
+                Trait[] undone = scenario.Ghost.Traits.ToArray();
+                Undo.PerformRedo();
+
+                // Assert
+                Assert.That(undone, Is.EqualTo(original));
+                Assert.That(scenario.Ghost.Traits, Is.EqualTo(new Trait[]
+                {
+                    scenario.Packet, scenario.Extrapolation, scenario.Smoothing
+                }));
             }
         }
 
         /// <summary>A drop from a different Ghost leaves the edited trait order intact.</summary>
+        /// <returns>Unity frames while the Inspector lays out and processes the rejected drop.</returns>
         [UnityTest]
         public IEnumerator GhostInspector_DropRejectsTraitFromAnotherGhost()
         {
@@ -282,6 +219,7 @@ namespace Emas.Editor.Tests
 
                     // Assert
                     Assert.That(scenario.Ghost.Traits, Is.EqualTo(original));
+                    Assert.That(otherRoot.GetComponents<Trait>(), Is.EqualTo(new Trait[] { other }));
                 }
                 finally
                 {
@@ -290,27 +228,8 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Reordering traits preserves the order and identity of unrelated components.</summary>
-        [UnityTest]
-        public IEnumerator GhostInspector_DragPreservesUnrelatedComponents()
-        {
-            using (var scenario = new DragScenario())
-            {
-                // Arrange
-                yield return scenario.Open();
-                Component[] original = Array.FindAll(scenario.Root.GetComponents<Component>(), value => !(value is Trait));
-
-                // Act
-                scenario.Drag(scenario.Smoothing, false);
-                yield return scenario.WaitForFirst(scenario.Packet);
-
-                // Assert
-                Component[] retained = Array.FindAll(scenario.Root.GetComponents<Component>(), value => !(value is Trait));
-                Assert.That(retained, Is.EqualTo(original));
-            }
-        }
-
-        /// <summary>A prefab reopened after reordering retains the edited component order.</summary>
+        /// <summary>A prefab reopened after reordering retains the edited component order and settings.</summary>
+        /// <returns>Unity frames while the Inspector lays out and applies the initial move.</returns>
         [UnityTest]
         public IEnumerator GhostInspector_SavedPrefabRetainsReorderedTraits()
         {
@@ -335,6 +254,9 @@ namespace Emas.Editor.Tests
                         contents.GetComponent<Extrapolation>(),
                         contents.GetComponent<Smoothing>()
                     }));
+                    Smoothing saved = contents.GetComponent<Smoothing>();
+                    Assert.That(saved.enabled, Is.False);
+                    Assert.That(saved.PositionHalfLife, Is.EqualTo(0.17f));
                 }
                 finally
                 {

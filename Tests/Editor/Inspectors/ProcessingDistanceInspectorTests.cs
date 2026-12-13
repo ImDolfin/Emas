@@ -9,6 +9,7 @@ namespace Emas.Editor.Tests
     public sealed class ProcessingDistanceInspectorTests : InspectorTestFixture
     {
         /// <summary>A serialized radius edit applies to the running Realm.</summary>
+        /// <returns>Unity frames while the serialized settings apply.</returns>
         [UnityTest]
         public IEnumerator SerializedProcessingDistance_LiveEditApplies()
         {
@@ -25,6 +26,7 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>An unchanged authored radius allows a direct runtime override to persist.</summary>
+        /// <returns>Unity frames while the serialized settings apply.</returns>
         [UnityTest]
         public IEnumerator SerializedProcessingDistance_UnchangedAuthoringPreservesRuntimeOverride()
         {
@@ -43,6 +45,7 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>Undo restores the running Realm's previous authored radius.</summary>
+        /// <returns>Unity frames while the serialized settings apply.</returns>
         [UnityTest]
         public IEnumerator SerializedProcessingDistance_UndoRestoresPreviousRadius()
         {
@@ -69,6 +72,7 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>Redo reapplies the edited radius to the running Realm.</summary>
+        /// <returns>Unity frames while the serialized settings apply.</returns>
         [UnityTest]
         public IEnumerator SerializedProcessingDistance_RedoReappliesEditedRadius()
         {
@@ -97,6 +101,7 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>Turning off the authored processing limit clears the live radius.</summary>
+        /// <returns>Unity frames while the serialized settings apply.</returns>
         [UnityTest]
         public IEnumerator SerializedProcessingDistance_DisablingLimitClearsRadius()
         {
@@ -113,6 +118,7 @@ namespace Emas.Editor.Tests
         }
 
         /// <summary>A restarted Realm uses the edited authored radius.</summary>
+        /// <returns>Unity frames while the serialized settings apply.</returns>
         [UnityTest]
         public IEnumerator SerializedProcessingDistance_RestartUsesEditedRadius()
         {
@@ -129,7 +135,7 @@ namespace Emas.Editor.Tests
             Assert.That(SpatialSetup.For(setup.Realm).ProcessingDistance, Is.EqualTo(125));
         }
 
-        /// <summary>Invalid serialized processing radii are rejected at startup.</summary>
+        /// <summary>An invalid serialized processing radius rejects startup before the Realm is published.</summary>
         /// <param name="invalid">The invalid authored radius.</param>
         [TestCase(0d)]
         [TestCase(double.NaN)]
@@ -140,31 +146,11 @@ namespace Emas.Editor.Tests
             RealmSetup setup = CreateRealmWithInvalidRadius(invalid);
 
             // Act
-            TestDelegate start = setup.StartRealm;
+            System.Exception error = Assert.Catch(setup.StartRealm);
 
             // Assert
-            Assert.That(start,
-                Throws.InvalidOperationException.With.Message.Contains("pose processing distance must be positive and finite"));
-        }
-
-        /// <summary>A rejected radius leaves the Realm unpublished.</summary>
-        [Test]
-        public void SerializedProcessingDistance_InvalidRadiusLeavesRealmUnpublished()
-        {
-            // Arrange
-            RealmSetup setup = CreateRealmWithInvalidRadius(0);
-
-            // Act
-            try
-            {
-                setup.StartRealm();
-            }
-            catch (System.InvalidOperationException)
-            {
-                // Inspect the Realm left behind by the rejected startup.
-            }
-
-            // Assert
+            Assert.That(error, Is.TypeOf<System.InvalidOperationException>());
+            Assert.That(error.Message, Does.Contain("pose processing distance must be positive and finite"));
             Assert.That(setup.Realm, Is.Null);
         }
 

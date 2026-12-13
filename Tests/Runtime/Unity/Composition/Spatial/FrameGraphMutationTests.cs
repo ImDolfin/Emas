@@ -35,159 +35,84 @@ namespace Emas.Tests
             }
         }
 
-        /// <summary>Connecting a reverse edge rejects a frame cycle.</summary>
+        /// <summary>Rejects graph cycles and makes disposed registration handles harmless after replacement.</summary>
         [Test]
-        public void Connect_RejectsCycle()
+        public void Registration_DisallowsCyclesAndKeepsReplacementOwnership()
         {
-            using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
-            {
-                FrameRegistration first = RegisterLocal(runtime);
-                FrameRegistration second = RegisterLocal(runtime);
-                runtime.Connect(first, second);
-
-                Assert.Throws<InvalidOperationException>(() => runtime.Connect(second, first));
-            }
-        }
-
-        /// <summary>Connecting a disposed frame fails even when a replacement uses the same definition.</summary>
-        [Test]
-        public void Connect_RejectsReplacedHandle()
-        {
+            // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
             {
                 ReferenceFrame definition = new ReferenceFrame { Position = new Double3(1, 2, 3) };
                 FrameRegistration first = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
+                FrameRegistration other = runtime.RegisterFrame(new ReferenceFrame { Position = new Double3(4, 5, 6) },
+                    SpatialInputBasis.FrameLocal);
+
+                runtime.Connect(first, other);
+
+                // Act. Try the reverse edge, replace the registration, and reuse the stale handle.
+                Exception cycle = Assert.Catch(() => runtime.Connect(other, first));
                 first.Dispose();
                 FrameRegistration replacement = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
-
-                Assert.Throws<InvalidOperationException>(() => runtime.Connect(first, replacement));
-            }
-        }
-
-        /// <summary>Disposing a registration deactivates its handle.</summary>
-        [Test]
-        public void Dispose_DeactivatesFrameHandle()
-        {
-            using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
-            {
-                FrameRegistration frame = RegisterLocal(runtime);
-
-                frame.Dispose();
-
-                Assert.That(frame.IsActive, Is.False);
-            }
-        }
-
-        /// <summary>Disposing a stale handle keeps the replacement registered and available.</summary>
-        /// <param name="availability">Whether to observe frame availability after updating.</param>
-        [TestCase(false, TestName = "DisposeStaleHandle_LeavesReplacementActive")]
-        [TestCase(true, TestName = "DisposeStaleHandle_LeavesReplacementAvailable")]
-        public void DisposeStaleHandle_PreservesReplacement(bool availability)
-        {
-            using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
-            {
-                ReferenceFrame definition = new ReferenceFrame { Position = new Double3(1, 2, 3) };
-                FrameRegistration first = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
-                first.Dispose();
-                FrameRegistration replacement = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
-
                 first.Dispose();
                 runtime.Update();
+                Exception stale = Assert.Catch(() => runtime.Connect(first, replacement));
 
-                Assert.That(availability ? replacement.IsAvailable : replacement.IsActive, Is.True);
-            }
-        }
-
-        /// <summary>A replacement registration receives a distinct frame ID.</summary>
-        [Test]
-        public void RegisterReplacement_AssignsNewFrameId()
-        {
-            using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
-            {
-                ReferenceFrame definition = new ReferenceFrame { Position = new Double3(1, 2, 3) };
-                FrameRegistration first = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
-                first.Dispose();
-
-                FrameRegistration replacement = runtime.RegisterFrame(definition, SpatialInputBasis.FrameLocal);
-
+                // Assert
+                Assert.That(cycle, Is.TypeOf<InvalidOperationException>());
+                Assert.That(stale, Is.TypeOf<InvalidOperationException>());
+                Assert.That(first.IsActive, Is.False);
+                Assert.That(replacement.IsActive, Is.True);
+                Assert.That(replacement.IsAvailable, Is.True);
                 Assert.That(replacement.Id, Is.Not.EqualTo(first.Id));
+
+                replacement.Dispose();
+                other.Dispose();
             }
         }
 
-        /// <summary>A source callback rejects the reverse edge of a queued connection.</summary>
+        /// <summary>Rejects cycles across multiple queued graph edits made by one source callback.</summary>
         [Test]
-        public void SourceCallback_RejectsQueuedCycle()
+        public void SourceCallback_ValidatesQueuedGraphChangesBeforePublication()
         {
+            // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
             {
+                FrameSource source = new FrameSource();
+                runtime.RegisterFrame(new ReferenceFrame { Source = source }, SpatialInputBasis.Shared);
+                FrameRegistration a = runtime.RegisterFrame(
+                    new ReferenceFrame { Position = default(Double3) },
+                    SpatialInputBasis.FrameLocal);
+                FrameRegistration b = runtime.RegisterFrame(
+                    new ReferenceFrame { Position = default(Double3) },
+                    SpatialInputBasis.FrameLocal);
+                bool called = false;
                 bool rejected = false;
-                OnFirstSample(runtime, (first, second) =>
+                source.Sampled = () =>
                 {
-                    runtime.Connect(first, second);
-                    rejected = RejectsReverseConnection(runtime, first, second);
-                });
+                    called = true;
+                    runtime.Connect(a, b);
+                    try
+                    {
+                        runtime.Connect(b, a);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        rejected = true;
+                    }
+                    source.Sampled = null;
+                };
 
+                // Act. Apply the queued edges.
                 runtime.Update();
                 runtime.Update();
+                Exception publishedCycle = Assert.Catch(() => runtime.Connect(b, a));
 
-                Assert.That(rejected, Is.True);
+                // Assert
+                Assert.That(called, Is.True);
+                Assert.That(rejected, Is.True, "The second queued edge must be rejected during the callback.");
+
+                Assert.That(publishedCycle, Is.TypeOf<InvalidOperationException>());
             }
-        }
-
-        /// <summary>An accepted callback connection becomes visible to ordinary graph edits.</summary>
-        [Test]
-        public void SourceCallback_PublishesAcceptedConnection()
-        {
-            using (SpatialRuntime runtime = new SpatialRuntime(new FrameCompositionTestFixture.TestClock()))
-            {
-                FrameRegistration first = null;
-                FrameRegistration second = null;
-                OnFirstSample(runtime, (child, parent) =>
-                {
-                    first = child;
-                    second = parent;
-                    runtime.Connect(child, parent);
-                    RejectsReverseConnection(runtime, child, parent);
-                });
-
-                runtime.Update();
-                runtime.Update();
-
-                Assert.Throws<InvalidOperationException>(() => runtime.Connect(second, first));
-            }
-        }
-
-        private static bool RejectsReverseConnection(
-            SpatialRuntime runtime, FrameRegistration first, FrameRegistration second)
-        {
-            try
-            {
-                runtime.Connect(second, first);
-                return false;
-            }
-            catch (InvalidOperationException)
-            {
-                return true;
-            }
-        }
-
-        private static FrameRegistration RegisterLocal(SpatialRuntime runtime)
-        {
-            return runtime.RegisterFrame(new ReferenceFrame { Position = new Double3(1, 2, 3) },
-                SpatialInputBasis.FrameLocal);
-        }
-
-        private static void OnFirstSample(SpatialRuntime runtime, Action<FrameRegistration, FrameRegistration> connect)
-        {
-            FrameSource source = new FrameSource();
-            runtime.RegisterFrame(new ReferenceFrame { Source = source }, SpatialInputBasis.Shared);
-            FrameRegistration first = RegisterLocal(runtime);
-            FrameRegistration second = RegisterLocal(runtime);
-            source.Sampled = () =>
-            {
-                source.Sampled = null;
-                connect(first, second);
-            };
         }
     }
 }

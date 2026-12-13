@@ -33,38 +33,13 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>Inspecting a manually managed Realm does not advance source tracking.</summary>
+        /// <summary>
+        /// Opening the pose debugger and overlay, activating its Scene tool and changing selection leave an explicitly managed
+        /// Realm and its observed pose untouched.
+        /// </summary>
+        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
         public IEnumerator DiagnosticsAndOverlay_ObserveWithoutAdvancingTracking()
-        {
-            return OpenDiagnostics((detector, ghost, sceneObjects) => Assert.That(detector.Updates, Is.Zero));
-        }
-
-        /// <summary>Repainting diagnostics does not create application scene objects.</summary>
-        [UnityTest]
-        public IEnumerator DiagnosticsAndOverlay_LeaveApplicationSceneObjectsUnchanged()
-        {
-            return OpenDiagnostics((detector, ghost, sceneObjects) =>
-                Assert.That(FindApplicationSceneObjects(), Is.SubsetOf(sceneObjects)));
-        }
-
-        /// <summary>Inspecting a source observation does not apply its pose to the Ghost transform.</summary>
-        [UnityTest]
-        public IEnumerator DiagnosticsAndOverlay_DoNotApplyObservedPose()
-        {
-            return OpenDiagnostics((detector, ghost, sceneObjects) =>
-                Assert.That(ghost.transform.position, Is.EqualTo(Vector3.zero)));
-        }
-
-        /// <summary>A pinned tool stays active when the Inspector selection is cleared.</summary>
-        [UnityTest]
-        public IEnumerator PoseTool_PinnedGhostKeepsToolActiveAfterSelectionChanges()
-        {
-            return OpenDiagnostics((detector, ghost, sceneObjects) =>
-                Assert.That(ToolManager.activeToolType, Is.EqualTo(typeof(Emas.Editor.PoseTool))));
-        }
-
-        private static IEnumerator OpenDiagnostics(Action<DiagnosticsProbe, Ghost, HashSet<GameObject>> verify)
         {
             // Arrange. Update the Realm manually so an extra update from the Editor can be detected.
             yield return new EnterPlayMode();
@@ -87,6 +62,7 @@ namespace Emas.Editor.Tests
 
                     // Act. Activate the Scene tool and pin the root before clearing selection.
                     ToolManager.SetActiveTool(tool);
+                    Assert.That(ToolManager.activeToolType, Is.EqualTo(typeof(Emas.Editor.PoseTool)));
                     using (SerializedObject settings = new SerializedObject(tool))
                     {
                         settings.FindProperty("_pinnedGhost").objectReferenceValue = ghost;
@@ -101,8 +77,18 @@ namespace Emas.Editor.Tests
                     yield return null;
                     yield return null;
 
-                    // Assert
-                    verify(detector, ghost, sceneObjects);
+                    // Assert. Check that the repainted UI leaves tracking and scene state intact.
+                    Assert.That(detector.Updates, Is.Zero);
+                    Assert.That(realm.Anchors.Count, Is.EqualTo(1));
+                    // Graphics-backed Scene handles lazily create hidden editor meshes.
+                    // The debugger must not create application scene objects or advance tracking.
+                    Assert.That(FindApplicationSceneObjects(), Is.SubsetOf(sceneObjects));
+                    Assert.That(spatial.Position, Is.EqualTo(new Double3(10, 20, 30)));
+                    Assert.That(ghost.transform.position, Is.EqualTo(Vector3.zero));
+                    Assert.That(
+                        ToolManager.activeToolType,
+                        Is.EqualTo(typeof(Emas.Editor.PoseTool)),
+                        "Pinned inspection remains active after selection changes.");
                 }
                 finally
                 {

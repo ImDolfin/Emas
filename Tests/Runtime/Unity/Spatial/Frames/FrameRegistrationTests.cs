@@ -82,13 +82,8 @@ namespace Emas.Tests
         /// <summary>
         /// Runtime disposal invalidates registrations created by a source callback before their queued publication.
         /// </summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("SourceSampledOnce")]
-        [TestCase("ExistingFrameInactive")]
-        [TestCase("PendingFrameInactive")]
-        [TestCase("PendingFrameUnavailable")]
-        [TestCase("LaterUpdateRejected")]
-        public void DisposeDuringSampling_InvalidatesPendingFrameRegistration(string check)
+        [Test]
+        public void DisposeDuringSampling_InvalidatesPendingFrameRegistration()
         {
             // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new TimeSource()))
@@ -108,29 +103,16 @@ namespace Emas.Tests
                 runtime.Update();
                 bool? pendingWasActive = pending?.IsActive;
                 bool? pendingWasAvailable = pending?.IsAvailable;
+                Exception disposedError = Assert.Catch(() => runtime.Update());
                 pending?.Dispose();
 
                 // Assert
-                switch (check)
-                {
-                    case "SourceSampledOnce":
-                        Assert.That(source.Samples, Is.EqualTo(1));
-                        break;
-                    case "ExistingFrameInactive":
-                        Assert.That(existing.IsActive, Is.False);
-                        break;
-                    case "PendingFrameInactive":
-                        Assert.That(pendingWasActive, Is.False);
-                        break;
-                    case "PendingFrameUnavailable":
-                        Assert.That(pendingWasAvailable, Is.False);
-                        break;
-                    case "LaterUpdateRejected":
-                        Assert.Throws<ObjectDisposedException>(() => runtime.Update());
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-                }
+                Assert.That(source.Samples, Is.EqualTo(1));
+                Assert.That(existing.IsActive, Is.False);
+                Assert.That(pendingWasActive, Is.False);
+                Assert.That(pendingWasAvailable, Is.False);
+
+                Assert.That(disposedError, Is.TypeOf<ObjectDisposedException>());
             }
         }
 
@@ -157,14 +139,8 @@ namespace Emas.Tests
         }
 
         /// <summary>A connection from a queued reset callback supersedes an older pending parent assignment.</summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("ResetRuns")]
-        [TestCase("NestedUpdateRejected")]
-        [TestCase("TwoCompletedTicks")]
-        [TestCase("TwoSamples")]
-        [TestCase("FrameAvailable")]
-        [TestCase("NewestParentWins")]
-        public void ResetCallback_PreservesTheLatestRequestedParentConnection(string check)
+        [Test]
+        public void ResetCallback_PreservesTheLatestRequestedParentConnection()
         {
             // Arrange
             using (SpatialRuntime runtime = new SpatialRuntime(new TimeSource()))
@@ -207,44 +183,20 @@ namespace Emas.Tests
                 runtime.Update();
 
                 // Assert
-                switch (check)
-                {
-                    case "ResetRuns":
-                        Assert.That(resetCalled, Is.True);
-                        break;
-                    case "NestedUpdateRejected":
-                        Assert.That(nestedUpdateRejected, Is.True);
-                        break;
-                    case "TwoCompletedTicks":
-                        Assert.That(runtime.Tick.Number, Is.EqualTo(2));
-                        break;
-                    case "TwoSamples":
-                        Assert.That(source.Samples, Is.EqualTo(2));
-                        break;
-                    case "FrameAvailable":
-                        Assert.That(a.IsAvailable, Is.True);
-                        break;
-                    case "NewestParentWins":
-                        Assert.That(a.Context.Value.Source.Context.FrameId, Is.EqualTo(c.Id));
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-                }
+                Assert.That(resetCalled, Is.True);
+                Assert.That(nestedUpdateRejected, Is.True);
+                Assert.That(runtime.Tick.Number, Is.EqualTo(2));
+                Assert.That(source.Samples, Is.EqualTo(2));
+                Assert.That(a.IsAvailable, Is.True);
+                Assert.That(a.Context.Value.Source.Context.FrameId, Is.EqualTo(c.Id));
             }
         }
 
         /// <summary>
         /// Removed source ports collect while active inputs and held frame/clock ports keep identity through root replacement.
         /// </summary>
-        /// <param name="check">The observed result to verify.</param>
-        [TestCase("InitialObservation")]
-        [TestCase("RemovedPortUnavailable")]
-        [TestCase("RemovedPortCollected")]
-        [TestCase("ActivePortRetained")]
-        [TestCase("HeldPortReused")]
-        [TestCase("ReplacementAvailable")]
-        [TestCase("ReplacementPosition")]
-        public void TrackingSources_ReleaseRemovedPortsAndReuseLivePorts(string check)
+        [Test]
+        public void TrackingSources_ReleaseRemovedPortsAndReuseLivePorts()
         {
             // Arrange
             using (Realm realm = new Realm(new TimeSource()))
@@ -280,32 +232,13 @@ namespace Emas.Tests
                 SpatialSource republished = held.Observe();
 
                 // Assert
-                switch (check)
-                {
-                    case "InitialObservation":
-                        Assert.That(beforeRemoval.Position.X, Is.EqualTo(10));
-                        break;
-                    case "RemovedPortUnavailable":
-                        Assert.That(availableAfterRemoval, Is.False);
-                        break;
-                    case "RemovedPortCollected":
-                        Assert.That(removedCollected, Is.True);
-                        break;
-                    case "ActivePortRetained":
-                        Assert.That(activePort, Is.SameAs(activeAfterCollection).And.Not.Null);
-                        break;
-                    case "HeldPortReused":
-                        Assert.That(SpatialSetup.Source(realm, heldKey), Is.SameAs(held));
-                        break;
-                    case "ReplacementAvailable":
-                        Assert.That(republished.IsAvailable, Is.True);
-                        break;
-                    case "ReplacementPosition":
-                        Assert.That(republished.Position.X, Is.EqualTo(20));
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException(nameof(check), check, "Unknown test case.");
-                }
+                Assert.That(beforeRemoval.Position.X, Is.EqualTo(10));
+                Assert.That(availableAfterRemoval, Is.False);
+                Assert.That(removedCollected, Is.True);
+                Assert.That(activePort, Is.SameAs(activeAfterCollection).And.Not.Null);
+                Assert.That(SpatialSetup.Source(realm, heldKey), Is.SameAs(held));
+                Assert.That(republished.IsAvailable, Is.True);
+                Assert.That(republished.Position.X, Is.EqualTo(20));
                 GC.KeepAlive(held);
                 GC.KeepAlive(realm);
             }
@@ -354,10 +287,7 @@ namespace Emas.Tests
             Source source = new Source();
             runtime.RegisterFrame(new ReferenceFrame { Source = source }, SpatialInputBasis.Shared);
             runtime.Update();
-            if (source.Samples != 1)
-            {
-                throw new InvalidOperationException("The runtime did not capture the source before disposal.");
-            }
+            Assert.That(source.Samples, Is.EqualTo(1));
             runtime.Dispose();
             GC.KeepAlive(source);
             return new WeakReference(source);

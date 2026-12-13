@@ -7,7 +7,9 @@ using UnityEngine.TestTools;
 
 namespace Emas.Editor.Tests
 {
-    /// <summary>Verifies how authored coordinates and frame targets affect a running Realm.</summary>
+    /// <summary>
+    /// Verifies how authored coordinates and frame targets affect a running Realm.
+    /// </summary>
     public sealed class ReferenceFrameInspectorTests : InspectorTestFixture
     {
         private sealed class SpatialDetector : PresenceDetector
@@ -16,9 +18,9 @@ namespace Emas.Editor.Tests
             protected override void OnStart()
             {
                 SpatialGhost ego = GetOrCreate<SpatialGhost>("ego", TestKind);
-                ego.GetComponent<Spatial>().SetCartesianPosition(new Double3(1000000000.125, 0, 1000000000.375));
+                ego.GetComponent<Spatial>().SetCartesianPosition(new Double3(1000000000.125, 0.0, 1000000000.375));
                 SpatialGhost traffic = GetOrCreate<SpatialGhost>("traffic", TestKind);
-                traffic.GetComponent<Spatial>().SetCartesianPosition(new Double3(1000000020.375, 0, 1000000000.375));
+                traffic.GetComponent<Spatial>().SetCartesianPosition(new Double3(1000000020.375, 0.0, 1000000000.375));
             }
         }
 
@@ -27,491 +29,331 @@ namespace Emas.Editor.Tests
         {
         }
 
-        private static readonly Key EgoKey = new Key("world", TestKind, "ego");
-        private static readonly Key TrafficKey = new Key("world", TestKind, "traffic");
-        private static readonly bool[] LocalAndRealmHosts = { true, false };
-
-        /// <summary>Startup rejects duplicate axes in a serialized coordinate mapping.</summary>
+        /// <summary>
+        /// Authored coordinate axes reject ambiguous mappings before startup and configure projection once corrected.
+        /// </summary>
         [Test]
-        public void SerializedCoordinates_DuplicateAxesRejectStartup()
+        public void SerializedCoordinates_ValidateAndConfigureReference()
         {
             // Arrange
-            RealmSetup setup = RealmWithAuthoredAxes(Axis.NegativeY);
+            RealmSetup setup = CreateRealm();
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            SerializedProperty coordinates = serialized.FindProperty("_coordinates");
+            coordinates.FindPropertyRelative("_right").intValue = (int)Axis.PositiveY;
+            coordinates.FindPropertyRelative("_up").intValue = (int)Axis.NegativeY;
+            coordinates.FindPropertyRelative("_forward").intValue = (int)Axis.PositiveX;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            setup.gameObject.SetActive(true);
 
-            // Act
-            TestDelegate start = setup.StartRealm;
-
-            // Assert
-            Assert.That(start, Throws.InvalidOperationException.With.Message.Contains("each source axis"));
-        }
-
-        /// <summary>The authored axes map source positions into Unity axes.</summary>
-        [Test]
-        public void SerializedCoordinates_MapPosition()
-        {
-            // Arrange
-            RealmSetup setup = RealmWithAuthoredAxes(Axis.NegativeZ);
+            // Act. Try the duplicated axis, then correct it and start the Realm.
+            Exception error = Assert.Catch(() => setup.StartRealm());
+            Realm invalidRealm = setup.Realm;
+            coordinates.FindPropertyRelative("_up").intValue = (int)Axis.NegativeZ;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
             LocalProjection projection = FrameProjection(setup.Realm);
-
-            // Act
-            Vector3 position = Project(projection, new Double3(2, 3, 5));
-
-            // Assert
-            Assert.That(position, Is.EqualTo(new Vector3(3, -5, 2)));
-        }
-
-        /// <summary>The authored axes map a source rotation around the corresponding Unity axis.</summary>
-        [Test]
-        public void SerializedCoordinates_MapRotation()
-        {
-            // Arrange
-            RealmSetup setup = RealmWithAuthoredAxes(Axis.NegativeZ);
-            setup.StartRealm();
-            LocalProjection projection = FrameProjection(setup.Realm);
-
-            // Act
+            bool projected = projection.TryToUnityPosition(new Double3(2, 3, 5), out Vector3 position);
             Quaternion rotation = projection.ToUnityRotation(Quaternion.AngleAxis(90, Vector3.forward));
 
             // Assert
+            Assert.That(error, Is.TypeOf<InvalidOperationException>());
+            Assert.That(error.Message, Does.Contain("each source axis"));
+            Assert.That(invalidRealm, Is.Null);
+            Assert.That(projected, Is.True);
+            Assert.That(position, Is.EqualTo(new Vector3(3, -5, 2)));
             Assert.That(Quaternion.Angle(rotation, Quaternion.AngleAxis(90, Vector3.up)), Is.LessThan(0.05f));
         }
 
-        /// <summary>Startup identifies an invalid serialized geographic latitude.</summary>
+        /// <summary>
+        /// A manually authored geographic reference validates WGS84 fields and projects around that location.
+        /// </summary>
         [Test]
-        public void SerializedGeographicReference_InvalidLatitudeRejectsStartup()
+        public void SerializedGeographicReference_ValidatesAndUsesWgs84Origin()
         {
             // Arrange
-            RealmSetup setup = RealmWithGeographicOrigin(91);
+            RealmSetup setup = CreateRealm();
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            serialized.FindProperty("_referenceSpace").intValue = (int)ReferenceSpace.Geographic;
+            SerializedProperty geographic = serialized.FindProperty("_geographicPosition");
+            geographic.FindPropertyRelative("_latitudeDegrees").doubleValue = 91;
+            geographic.FindPropertyRelative("_longitudeDegrees").doubleValue = 90;
+            geographic.FindPropertyRelative("_heightMeters").doubleValue = 100;
+            serialized.FindProperty("_unityPosition").vector3Value = new Vector3(3, 4, 5);
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            setup.gameObject.SetActive(true);
 
-            // Act
-            TestDelegate start = setup.StartRealm;
-
-            // Assert
-            Assert.That(start, Throws.InvalidOperationException.With.Message.Contains("latitude"));
-        }
-
-        /// <summary>An authored WGS84 origin projects altitude above the Unity placement.</summary>
-        [Test]
-        public void SerializedGeographicReference_ProjectsAboveAuthoredOrigin()
-        {
-            // Arrange
-            RealmSetup setup = RealmWithGeographicOrigin(0);
+            // Act. Try the invalid latitude, then correct it and project a point above the origin.
+            Exception error = Assert.Catch(() => setup.StartRealm());
+            Realm invalidRealm = setup.Realm;
+            geographic.FindPropertyRelative("_latitudeDegrees").doubleValue = 0;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.StartRealm();
-            LocalProjection projection = FrameProjection(setup.Realm);
-
-            // Act
-            bool projected = projection.TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position);
-            Vector3? result = projected ? position : (Vector3?)null;
+            ReferenceFrame frame = setup.Realm.ReferenceFrame;
+            bool projected = FrameProjection(setup.Realm).TryToUnityPosition(new GeoPosition(0, 90, 102), out Vector3 position);
 
             // Assert
-            Assert.That(result, Is.EqualTo(new Vector3(3, 6, 5)));
+            Assert.That(error, Is.TypeOf<InvalidOperationException>());
+            Assert.That(error.Message, Does.Contain("latitude"));
+            Assert.That(invalidRealm, Is.Null);
+            Assert.That(frame.Space, Is.EqualTo(ReferenceSpace.Geographic));
+            Assert.That(projected, Is.True);
+            Assert.That(Vector3.Distance(position, new Vector3(3, 6, 5)), Is.LessThan(0.0001f));
         }
 
-        /// <summary>An authored followed target resolves against the running Realm.</summary>
+        /// <summary>
+        /// A followed reference authored on the prefab projects distant double coordinates near the Unity origin.
+        /// </summary>
+        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator SerializedReferenceFrame_SelectsAuthoredTarget()
+        public IEnumerator SerializedReferenceFrame_FollowsConfiguredGhost()
         {
             // Arrange
             yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(true);
+            RealmSetup setup = CreateRealm();
+            AnchorSetup anchor = CreateAnchor(setup, "world");
+            anchor.GetComponent<InspectorProvider>().Factory = () => new SpatialDetector();
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            serialized.FindProperty("_followGhost").boolValue = true;
+            serialized.FindProperty("_referenceAnchorId").stringValue = "world";
+            serialized.FindProperty("_referenceKind").FindPropertyRelative("_id").stringValue = TestKind.Id;
+            serialized.FindProperty("_referenceEntityId").stringValue = "ego";
+            serialized.ApplyModifiedPropertiesWithoutUndo();
 
-            // Act
-            StartWithProjection(setup);
-
-            // Assert
-            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, EgoKey)));
-        }
-
-        /// <summary>A followed target places traffic relative to its high-precision position.</summary>
-        [UnityTest]
-        public IEnumerator SerializedReferenceFrame_ProjectsRelativeToAuthoredTarget()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(true);
-
-            // Act
-            StartWithProjection(setup);
-
-            // Assert
-            Assert.That(RootPosition(setup.Realm, TrafficKey).x, Is.EqualTo(20.25f).Within(0.0001f));
-        }
-
-        /// <summary>Restart resolves an authored target in the new Realm.</summary>
-        [UnityTest]
-        public IEnumerator SerializedReferenceFrame_RestartResolvesAuthoredTarget()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(true);
-            StartWithProjection(setup);
-
-            // Act
+            // Act. Start and restart with the same authored target.
+            setup.gameObject.SetActive(true);
+            setup.StartRealm();
+            UseSynchronousProcessing(setup.Realm);
+            setup.Realm.Update();
+            Key egoKey = new Key("world", TestKind, "ego");
+            setup.Realm.TryGetGhost(egoKey, out IGhost ego);
+            setup.Realm.TryGetGhost(new Key("world", TestKind, "traffic"), out IGhost traffic);
+            Vector3 egoPosition = ((Ghost)ego).transform.position;
+            Vector3 trafficPosition = ((Ghost)traffic).transform.position;
+            ISpatialSource firstSource = setup.Realm.ReferenceFrame.Source;
+            ISpatialSource expectedFirst = SpatialSetup.Source(setup.Realm, egoKey);
             setup.StopRealm();
-            StartWithProjection(setup);
+            setup.StartRealm();
+            UseSynchronousProcessing(setup.Realm);
+            setup.Realm.Update();
 
             // Assert
-            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, EgoKey)));
+            Assert.That(firstSource, Is.SameAs(expectedFirst));
+            Assert.That(egoPosition.sqrMagnitude, Is.LessThan(0.000001f));
+            Assert.That(trafficPosition.x, Is.EqualTo(20.25f).Within(0.0001f));
+            Assert.That(setup.Realm.ReferenceFrame.Source, Is.Not.SameAs(firstSource));
+            Assert.That(setup.Realm.ReferenceFrame.Source, Is.SameAs(SpatialSetup.Source(setup.Realm, egoKey)));
+            Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
         }
 
-        /// <summary>A frame with no authored identity waits for a source to be assigned in code.</summary>
+        /// <summary>
+        /// An empty authored target waits for runtime selection and preserves frame settings and views when the target changes.
+        /// </summary>
+        /// <returns>An iterator that advances the scenario through Unity frames.</returns>
         [UnityTest]
-        public IEnumerator SerializedReferenceFrame_EmptyIdentityLeavesSourceUnassigned()
+        public IEnumerator SerializedReferenceFrame_WaitsForRuntimeTarget()
         {
             // Arrange
             yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(false);
-
-            // Act
-            StartWithProjection(setup);
-
-            // Assert
-            Assert.That(setup.Realm.ReferenceFrame.Source, Is.Null);
-        }
-
-        /// <summary>An unresolved authored follow frame prevents automatic manifestation.</summary>
-        [UnityTest]
-        public IEnumerator SerializedReferenceFrame_UnresolvedTargetDefersView()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(false);
+            RealmSetup setup = CreateRealm();
             SetBlueprint(setup, CreateBlueprint("runtime reference view"));
+            AnchorSetup anchor = CreateAnchor(setup, "world");
+            anchor.GetComponent<InspectorProvider>().Factory = () => new SpatialDetector();
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            serialized.FindProperty("_followGhost").boolValue = true;
+            serialized.FindProperty("_unityPosition").vector3Value = new Vector3(5, 6, 7);
+            serialized.FindProperty("_unityRotation").quaternionValue = Quaternion.AngleAxis(90, Vector3.up);
+            serialized.FindProperty("_followRotation").boolValue = false;
+            serialized.FindProperty("_limitDistance").boolValue = true;
+            serialized.FindProperty("_maxDistance").doubleValue = 100;
+            SerializedProperty coordinates = serialized.FindProperty("_coordinates");
+            coordinates.FindPropertyRelative("_right").intValue = (int)Axis.PositiveX;
+            coordinates.FindPropertyRelative("_up").intValue = (int)Axis.PositiveZ;
+            coordinates.FindPropertyRelative("_forward").intValue = (int)Axis.PositiveY;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
 
-            // Act
-            StartWithProjection(setup);
+            setup.gameObject.SetActive(true);
+            setup.StartRealm();
+            Realm realm = setup.Realm;
+            UseSynchronousProcessing(realm);
+            realm.Update();
 
-            // Assert
-            Assert.That(FindRoot(setup.Realm, TrafficKey).GetComponentInChildren<View>(true), Is.Null);
-        }
+            // Act. Observe the waiting frame, select a target and replace its Realm.
+            ReferenceFrame frame = realm.ReferenceFrame;
+            bool hadNoTarget = frame.Source == null && !frame.HasPosition && !FrameSource(realm).IsAvailable;
+            realm.TryGetGhost(new Key("world", TestKind, "ego"), out IGhost ego);
+            realm.TryGetGhost(new Key("world", TestKind, "traffic"), out IGhost traffic);
+            Ghost trafficRoot = (Ghost)traffic;
+            bool trafficWasInRange = trafficRoot.GetComponent<Spatial>().IsInRange;
+            View initialView = trafficRoot.GetComponentInChildren<View>(true);
 
-        /// <summary>Assigning a runtime target projects traffic using the authored axes and Unity placement.</summary>
-        [UnityTest]
-        public IEnumerator SerializedReferenceFrame_RuntimeTargetProjectsTraffic()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(false);
-            StartWithProjection(setup);
+            frame.Source = SpatialSetup.Source(realm, ego.Key);
+            realm.Update();
+            Vector3 positionRelativeToEgo = trafficRoot.transform.position;
+            View view = trafficRoot.GetComponentInChildren<View>(true);
+            LocalProjection projection = FrameProjection(realm);
+            Double3 origin = FrameSource(realm).Position;
+            bool projectsUp = projection.TryToUnityPosition(origin + new Double3(0, 0, 1), out Vector3 up);
+            bool projectsOutside = projection.TryToUnityPosition(origin + new Double3(101, 0, 0), out _);
 
-            // Act
-            Follow(setup.Realm, EgoKey);
+            frame.Source = SpatialSetup.Source(realm, traffic.Key);
+            realm.Update();
+            Vector3 positionAtTarget = trafficRoot.transform.position;
+            Vector3 placement = frame.UnityPosition;
+            View viewAtTarget = trafficRoot.GetComponentInChildren<View>(true);
 
-            // Assert
-            Assert.That(Vector3.Distance(RootPosition(setup.Realm, TrafficKey), new Vector3(5, 6, -13.25f)),
-                Is.LessThan(0.0001f));
-        }
-
-        /// <summary>The authored range limits positions relative to a target selected at runtime.</summary>
-        [UnityTest]
-        public IEnumerator SerializedReferenceFrame_RuntimeTargetUsesAuthoredRange()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(false);
-            StartWithProjection(setup);
-            Follow(setup.Realm, EgoKey);
-            LocalProjection projection = FrameProjection(setup.Realm);
-            Double3 origin = FrameSource(setup.Realm).Position;
-
-            // Act
-            bool projected = projection.TryToUnityPosition(origin + new Double3(101, 0, 0), out _);
-
-            // Assert
-            Assert.That(projected, Is.False);
-        }
-
-        /// <summary>Changing the followed target preserves an already manifested view.</summary>
-        [UnityTest]
-        public IEnumerator SerializedReferenceFrame_RetargetingPreservesView()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(false);
-            SetBlueprint(setup, CreateBlueprint("runtime reference view"));
-            StartWithProjection(setup);
-            Follow(setup.Realm, EgoKey);
-            Ghost root = FindRoot(setup.Realm, TrafficKey);
-            View view = root.GetComponentInChildren<View>(true);
-
-            // Act
-            Follow(setup.Realm, TrafficKey);
-
-            // Assert
-            Assert.That(root.GetComponentInChildren<View>(true), Is.SameAs(view).And.Not.Null);
-        }
-
-        /// <summary>A restarted frame waits for a fresh observation from its retained runtime source.</summary>
-        [UnityTest]
-        public IEnumerator SerializedReferenceFrame_RestartedRuntimeSourceWaitsForPosition()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = RealmWithFollowedTarget(false);
-            StartWithProjection(setup);
-            Follow(setup.Realm, TrafficKey);
-
-            // Act
+            ISpatialSource runtimeOverride = frame.Source;
             setup.StopRealm();
-            StartWithProjection(setup);
+            setup.StartRealm();
+            UseSynchronousProcessing(setup.Realm);
+            setup.Realm.Update();
+            ISpatialSource restartedSource = setup.Realm.ReferenceFrame.Source;
+            bool restartedWithPosition = setup.Realm.ReferenceFrame.HasPosition;
+
+            frame.Source = SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "traffic"));
+            setup.Realm.Update();
 
             // Assert
-            Assert.That(setup.Realm.ReferenceFrame.HasPosition, Is.False);
+            Assert.That(hadNoTarget, Is.True);
+            Assert.That(trafficWasInRange, Is.False);
+            Assert.That(ReferenceEquals(initialView, null), Is.True);
+            Assert.That(Vector3.Distance(positionRelativeToEgo, new Vector3(5, 6, -13.25f)), Is.LessThan(0.0001f));
+            Assert.That(projectsUp, Is.True);
+            Assert.That(Vector3.Distance(up, new Vector3(5, 7, 7)), Is.LessThan(0.0001f));
+            Assert.That(projectsOutside, Is.False);
+            Assert.That(Vector3.Distance(positionAtTarget, placement), Is.LessThan(0.0001f));
+            Assert.That(viewAtTarget, Is.SameAs(view).And.Not.Null);
+            Assert.That(restartedSource, Is.SameAs(runtimeOverride));
+            Assert.That(restartedWithPosition, Is.False);
+            Assert.That(FrameSource(setup.Realm).IsAvailable, Is.True);
         }
 
-        /// <summary>Startup rejects a partially configured followed identity.</summary>
+        /// <summary>
+        /// A nonempty authored target still requires a complete identity and can start after its missing fields are supplied.
+        /// </summary>
         [Test]
         public void SerializedReferenceFrame_ConfiguredTargetRequiresAnchorAndKind()
         {
             // Arrange
             RealmSetup setup = CreateRealm();
-            using (SerializedObject serialized = NewFrameSettings(setup))
-            {
-                serialized.FindProperty("_referenceSpace").intValue = (int)ReferenceSpace.Geographic;
-                serialized.FindProperty("_followGhost").boolValue = true;
-                serialized.FindProperty("_referenceEntityId").stringValue = "ego";
-                serialized.ApplyModifiedPropertiesWithoutUndo();
-            }
-
+            SerializedObject serialized = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
+            serialized.FindProperty("_referenceSpace").intValue = (int)ReferenceSpace.Geographic;
+            serialized.FindProperty("_followGhost").boolValue = true;
+            serialized.FindProperty("_referenceEntityId").stringValue = "ego";
+            serialized.ApplyModifiedPropertiesWithoutUndo();
             setup.gameObject.SetActive(true);
 
-            // Act
-            TestDelegate start = setup.StartRealm;
+            // Act. Try the incomplete target and retry with a complete key.
+            Exception error = Assert.Catch(() => setup.StartRealm());
+            Realm invalidRealm = setup.Realm;
+            serialized.FindProperty("_referenceAnchorId").stringValue = "world";
+            serialized.FindProperty("_referenceKind._id").stringValue = TestKind.Id;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            setup.StartRealm();
 
             // Assert
-            Assert.That(start, Throws.InvalidOperationException.With.Message.Contains("Anchor, Kind and entity identity"));
+            Assert.That(error, Is.TypeOf<InvalidOperationException>());
+            Assert.That(error.Message, Does.Contain("Anchor, Kind and entity identity"));
+            Assert.That(invalidRealm, Is.Null);
+            Assert.That(
+                setup.Realm.ReferenceFrame.Source,
+                Is.SameAs(SpatialSetup.Source(setup.Realm, new Key("world", TestKind, "ego"))));
+            Assert.That(setup.Realm.ReferenceFrame.HasPosition, Is.False);
         }
 
-        /// <summary>An unchanged authoring range preserves a range set directly on the frame.</summary>
-        [UnityTest]
-        public IEnumerator SerializedRange_UnchangedAuthoringPreservesOverride()
-        {
-            // Arrange
-            yield return new EnterPlayMode();
-            RealmSetup setup = StartRealmWithRange(out ReferenceFrameSetup authoring);
-
-            // Act
-            authoring.Frame.MaxDistance = 400;
-            yield return null;
-
-            // Assert
-            Assert.That(setup.Realm.ReferenceFrame.MaxDistance, Is.EqualTo(400));
-        }
-
-        /// <summary>An authored range edit takes effect after a direct runtime override.</summary>
+        /// <summary>A frame keeps a runtime range override until the authored range changes.</summary>
+        /// <returns>An iterator that allows Unity to apply the live edits.</returns>
         [UnityTest]
         public IEnumerator SerializedRange_LiveEditReplacesRuntimeOverride()
         {
             // Arrange
             yield return new EnterPlayMode();
-            RealmSetup setup = StartRealmWithRange(out ReferenceFrameSetup authoring);
-            authoring.Frame.MaxDistance = 400;
-            yield return null;
-
-            // Act
-            SetRange(authoring, 500);
-            yield return null;
-
-            // Assert
-            Assert.That(setup.Realm.ReferenceFrame.MaxDistance, Is.EqualTo(500));
-        }
-
-        /// <summary>Starting two enabled reference components for one host is rejected.</summary>
-        [Test]
-        public void ReferenceFrameComponents_RejectDuplicateHost()
-        {
-            // Arrange
             RealmSetup setup = CreateRealm();
-            setup.gameObject.AddComponent<ReferenceFrameSetup>();
-            setup.gameObject.AddComponent<ReferenceFrameSetup>();
-            setup.gameObject.SetActive(true);
+            using (SerializedObject settings = new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>()))
+            {
+                settings.FindProperty("_limitDistance").boolValue = true;
+                settings.FindProperty("_maxDistance").doubleValue = 2000;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                setup.gameObject.SetActive(true);
+                setup.StartRealm();
+                ReferenceFrame frame = setup.Realm.ReferenceFrame;
 
-            // Act
-            TestDelegate start = setup.StartRealm;
+                // Act. Change the range in code, then edit its serialized value.
+                frame.MaxDistance = 400;
+                yield return null;
+                double? runtimeOverride = frame.MaxDistance;
+                settings.Update();
+                settings.FindProperty("_maxDistance").doubleValue = 500;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                yield return null;
 
-            // Assert
-            Assert.That(start, Throws.InvalidOperationException.With.Message.Contains("one enabled ReferenceFrameSetup"));
+                // Assert
+                Assert.That(runtimeOverride, Is.EqualTo(400));
+                Assert.That(frame.MaxDistance, Is.EqualTo(500));
+            }
         }
 
-        /// <summary>Disabling the frame on one colocated host preserves the other host's registration.</summary>
-        /// <param name="disableLocal">Whether to disable the local frame rather than the Realm frame.</param>
+        /// <summary>Colocated Realm and Anchor frames select distinct hosts and release only their own registrations.</summary>
+        /// <returns>An iterator entering Play Mode for component enable and disable callbacks.</returns>
         [UnityTest]
-        public IEnumerator ReferenceFrameComponents_DisablingOnePreservesTheOther(
-            [ValueSource(nameof(LocalAndRealmHosts))] bool disableLocal)
+        public IEnumerator ReferenceFrameComponents_SelectDistinctHostsAndPreserveRegistrationOwnership()
         {
             // Arrange
             yield return new EnterPlayMode();
-            RealmSetup setup = CreateRealm();
-            InspectorProvider provider = setup.gameObject.AddComponent<InspectorProvider>();
-            provider.Factory = () => new PublishingDetector();
-            AnchorSetup anchor = setup.gameObject.AddComponent<AnchorSetup>();
-            using (SerializedObject settings = new SerializedObject(anchor))
             {
-                settings.FindProperty("_anchorId").stringValue = "combined hosts";
-                settings.ApplyModifiedPropertiesWithoutUndo();
-            }
-
-            ReferenceFrameSetup outer = setup.gameObject.AddComponent<ReferenceFrameSetup>();
-            ReferenceFrameSetup local = setup.gameObject.AddComponent<ReferenceFrameSetup>();
-            using (SerializedObject settings = new SerializedObject(local))
-            {
-                settings.FindProperty("_target").intValue = (int)ReferenceFrameTarget.Anchor;
-                settings.ApplyModifiedPropertiesWithoutUndo();
-            }
-
-            setup.gameObject.SetActive(true);
-            setup.StartRealm();
-
-            // Act
-            ReferenceFrameSetup disabled = disableLocal ? local : outer;
-            disabled.enabled = false;
-
-            // Assert
-            ReferenceFrame remaining = disableLocal ? setup.Realm.ReferenceFrame : anchor.Anchor.ReferenceFrame;
-            Assert.That(remaining, Is.SameAs(disableLocal ? outer.Frame : local.Frame));
-        }
-
-        private RealmSetup RealmWithAuthoredAxes(Axis up)
-        {
-            RealmSetup setup = CreateRealm();
-            using (SerializedObject serialized = NewFrameSettings(setup))
-            {
-                SerializedProperty coordinates = serialized.FindProperty("_coordinates");
-                coordinates.FindPropertyRelative("_right").intValue = (int)Axis.PositiveY;
-                coordinates.FindPropertyRelative("_up").intValue = (int)up;
-                coordinates.FindPropertyRelative("_forward").intValue = (int)Axis.PositiveX;
-                serialized.ApplyModifiedPropertiesWithoutUndo();
-            }
-
-            setup.gameObject.SetActive(true);
-            return setup;
-        }
-
-        private RealmSetup RealmWithGeographicOrigin(double latitude)
-        {
-            RealmSetup setup = CreateRealm();
-            using (SerializedObject serialized = NewFrameSettings(setup))
-            {
-                serialized.FindProperty("_referenceSpace").intValue = (int)ReferenceSpace.Geographic;
-                SerializedProperty geographic = serialized.FindProperty("_geographicPosition");
-                geographic.FindPropertyRelative("_latitudeDegrees").doubleValue = latitude;
-                geographic.FindPropertyRelative("_longitudeDegrees").doubleValue = 90;
-                geographic.FindPropertyRelative("_heightMeters").doubleValue = 100;
-                serialized.FindProperty("_unityPosition").vector3Value = new Vector3(3, 4, 5);
-                serialized.ApplyModifiedPropertiesWithoutUndo();
-            }
-
-            setup.gameObject.SetActive(true);
-            return setup;
-        }
-
-        private RealmSetup RealmWithFollowedTarget(bool hasAuthoredTarget)
-        {
-            RealmSetup setup = CreateRealm();
-            AnchorSetup anchor = CreateAnchor(setup, "world");
-            anchor.GetComponent<InspectorProvider>().Factory = () => new SpatialDetector();
-            using (SerializedObject serialized = NewFrameSettings(setup))
-            {
-                serialized.FindProperty("_followGhost").boolValue = true;
-                if (hasAuthoredTarget)
+                RealmSetup setup = CreateRealm();
+                InspectorProvider provider = setup.gameObject.AddComponent<InspectorProvider>();
+                provider.Factory = () => new PublishingDetector();
+                AnchorSetup anchor = setup.gameObject.AddComponent<AnchorSetup>();
+                using (SerializedObject settings = new SerializedObject(anchor))
                 {
-                    serialized.FindProperty("_referenceAnchorId").stringValue = "world";
-                    serialized.FindProperty("_referenceKind").FindPropertyRelative("_id").stringValue = TestKind.Id;
-                    serialized.FindProperty("_referenceEntityId").stringValue = "ego";
+                    settings.FindProperty("_anchorId").stringValue = "combined hosts";
+                    settings.ApplyModifiedPropertiesWithoutUndo();
                 }
-                else
+                ReferenceFrameSetup outer = setup.gameObject.AddComponent<ReferenceFrameSetup>();
+                ReferenceFrameSetup local = setup.gameObject.AddComponent<ReferenceFrameSetup>();
+                setup.gameObject.SetActive(true);
+
+                // Act. Resolve conflicting targets and observe each frame through disable and restart.
+                Exception error = Assert.Catch(() => setup.StartRealm());
+                Realm invalidRealm = setup.Realm;
+                using (SerializedObject settings = new SerializedObject(local))
                 {
-                    serialized.FindProperty("_unityPosition").vector3Value = new Vector3(5, 6, 7);
-                    serialized.FindProperty("_unityRotation").quaternionValue = Quaternion.AngleAxis(90, Vector3.up);
-                    serialized.FindProperty("_followRotation").boolValue = false;
-                    serialized.FindProperty("_limitDistance").boolValue = true;
-                    serialized.FindProperty("_maxDistance").doubleValue = 100;
-                    SerializedProperty coordinates = serialized.FindProperty("_coordinates");
-                    coordinates.FindPropertyRelative("_right").intValue = (int)Axis.PositiveX;
-                    coordinates.FindPropertyRelative("_up").intValue = (int)Axis.PositiveZ;
-                    coordinates.FindPropertyRelative("_forward").intValue = (int)Axis.PositiveY;
+                    settings.FindProperty("_target").intValue = (int)ReferenceFrameTarget.Anchor;
+                    settings.ApplyModifiedPropertiesWithoutUndo();
                 }
+                setup.StartRealm();
+                setup.Realm.Update();
+                ReferenceFrame firstOuter = setup.Realm.ReferenceFrame;
+                ReferenceFrame firstLocal = anchor.Anchor.ReferenceFrame;
 
-                serialized.ApplyModifiedPropertiesWithoutUndo();
+                local.enabled = false;
+                ReferenceFrame disabledLocal = anchor.Anchor.ReferenceFrame;
+                ReferenceFrame outerWithoutLocal = setup.Realm.ReferenceFrame;
+
+                local.enabled = true;
+                outer.enabled = false;
+                ReferenceFrame disabledOuter = setup.Realm.ReferenceFrame;
+                ReferenceFrame localWithoutOuter = anchor.Anchor.ReferenceFrame;
+
+                setup.StopRealm();
+                setup.StartRealm();
+
+                // Assert
+                Assert.That(error, Is.TypeOf<InvalidOperationException>());
+                Assert.That(error.Message, Does.Contain("one enabled ReferenceFrameSetup"));
+                Assert.That(invalidRealm, Is.Null);
+                Assert.That(new[] { firstOuter, outerWithoutLocal }, Is.All.SameAs(outer.Frame));
+                Assert.That(new[] { firstLocal, localWithoutOuter, anchor.Anchor.ReferenceFrame }, Is.All.SameAs(local.Frame));
+                Assert.That(new[] { disabledLocal, disabledOuter, setup.Realm.ReferenceFrame }, Is.All.Null);
             }
-
-            return setup;
-        }
-
-        private RealmSetup StartRealmWithRange(out ReferenceFrameSetup authoring)
-        {
-            RealmSetup setup = CreateRealm();
-            authoring = setup.gameObject.AddComponent<ReferenceFrameSetup>();
-            SetRange(authoring, 2000);
-            setup.gameObject.SetActive(true);
-            setup.StartRealm();
-            return setup;
-        }
-
-        private static void SetRange(ReferenceFrameSetup authoring, double range)
-        {
-            using (SerializedObject settings = new SerializedObject(authoring))
-            {
-                settings.FindProperty("_limitDistance").boolValue = true;
-                settings.FindProperty("_maxDistance").doubleValue = range;
-                settings.ApplyModifiedPropertiesWithoutUndo();
-            }
-        }
-
-        private static SerializedObject NewFrameSettings(RealmSetup setup)
-        {
-            return new SerializedObject(setup.gameObject.AddComponent<ReferenceFrameSetup>());
-        }
-
-        private static void StartWithProjection(RealmSetup setup)
-        {
-            setup.gameObject.SetActive(true);
-            setup.StartRealm();
-            UseSynchronousProcessing(setup.Realm);
-            setup.Realm.Update();
-        }
-
-        private static void Follow(Realm realm, Key key)
-        {
-            realm.ReferenceFrame.Source = SpatialSetup.Source(realm, key);
-            realm.Update();
-        }
-
-        private static Ghost FindRoot(Realm realm, Key key)
-        {
-            if (!realm.TryGetGhost(key, out IGhost root))
-            {
-                throw new InvalidOperationException("The arranged detector did not publish the expected root.");
-            }
-
-            return (Ghost)root;
-        }
-
-        private static Vector3 RootPosition(Realm realm, Key key)
-        {
-            return FindRoot(realm, key).transform.position;
-        }
-
-        private static Vector3 Project(LocalProjection projection, Double3 position)
-        {
-            if (!projection.TryToUnityPosition(position, out Vector3 projected))
-            {
-                throw new InvalidOperationException("The arranged point could not be projected.");
-            }
-
-            return projected;
         }
 
         private static LocalProjection FrameProjection(Realm realm)
         {
             UseSynchronousProcessing(realm);
             realm.Update();
-            if (!SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out ProjectionContext context))
-            {
-                throw new InvalidOperationException("The arranged frame did not supply a projection context.");
-            }
-
+            ProjectionContext context;
+            Assert.That(SpatialSetup.For(realm).TryGetFrameContext(realm.ReferenceFrame, out context), Is.True);
             return new LocalProjection(context.Local.HasPosition, context.Source.Position,
                 realm.ReferenceFrame.UnityPosition, context.Local.ToUnityRotation(Quaternion.identity),
                 context.Source.Context.Coordinates, realm.ReferenceFrame.MaxDistance, realm.ReferenceFrame.Space);

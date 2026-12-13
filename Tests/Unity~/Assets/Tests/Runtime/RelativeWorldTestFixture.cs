@@ -137,6 +137,34 @@ namespace Emas.Tests.Samples
             return (Ghost)ghost;
         }
 
+        /// <summary>Checks that both feet share the bird's frame and keep their authored offsets.</summary>
+        /// <param name="bird">The attachment parent.</param>
+        /// <param name="left">The left foot.</param>
+        /// <param name="right">The right foot.</param>
+        protected static void AssertFeetAttached(Ghost bird, Ghost left, Ghost right)
+        {
+            Ghost[] feet = { left, right };
+            for (int index = 0; index < feet.Length; index++)
+            {
+                Ghost foot = feet[index];
+                Assert.That(foot.GetComponent<Spatial>().AttachedTo, Is.EqualTo(bird.Key));
+                Vector3 offset = Quaternion.Inverse(
+                    bird.transform.rotation) * (foot.transform.position - bird.transform.position);
+                Assert.That(Vector3.Distance(offset, new Vector3(index == 0 ? -0.085f : 0.085f, -0.09f, 0.02f)),
+                    Is.LessThan(0.0001f));
+                Assert.That(Quaternion.Angle(foot.transform.rotation, bird.transform.rotation), Is.LessThan(0.01f));
+                Assert.That(foot.transform.parent, Is.SameAs(bird.transform.parent));
+            }
+        }
+
+        /// <summary>Checks that a followed Ghost stays at the Unity origin.</summary>
+        /// <param name="origin">The Ghost followed by the frame.</param>
+        protected static void AssertOriginPose(Ghost origin)
+        {
+            Assert.That(origin.transform.position.sqrMagnitude, Is.LessThan(0.000001f));
+            Assert.That(Quaternion.Angle(origin.transform.rotation, Quaternion.identity), Is.LessThan(0.01f));
+        }
+
         /// <summary>Gets the projection context of the sample frame.</summary>
         /// <param name="realm">The Realm under test.</param>
         /// <returns>The available projection context.</returns>

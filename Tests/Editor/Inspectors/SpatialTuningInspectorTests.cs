@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -21,6 +22,8 @@ namespace Emas.Editor.Tests
             internal static readonly Vector3 AttachmentOffset = new Vector3(2, 0.5f, -1);
             /// <summary>The source angular velocity in radians per second.</summary>
             internal static readonly Double3 AngularVelocity = new Double3(0, Math.PI / 6, 0);
+            /// <summary>Records observed discontinuities and differences between the two editing paths.</summary>
+            internal readonly List<string> Deviations = new List<string>();
             /// <summary>The Ghost tuned through Unity serialization.</summary>
             internal Ghost Edited;
             /// <summary>The Ghost tuned through public setters.</summary>
@@ -31,8 +34,12 @@ namespace Emas.Editor.Tests
             internal Double3 ObservedPosition;
             /// <summary>The last source velocity in Earth-centered metres per second.</summary>
             internal Double3 ObservedVelocity;
+            /// <summary>The last source rotation.</summary>
+            internal Quaternion ObservedRotation;
             /// <summary>The timestamp of the last source observation.</summary>
             internal Timestamp ObservedTime;
+            /// <summary>The realtime timestamp captured before the last projection, in seconds.</summary>
+            internal double LastProjectionStarted;
             private double _sampleSeconds = -1;
             private double _headingDegrees;
 
@@ -62,6 +69,9 @@ namespace Emas.Editor.Tests
                         ObservedTime);
                 }
 
+                var orientation = new ReferenceFrame { Space = ReferenceSpace.Geographic };
+                orientation.SetGeographicRotation(_headingDegrees, 0, 0);
+                ObservedRotation = orientation.Rotation;
                 double longitude = position.LongitudeDegrees * (Math.PI / 180d);
                 ObservedVelocity = new Double3(-Math.Sin(longitude) * 100, Math.Cos(longitude) * 100, 0);
             }
@@ -99,7 +109,7 @@ namespace Emas.Editor.Tests
             }
         }
 
-        /// <summary>A serialized visibility radius must be positive.</summary>
+        /// <summary>A zero visibility radius rejects startup before a Realm is exposed.</summary>
         [Test]
         public void SerializedVisibilityRange_ZeroRejectsStartup()
         {
@@ -119,6 +129,7 @@ namespace Emas.Editor.Tests
 
             // Assert
             Assert.That(start, Throws.InvalidOperationException.With.Message.Contains("positive and finite"));
+            Assert.That(setup.Realm, Is.Null);
         }
 
         /// <summary>A serialized negative playback delay prevents startup.</summary>
@@ -133,6 +144,7 @@ namespace Emas.Editor.Tests
 
             // Assert
             Assert.That(start, Throws.InvalidOperationException.With.Message.Contains("playback delay"));
+            Assert.That(setup.Realm, Is.Null);
         }
 
         /// <summary>A valid authored playback delay configures shared buffering.</summary>
@@ -149,74 +161,55 @@ namespace Emas.Editor.Tests
             Assert.That(((BufferedInterpolation)SpatialSetup.For(setup.Realm).Timing.Playback).Delay, Is.EqualTo(0.1f));
         }
 
-        /// <summary>Editing position smoothing in the Inspector matches the public property.</summary>
+        /// <summary>
+        /// Live serialized tuning preserves continuous presentation, matches public setters and converges without changing SDK
+        /// observations or attachments.
+        /// </summary>
+        /// <returns>
+        /// An iterator that advances moving geographic observations and held extrapolation samples in Play Mode.
+        /// </returns>
         [UnityTest]
-        public IEnumerator SerializedLiveTuning_PositionHalfLifeMatchesPublicProperty()
+        public IEnumerator SerializedLiveTuning_MatchesPropertyEditsAndPreservesSharedPresentation()
         {
-            return WithMovingSource((realm, source) => ComparePositionEdit(realm, source, "_positionHalfLife", 0.08f));
-        }
+            // Arrange
+            yield return new EnterPlayMode();
+            using (Realm realm = new Realm())
+            {
+                UseSynchronousProcessing(realm);
+                LiveTuningDetector source = new LiveTuningDetector();
+                realm.ReferenceFrame = new ReferenceFrame
+                {
+                    Space = ReferenceSpace.Geographic,
+                    Source = SpatialSetup.Source(realm, new Key("live tuning", TestKind, "serialized")),
+                    UnityPosition = new Vector3(7, 2, -3),
+                    UnityRotation = Quaternion.Euler(0, 15, 0)
+                };
+                SpatialSetup.For(realm).Timing.ClockReference = realm.ReferenceFrame.Source;
+                realm.GetOrCreateAnchor("live tuning", source);
+                double started = Time.realtimeSinceStartupAsDouble;
 
-        /// <summary>Editing the extrapolation limit in the Inspector matches the public property.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_PredictionLimitMatchesPublicProperty()
-        {
-            return WithMovingSource((realm, source) => ComparePositionEdit(realm, source, "_maximumExtrapolation", 0.03f));
-        }
+                // Arrange. Build filter history before exercising live edits.
+                for (int index = 0; index < 3; index++)
+                {
+                    yield return null;
+                    source.Publish(Time.realtimeSinceStartupAsDouble - started);
+                    SampleLiveTuning(realm, source, "Moving before tuning");
+                }
 
-        /// <summary>Editing rotation smoothing in the Inspector matches the public property.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_RotationHalfLifeMatchesPublicProperty()
-        {
-            return WithMovingSource(CompareRotationEdit);
-        }
+                // Act. Change shared timing and tune the filters while samples are held and while they advance.
+                yield return SampleSharedTimingTuning(realm, source, started);
+                yield return SampleHeldTuning(realm, source);
+                yield return DragLiveTuningWhileMoving(realm, source);
+                yield return HoldLiveTuningSample(realm, source, 0.35);
+                SampleTuningTarget(realm, source, source.Control.GetComponent<Extrapolation>().MaximumExtrapolation);
+                SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, false, true),
+                    "Re-enabling smoothing");
+                yield return HoldLiveTuningSample(realm, source, 0.35);
+                SampleTuningTarget(realm, source, source.Control.GetComponent<Extrapolation>().MaximumExtrapolation);
 
-        /// <summary>The displayed position converges on the held sample projected to the edited limit.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_ReducedLimitChangesHeldTarget()
-        {
-            return WithMovingSource(CheckHeldTargetAfterReducingLimit);
-        }
-
-        /// <summary>A positive smoothing edit retains the current pose while the new decay rate takes effect.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_PositionHalfLifeEditDoesNotJump()
-        {
-            return WithMovingSource(CheckPositionContinuity);
-        }
-
-        /// <summary>Editing rotation smoothing still converges on the held sample's predicted attitude.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_RotationHalfLifeConvergesOnHeldAttitude()
-        {
-            return WithMovingSource(CheckHeldRotationAfterTuning);
-        }
-
-        /// <summary>Zero horizon authored in the Inspector clamps to the supported minimum.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_ZeroHorizonClampsToMinimum()
-        {
-            return WithMovingSource(CheckZeroHorizon);
-        }
-
-        /// <summary>Editing prediction preserves the retained source position.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_PreservesRawPosition()
-        {
-            return WithMovingSource(CheckRawPositionAfterEditingLimit);
-        }
-
-        /// <summary>A parented view remains at its local offset when its parent's prediction changes.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_AttachmentFollowsEditedParent()
-        {
-            return WithMovingSource(CheckAttachmentAfterEditingLimit);
-        }
-
-        /// <summary>Repeated prediction edits allow fresh moving observations to keep advancing on screen.</summary>
-        [UnityTest]
-        public IEnumerator SerializedLiveTuning_DraggingLimitAllowsMotion()
-        {
-            return WithMovingSource(CheckMotionWhileEditingLimit);
+                // Assert
+                Assert.That(source.Deviations, Is.Empty);
+            }
         }
 
         private RealmSetup CreateRealmWithPlaybackDelay(float delay)
@@ -233,183 +226,188 @@ namespace Emas.Editor.Tests
             return setup;
         }
 
-        private static IEnumerator WithMovingSource(Func<Realm, LiveTuningDetector, IEnumerator> test)
+        private static IEnumerator SampleSharedTimingTuning(Realm realm, LiveTuningDetector source, double started)
         {
-            yield return new EnterPlayMode();
-            using (Realm realm = new Realm())
+            // Let the held sample reach its prediction limit before checking shared timing edits.
+            double heldReceiptBefore = Time.realtimeSinceStartupAsDouble;
+            source.Publish(Time.realtimeSinceStartupAsDouble - started, 8, 45);
+            double heldReceiptAfter = Time.realtimeSinceStartupAsDouble;
+            SampleLiveTuning(realm, source, "Corrected observation");
+            yield return HoldLiveTuningSample(realm, source, 0.18);
+            // Use the held pose for tuning checks, so ordinary motion before the
+            // prediction cap cannot be mistaken for movement caused by an edit.
+            Timestamp automaticTime = SpatialSetup.For(realm).ProjectedTime.Value;
+            double automaticCapturedAt = source.LastProjectionStarted;
+            SampleTuningTransition(realm, source, () => SpatialSetup.For(realm).Timing.PredictionTime = 0.1f,
+                "Editing shared timing during Play Mode with an explicit clock reference");
+            Timestamp manualTime = SpatialSetup.For(realm).ProjectedTime.Value;
+            double manualCapturedAt = source.LastProjectionStarted;
+            double manualInterval = manualTime.ElapsedSince(source.ObservedTime) - (manualCapturedAt - heldReceiptBefore);
+            RecordDeviation(source, manualInterval >= 0.1d - (heldReceiptAfter - heldReceiptBefore) - 0.002d
+                && manualInterval <= 0.102d, "Shared manual interval");
+            SpatialSetup.For(realm).Timing.PredictionTime = 0;
+            SampleLiveTuning(realm, source, "Returning shared timing to automatic clock alignment");
+            double baselineError = SpatialSetup.For(realm).ProjectedTime.Value.ElapsedSince(automaticTime)
+                - (source.LastProjectionStarted - automaticCapturedAt);
+            RecordDeviation(source, Math.Abs(baselineError) <= 0.005d, "Restored automatic clock baseline");
+        }
+
+        private static IEnumerator SampleHeldTuning(Realm realm, LiveTuningDetector source)
+        {
+            SampleTuningTransition(realm, source, () =>
             {
-                UseSynchronousProcessing(realm);
-                LiveTuningDetector source = new LiveTuningDetector();
-                realm.ReferenceFrame = new ReferenceFrame
-                {
-                    Space = ReferenceSpace.Geographic,
-                    Source = SpatialSetup.Source(realm, new Key("live tuning", TestKind, "serialized")),
-                    UnityPosition = new Vector3(7, 2, -3),
-                    UnityRotation = Quaternion.Euler(0, 15, 0)
-                };
-                SpatialSetup.For(realm).Timing.ClockReference = realm.ReferenceFrame.Source;
-                realm.GetOrCreateAnchor("live tuning", source);
-                double started = Time.realtimeSinceStartupAsDouble;
-                for (int index = 0; index < 3; index++)
-                {
-                    yield return null;
-                    source.Publish(Time.realtimeSinceStartupAsDouble - started);
-                    realm.Update();
-                }
+                EditLiveTuning(source, "_positionHalfLife", 0.1f);
+                EditLiveTuning(source, "_positionHalfLife", 0.4f);
+            }, "Coalescing edits restored before projection");
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_positionHalfLife", 0.08f),
+                "Changing positive position half-life");
+            yield return HoldLiveTuningSample(realm, source, 0.25 + 8 * 0.08);
+            SampleTuningTarget(realm, source, 0.15f, false);
 
-                source.Publish(Time.realtimeSinceStartupAsDouble - started, 8, 45);
-                realm.Update();
-                yield return HoldSample(realm, 0.18);
-                yield return test(realm, source);
-            }
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_maximumExtrapolation", 0.03f),
+                "Reducing the capped extrapolation horizon");
+            yield return HoldLiveTuningSample(realm, source, 0.25 + 8 * 0.08);
+            SampleTuningTarget(realm, source, 0.03f, false);
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_rotationHalfLife", 0.06f),
+                "Changing positive rotation half-life");
+            yield return HoldLiveTuningSample(realm, source, 0.25 + 8 * 0.06);
+            SampleTuningTarget(realm, source, 0.03f);
+
+            // Send another packet with position and rotation error before testing modes that apply poses directly.
+            source.Publish(source.ObservedTime.ElapsedSince(default(Timestamp)) + 0.01, 16, 90);
+            SampleLiveTuning(realm, source, "Fresh correction before direct modes");
+            SampleTuningTransition(realm, source, () =>
+            {
+                EditLiveTuning(source, "_positionHalfLife", 0);
+                EditLiveTuning(source, "_rotationHalfLife", 0);
+            }, "Zero half-lives preserve the displayed pose before settling");
+            yield return HoldLiveTuningSample(realm, source, 0.35);
+            SampleTuningTarget(realm, source, 0.03f);
+            SampleTuningTransition(realm, source, () => EditLiveTuning(source, "_maximumExtrapolation", 0),
+                "Clamping a zero horizon to the minimum prediction limit");
+            yield return HoldLiveTuningSample(realm, source, 0.35);
+            RecordDeviation(source, source.Edited.GetComponent<Extrapolation>().MaximumExtrapolation == 0.007f,
+                "Minimum extrapolation horizon");
+            SampleTuningTarget(realm, source, 0.007f);
+
+            SampleTuningTransition(realm, source, () =>
+            {
+                EditLiveTuning(source, "_positionHalfLife", 0.4f);
+                // Restore positive settings, then toggle each component separately.
+                EditLiveTuning(source, "_rotationHalfLife", 0.4f);
+                EditLiveTuning(source, "_maximumExtrapolation", 0.25f);
+            }, "Restoring positive settings");
+            yield return HoldLiveTuningSample(realm, source, 0.3);
+            SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, false, false),
+                "Disabling smoothing with correction history");
+            yield return HoldLiveTuningSample(realm, source, 0.35);
+            SampleTuningTarget(realm, source, 0.25f);
+            SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, true, false),
+                "Disabling extrapolation");
+            yield return HoldLiveTuningSample(realm, source, 0.35);
+            SampleTuningTarget(realm, source, 0);
+            SampleTuningTransition(realm, source, () => SetLiveTuningEnabled(source, true, true),
+                "Re-enabling extrapolation");
+            yield return HoldLiveTuningSample(realm, source, 0.35);
+            SampleTuningTarget(realm, source, 0.25f);
         }
 
-        private static IEnumerator ComparePositionEdit(Realm realm, LiveTuningDetector source, string setting, float value)
+        /// <summary>
+        /// Rejects tuning jumps while allowing the old filter's ordinary progress during the elapsed projection interval.
+        /// </summary>
+        /// <param name="realm">The realm whose followed reference exposes absolute presentation.</param>
+        /// <param name="source">The paired source holding an observation past its previous extrapolation cap.</param>
+        /// <param name="edit">The equivalent serialized and public configuration edits.</param>
+        /// <param name="context">The configuration change described by assertion failures.</param>
+        private static void SampleTuningTransition(Realm realm, LiveTuningDetector source, Action edit, string context)
         {
-            // Act. Apply the same edit through serialized authoring and the public API.
-            EditLiveTuning(source, setting, value);
-            yield return HoldSample(realm, 0.12);
-
-            // Assert
-            Assert.That(Vector3.Distance(source.Edited.transform.position, source.Control.transform.position),
-                Is.LessThan(0.001f));
-        }
-
-        private static IEnumerator CompareRotationEdit(Realm realm, LiveTuningDetector source)
-        {
-            // Act
-            EditLiveTuning(source, "_rotationHalfLife", 0.06f);
-            yield return HoldSample(realm, 0.12);
-
-            // Assert
-            Assert.That(Quaternion.Angle(source.Edited.transform.rotation, source.Control.transform.rotation),
-                Is.LessThan(0.05f));
-        }
-
-        private static IEnumerator CheckHeldTargetAfterReducingLimit(Realm realm, LiveTuningDetector source)
-        {
-            // Arrange. Use a short position half-life to settle within the test window.
-            EditLiveTuning(source, "_positionHalfLife", 0.08f);
-            yield return HoldSample(realm, 0.2);
-
-            // Act
-            const float horizon = 0.03f;
-            EditLiveTuning(source, "_maximumExtrapolation", horizon);
-            yield return HoldSample(realm, 0.9);
-
-            // Assert
+            // Estimate how far the old settings can move the pose before applying the same edits in two ways.
+            ReferenceFrame frame = realm.ReferenceFrame;
+            Double3 position = frame.Position;
+            Quaternion rotation = frame.Rotation;
+            double previousProjection = source.LastProjectionStarted;
+            Smoothing smoothing = source.Control.GetComponent<Smoothing>();
+            Extrapolation extrapolation = source.Control.GetComponent<Extrapolation>();
+            float positionHalfLife = smoothing.enabled ? smoothing.PositionHalfLife : 0;
+            float rotationHalfLife = smoothing.enabled ? smoothing.RotationHalfLife : 0;
+            float horizon = extrapolation.enabled ? extrapolation.MaximumExtrapolation : 0;
             Double3 target = source.ObservedPosition + source.ObservedVelocity * horizon;
-            Assert.That(Double3.Distance(FrameSource(realm).Position, target), Is.LessThan(0.1));
+            double positionError = Double3.Distance(position, target);
+            double rotationError = RotationDistance(rotation, source.PredictedRotation(horizon));
+
+            edit();
+            SampleLiveTuning(realm, source, context);
+            double elapsed = Time.realtimeSinceStartupAsDouble - previousProjection;
+            // Use the starting error and decay rate to limit how far smoothing can move the pose.
+            double positionProgress = positionHalfLife > 0 ? positionError * Math.Log(2) * elapsed / positionHalfLife : 0;
+            double rotationProgress = rotationHalfLife > 0 ? rotationError * Math.Log(2) * elapsed / rotationHalfLife : 0;
+            RecordDeviation(source, Double3.Distance(frame.Position, position) <= 0.01 + positionProgress,
+                context + ": position discontinuity");
+            double rotationDistance = RotationDistance(frame.Rotation, rotation);
+            RecordDeviation(source, rotationDistance <= 0.1 + rotationProgress, context + ": rotation discontinuity");
         }
 
-        private static IEnumerator CheckPositionContinuity(Realm realm, LiveTuningDetector source)
+        /// <summary>Measures small orientation changes without float-dot rounding appearing as a tuning jump.</summary>
+        /// <param name="first">The earlier public orientation.</param>
+        /// <param name="second">The later public orientation.</param>
+        /// <returns>The shortest normalized quaternion distance in degrees.</returns>
+        private static double RotationDistance(Quaternion first, Quaternion second)
         {
-            // Arrange. Give the held sample another correction and measure the current smoothing error.
-            source.Publish(source.ObservedTime.ElapsedSince(default(Timestamp)) + 0.01, 16, 45);
-            realm.Update();
-            Double3 before = FrameSource(realm).Position;
-            float halfLife = source.Edited.GetComponent<Smoothing>().PositionHalfLife;
-            float horizon = source.Edited.GetComponent<Extrapolation>().MaximumExtrapolation;
+            // Normalize the dot product before finding the shortest rotation. Opposite quaternion signs mean the same pose.
+            double dot = (double)first.x * second.x + (double)first.y * second.y
+                + (double)first.z * second.z + (double)first.w * second.w;
+            double firstLength = (double)first.x * first.x + (double)first.y * first.y
+                + (double)first.z * first.z + (double)first.w * first.w;
+            double secondLength = (double)second.x * second.x + (double)second.y * second.y
+                + (double)second.z * second.z + (double)second.w * second.w;
+            return 2 * Math.Acos(Math.Min(1d, Math.Abs(dot) / Math.Sqrt(firstLength * secondLength))) * 180 / Math.PI;
+        }
+
+        /// <summary>
+        /// Checks convergence to the held observation's requested cap after filter and tuning-transition time has elapsed.
+        /// </summary>
+        /// <param name="realm">The realm whose followed reference exposes absolute presentation.</param>
+        /// <param name="source">The source whose original observation remains unchanged.</param>
+        /// <param name="horizon">The expected capped extrapolation age, or zero for disabled extrapolation.</param>
+        /// <param name="checkRotation">Whether the independent rotation channel has also been allowed to settle.</param>
+        private static void SampleTuningTarget(
+            Realm realm,
+            LiveTuningDetector source,
+            float horizon,
+            bool checkRotation = true)
+        {
             Double3 target = source.ObservedPosition + source.ObservedVelocity * horizon;
-            double error = Double3.Distance(before, target);
-            double started = Time.realtimeSinceStartupAsDouble;
-
-            // Act
-            EditLiveTuning(source, "_positionHalfLife", 0.08f);
-            realm.Update();
-            Double3 after = FrameSource(realm).Position;
-
-            // Assert
-            double elapsed = Time.realtimeSinceStartupAsDouble - started;
-            double normalProgress = error * Math.Log(2) * elapsed / halfLife;
-            Assert.That(Double3.Distance(before, after), Is.LessThanOrEqualTo(0.01 + normalProgress));
-            yield break;
+            SpatialSource frame = FrameSource(realm);
+            RecordDeviation(source, Double3.Distance(frame.Position, target) < 0.1, "Tuned position convergence");
+            RecordDeviation(source, !checkRotation || Quaternion.Angle(frame.Rotation, source.PredictedRotation(horizon)) < 0.1,
+                "Tuned rotation convergence");
         }
 
-        private static IEnumerator CheckHeldRotationAfterTuning(Realm realm, LiveTuningDetector source)
+        /// <summary>
+        /// Checks that repeated horizon edits cannot freeze a reference receiving fresh 100 metre-per-second observations.
+        /// </summary>
+        /// <param name="realm">The isolated realm advanced once for each new observation.</param>
+        /// <param name="source">The paired moving roots with smoothing disabled for this part of the scenario.</param>
+        /// <returns>An iterator that keeps the slider moving across at least 120 milliseconds of source motion.</returns>
+        private static IEnumerator DragLiveTuningWhileMoving(Realm realm, LiveTuningDetector source)
         {
-            // Arrange
-            float horizon = source.Edited.GetComponent<Extrapolation>().MaximumExtrapolation;
-
-            // Act
-            EditLiveTuning(source, "_rotationHalfLife", 0.06f);
-            yield return HoldSample(realm, 0.9);
-
-            // Assert
-            Assert.That(Quaternion.Angle(FrameSource(realm).Rotation, source.PredictedRotation(horizon)),
-                Is.LessThan(0.1f));
-        }
-
-        private static IEnumerator CheckZeroHorizon(Realm realm, LiveTuningDetector source)
-        {
-            // Act
-            EditLiveTuning(source, "_maximumExtrapolation", 0);
-            yield return HoldSample(realm, 0.05);
-
-            // Assert
-            Assert.That(source.Edited.GetComponent<Extrapolation>().MaximumExtrapolation, Is.EqualTo(0.007f));
-        }
-
-        private static IEnumerator CheckRawPositionAfterEditingLimit(Realm realm, LiveTuningDetector source)
-        {
-            // Arrange
-            Double3 observed = source.ObservedPosition;
-
-            // Act
-            EditLiveTuning(source, "_maximumExtrapolation", 0.03f);
-            yield return HoldSample(realm, 0.12);
-
-            // Assert
-            Assert.That(source.Edited.GetComponent<Spatial>().Position, Is.EqualTo(observed));
-        }
-
-        private static IEnumerator CheckAttachmentAfterEditingLimit(Realm realm, LiveTuningDetector source)
-        {
-            // Act
-            EditLiveTuning(source, "_maximumExtrapolation", 0.03f);
-            yield return HoldSample(realm, 0.12);
-
-            // Assert
-            Vector3 expected = source.Edited.transform.TransformPoint(LiveTuningDetector.AttachmentOffset);
-            Assert.That(Vector3.Distance(source.Attachment.transform.position, expected), Is.LessThan(0.001f));
-        }
-
-        private static IEnumerator CheckMotionWhileEditingLimit(Realm realm, LiveTuningDetector source)
-        {
-            // Arrange. Disable smoothing to measure whether new observations still progress.
-            SetLiveTuningEnabled(source, false, false);
-            yield return HoldSample(realm, 0.35);
             double started = Time.realtimeSinceStartupAsDouble;
             double sampleStarted = source.ObservedTime.ElapsedSince(default(Timestamp));
-            Double3 initialPose = FrameSource(realm).Position;
-            Double3 initialObservation = source.ObservedPosition;
+            Double3 position = FrameSource(realm).Position;
+            Double3 observed = source.ObservedPosition;
             int index = 0;
-
-            // Act
             do
             {
                 yield return null;
-                source.Publish(sampleStarted + Time.realtimeSinceStartupAsDouble - started, 8, 45);
+                source.Publish(sampleStarted + Time.realtimeSinceStartupAsDouble - started, 16, 90);
                 EditLiveTuning(source, "_maximumExtrapolation", index++ % 2 == 0 ? 0.24f : 0.25f);
-                realm.Update();
+                SampleLiveTuning(realm, source, "Continuously dragging the horizon while moving");
             }
             while (Time.realtimeSinceStartupAsDouble - started < 0.12);
 
-            // Assert
-            double displayedTravel = Double3.Distance(FrameSource(realm).Position, initialPose);
-            double observedTravel = Double3.Distance(source.ObservedPosition, initialObservation);
-            Assert.That(displayedTravel, Is.GreaterThan(observedTravel * 0.5));
-        }
-
-        private static IEnumerator HoldSample(Realm realm, double seconds)
-        {
-            double deadline = Time.realtimeSinceStartupAsDouble + seconds;
-            do
-            {
-                yield return null;
-                realm.Update();
-            }
-            while (Time.realtimeSinceStartupAsDouble < deadline);
+            double displayedTravel = Double3.Distance(FrameSource(realm).Position, position);
+            double observedTravel = Double3.Distance(source.ObservedPosition, observed);
+            RecordDeviation(source, displayedTravel > observedTravel * 0.5, "Movement during successive live edits");
         }
 
         /// <summary>Compares serialized float controls with their corresponding public property setters.</summary>
@@ -426,7 +424,7 @@ namespace Emas.Editor.Tests
             using (SerializedObject settings = new SerializedObject(edited))
             {
                 settings.FindProperty(property).floatValue = value;
-                settings.ApplyModifiedPropertiesWithoutUndo();
+                settings.ApplyModifiedProperties();
             }
 
             if (property == "_maximumExtrapolation")
@@ -458,11 +456,75 @@ namespace Emas.Editor.Tests
             using (SerializedObject settings = new SerializedObject(edited))
             {
                 settings.FindProperty("m_Enabled").boolValue = enabled;
-                settings.ApplyModifiedPropertiesWithoutUndo();
+                settings.ApplyModifiedProperties();
             }
 
             control.enabled = enabled;
         }
 
+        /// <summary>
+        /// Advances one shared projection and checks parity, raw observation preservation and attachment coherence.
+        /// </summary>
+        /// <param name="realm">The isolated realm providing one projection timestamp for both ghosts.</param>
+        /// <param name="source">The geographic source and its paired presentation roots.</param>
+        /// <param name="context">The consumer action described if an assertion fails.</param>
+        private static void SampleLiveTuning(Realm realm, LiveTuningDetector source, string context)
+        {
+            // Update both roots with the same reference and check that their source poses were not changed.
+            source.LastProjectionStarted = Time.realtimeSinceStartupAsDouble;
+            realm.Update();
+            foreach (Ghost ghost in new[] { source.Edited, source.Control })
+            {
+                Spatial spatial = ghost.GetComponent<Spatial>();
+                RecordDeviation(source, spatial.Position == source.ObservedPosition
+                    && spatial.Rotation.Equals(source.ObservedRotation), context + ": observed pose changed");
+                RecordDeviation(source, Nullable.Equals(spatial.PositionTime, source.ObservedTime)
+                    && Nullable.Equals(spatial.RotationTime, source.ObservedTime), context + ": observed timestamps changed");
+                RecordDeviation(source, spatial.HasVelocity && spatial.Velocity == source.ObservedVelocity
+                    && spatial.HasAngularVelocity && spatial.AngularVelocity == LiveTuningDetector.AngularVelocity,
+                    context + ": observed motion changed");
+            }
+
+            ReferenceFrame frame = realm.ReferenceFrame;
+            SpatialSource projectedFrame = FrameSource(realm);
+            // Check that the followed origin, unchanged twin and attached part use the same displayed reference pose.
+            RecordDeviation(source, projectedFrame.IsAvailable
+                && Double3.Distance(projectedFrame.Position, source.ObservedPosition) < 50, context + ": projected origin");
+            RecordDeviation(source, Vector3.Distance(source.Edited.transform.position, frame.UnityPosition) < 0.001f
+                && Quaternion.Angle(source.Edited.transform.rotation, frame.UnityRotation) < 0.05f,
+                context + ": displayed origin");
+            Vector3 attachment = source.Edited.transform.position
+                + source.Edited.transform.rotation * LiveTuningDetector.AttachmentOffset;
+            RecordDeviation(source, Vector3.Distance(source.Attachment.transform.position, attachment) < 0.001f
+                && Quaternion.Angle(source.Attachment.transform.rotation, source.Edited.transform.rotation) < 0.05f,
+                context + ": attachment pose");
+            RecordDeviation(source, Vector3.Distance(source.Control.transform.position, source.Edited.transform.position)
+                < 0.001f && Quaternion.Angle(source.Control.transform.rotation, source.Edited.transform.rotation) < 0.05f,
+                context + ": serialized and public setters diverged");
+        }
+
+        /// <summary>Checks bounded presentation while the SDK holds an unchanged timestamped sample.</summary>
+        /// <param name="realm">The isolated realm to advance.</param>
+        /// <param name="source">The source whose latest observation remains unchanged.</param>
+        /// <param name="seconds">The minimum elapsed real time to let extrapolation reach its cap.</param>
+        /// <returns>An iterator that advances public Realm updates across Unity frames.</returns>
+        private static IEnumerator HoldLiveTuningSample(Realm realm, LiveTuningDetector source, double seconds)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + seconds;
+            do
+            {
+                yield return null;
+                SampleLiveTuning(realm, source, "Holding a timestamped observation");
+            }
+            while (Time.realtimeSinceStartupAsDouble < deadline);
+        }
+
+        private static void RecordDeviation(LiveTuningDetector source, bool matched, string context)
+        {
+            if (!matched)
+            {
+                source.Deviations.Add(context);
+            }
+        }
     }
 }
