@@ -66,6 +66,9 @@ Keep `Validation.md` focused on test setup and API contract coverage. Store run 
 ## Test Quality
 
 - Keep the suite small and focused on important public API contracts and boundaries. Prefer a few thorough consumer scenarios over blanket, shallow coverage of every member or input permutation.
+- Keep tests focused on a specific behavior, not a whole suite.
+- Write tests in the order Arrange, Act, Assert.
+- Write small comments on to expect happening in tests and at substeps. 
 - Add or retain a test only when it protects a distinct contract, meaningful failure or recovery boundary, or required integration. Strengthen an existing scenario when it can cover the same contract clearly; remove redundant cases without losing important behavior coverage.
 - Test observable behavior through public Emas APIs, supported protected detector extension points, or Unity's public serialized-authoring APIs. Do not expose internals to test assemblies or use reflection to reach private production state.
 - Give each test one clear consumer purpose and an XML summary explaining the contract it protects. Prefer representative scenarios over permutations of the same behavior.
