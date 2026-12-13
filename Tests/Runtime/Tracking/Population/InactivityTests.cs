@@ -61,18 +61,29 @@ namespace Emas.Tests
         [Test]
         public void ExpirySettings_RequireValidDurationsAndDetachedDetector()
         {
+            // Arrange
             Probe detector = new Probe();
+
+            // Act and assert
             Assert.Throws<ArgumentOutOfRangeException>(() => detector.InactivityTimeout = TimeSpan.Zero);
             Assert.Throws<ArgumentOutOfRangeException>(() => detector.DisappearanceGracePeriod = TimeSpan.FromTicks(-1));
+
+            // Arrange
             detector.InactivityTimeout = TimeSpan.FromSeconds(2);
             detector.DisappearanceGracePeriod = TimeSpan.FromSeconds(1);
             // Timeout settings cannot change while attached. Allow changes again after removal.
             Anchor anchor = _realm.GetOrCreateAnchor("sdk", detector);
+
+            // Act and assert
             Assert.Throws<InvalidOperationException>(() => detector.InactivityTimeout = null);
             Assert.Throws<InvalidOperationException>(() => detector.DisappearanceGracePeriod = TimeSpan.Zero);
+
+            // Act
             anchor.RemoveDetector(detector);
             detector.InactivityTimeout = null;
             detector.DisappearanceGracePeriod = TimeSpan.Zero;
+
+            // Assert
             Assert.That(detector.InactivityTimeout, Is.Null);
             Assert.That(detector.DisappearanceGracePeriod, Is.EqualTo(TimeSpan.Zero));
         }
@@ -85,6 +96,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator Inactivity_UsesUnscaledTimeAndLeavesUntimedEntitiesAvailable()
         {
+            // Arrange
             float previousTimeScale = Time.timeScale;
             try
             {
@@ -98,8 +110,10 @@ namespace Emas.Tests
                 _realm.Update();
                 Assert.That(stale.IsAvailable, Is.True);
 
+                // Act
                 yield return AdvanceUntil(() => stale.IsRemoved);
 
+                // Assert
                 Assert.That(_realm.TryGetPresence(stale.Key, out Presence ignored), Is.False);
                 Assert.That(_realm.Query().Single(), Is.SameAs(retained.Root));
                 Assert.That(timed.IsActive, Is.True);
@@ -118,6 +132,7 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator CachedPublication_RestoresPresenceDuringGrace()
         {
+            // Arrange
             Probe detector = new Probe
             {
                 InactivityTimeout = TimeSpan.FromMilliseconds(100),
@@ -130,16 +145,19 @@ namespace Emas.Tests
             List<string> events = new List<string>();
             using (_realm.Query().Observe(ghost => events.Add("enter"), key => events.Add("leave")))
             {
-                // Stop during the grace period. Lookup still finds the object, but queries and the scene must hide it.
+                // Act. Stop during the grace period. Lookup still finds the object, but queries and the scene must hide it.
                 yield return AdvanceUntil(() => !presence.IsAvailable);
+
+                // Assert
                 Assert.That(presence.IsRemoved, Is.False);
                 Assert.That(root.gameObject.activeSelf, Is.False);
 
-                // Publishing the saved Ghost tells Emas it is still present. It does not need to be detected again.
+                // Act. Publishing the saved Ghost tells Emas it is still present. It does not need to be detected again.
                 root.Value = 7;
                 detector.PublishCached(root);
                 _realm.Update();
 
+                // Act and assert
                 Assert.That(_realm.TryGetPresence(presence.Key, out Presence recovered), Is.True);
                 Assert.That(recovered, Is.SameAs(presence));
                 Assert.That(_realm.Query().Single(), Is.SameAs(root));
@@ -156,25 +174,37 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator DisappearanceGrace_AllowsRediscoveryThenRemovesUnreportedEntity()
         {
+            // Arrange
             Probe detector = new Probe { DisappearanceGracePeriod = TimeSpan.FromMilliseconds(250) };
             _realm.GetOrCreateAnchor("sdk", detector);
             Presence presence = detector.Publish("one");
             Ghost root = presence.Root;
             _realm.Update();
+
+            // Act
             detector.Lose("one");
+
+            // Act and assert
             Assert.That(presence.IsAvailable, Is.False);
             Assert.That(presence.IsRemoved, Is.False);
             Assert.That(_realm.Query().Count, Is.Zero);
             Assert.That(_realm.TryGetPresence(presence.Key, out Presence missing), Is.True);
             Assert.That(missing, Is.SameAs(presence));
 
-            // Restore the object during grace, then let it disappear again until grace runs out.
+            // Act and assert. Restore the object during grace, then let it disappear again until grace runs out.
             Assert.That(detector.Publish("one"), Is.SameAs(presence));
+
+            // Act
             _realm.Update();
+
+            // Assert
             Assert.That(_realm.Query().Single(), Is.SameAs(root));
+
+            // Act
             detector.Lose("one");
             yield return AdvanceUntil(() => presence.IsRemoved);
 
+            // Act and assert
             Assert.That(presence.Root, Is.Null);
             Assert.That(_realm.TryGetPresence(presence.Key, out Presence ignored), Is.False);
             Assert.That(_realm.Query().Count, Is.Zero);

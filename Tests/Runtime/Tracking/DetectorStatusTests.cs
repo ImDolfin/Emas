@@ -75,9 +75,12 @@ namespace Emas.Tests
         [Test]
         public void StartupFailure_RetainsPrimaryErrorAndClearsBeforeRetry()
         {
+            // Arrange
             InvalidOperationException primary = new InvalidOperationException("startup failure");
             ProbeSource source = new ProbeSource();
             Anchor anchor = _realm.GetOrCreateAnchor("status");
+
+            // Assert. A newly created source has no owner or recorded error.
             Assert.That(source.IsAttached, Is.False);
             Assert.That(source.IsActive, Is.False);
             Assert.That(source.Anchor, Is.Null);
@@ -100,22 +103,33 @@ namespace Emas.Tests
                 Assert.That(source.Realm, Is.SameAs(_realm));
                 throw new Exception("cleanup failure");
             };
+
+            // Act and assert
             ExpectedErrors.Verify(
                 () => Assert.That(
                     Assert.Throws<InvalidOperationException>(() => anchor.AddDetector(source)),
                     Is.SameAs(primary)),
                 "cleanup failure");
+
+            // Assert
             Assert.That(source.LastError, Is.SameAs(primary));
             Assert.That(source.IsAttached || source.IsActive, Is.False);
             Assert.That(source.Anchor, Is.Null);
             Assert.That(source.Realm, Is.Null);
             Assert.That(source.Stops, Is.EqualTo(1));
-            // Attach the detector again to clear old errors. Removing it must clear its owner too.
+
+            // Act. Attach the detector again to clear old errors. Removing it must clear its owner too.
             source.Starting = () => Assert.That(source.LastError, Is.Null);
             source.Stopping = null;
             anchor.AddDetector(source);
+
+            // Assert
             Assert.That(source.IsActive && source.IsAttached, Is.True);
+
+            // Act
             anchor.RemoveDetector(source);
+
+            // Assert
             Assert.That(source.IsAttached || source.IsActive, Is.False);
             Assert.That(source.LastError, Is.Null);
             Assert.That(source.LastErrorContext, Is.Null);
@@ -130,6 +144,7 @@ namespace Emas.Tests
         [Test]
         public void UpdateFailure_RemovesGhostAndIsolatesHealthySource()
         {
+            // Arrange
             InvalidOperationException failure = new InvalidOperationException("runtime failure");
             ProbeSource source = new ProbeSource();
             ProbeSource healthy = new ProbeSource();
@@ -149,7 +164,10 @@ namespace Emas.Tests
                 throw failure;
             };
 
+            // Act and assert
             ExpectedErrors.Verify(_realm.Update, "runtime failure", "cleanup failure");
+
+            // Assert
             Assert.That(source.LastError, Is.SameAs(failure));
             Assert.That(source.IsAttached, Is.True);
             Assert.That(source.IsActive, Is.False);
@@ -158,7 +176,11 @@ namespace Emas.Tests
             IGhost found;
             Assert.That(_realm.TryGetGhost(ghost.Key, out found), Is.False);
             Assert.That(found, Is.Null);
+
+            // Act
             _realm.Update();
+
+            // Assert
             Assert.That(source.Stops, Is.EqualTo(1));
             Assert.That(other.IsAvailable && healthy.IsActive, Is.True);
             Assert.That(healthyUpdates, Is.EqualTo(3));
@@ -166,10 +188,18 @@ namespace Emas.Tests
             Assert.That(healthy.LastError, Is.Null);
             // The replacement uses the same Key with a new root. Keep the failed detector's error details.
             ProbeSource replacement = new ProbeSource();
+
+            // Act
             anchor.ReplaceDetector(source, replacement);
             StatusGhost recovered = replacement.Publish("failed");
+
+            // Assert
             Assert.That(recovered, Is.Not.SameAs(ghost));
+
+            // Act
             _realm.Update();
+
+            // Assert
             Assert.That(recovered.IsAvailable, Is.True);
             Assert.That(ghost.IsAvailable, Is.False);
             Assert.That(_realm.TryGetGhost(ghost.Key, out found), Is.True);
@@ -184,6 +214,7 @@ namespace Emas.Tests
         [Test]
         public void CleanupFailure_IsRetainedAfterDetachment()
         {
+            // Arrange
             Exception failure = new Exception("cleanup only");
             ProbeSource source = new ProbeSource
             {
@@ -193,7 +224,11 @@ namespace Emas.Tests
                 }
             };
             Anchor anchor = _realm.GetOrCreateAnchor("status", source);
+
+            // Act and assert
             ExpectedErrors.Verify(() => anchor.RemoveDetector(source), "cleanup only");
+
+            // Assert
             Assert.That(source.LastError, Is.SameAs(failure));
             Assert.That(source.LastErrorContext, Does.Contain("OnStop"));
             Assert.That(source.IsAttached || source.IsActive, Is.False);
@@ -206,19 +241,28 @@ namespace Emas.Tests
         [Test]
         public void Collections_CaptureMembershipWithoutFollowingOwnerChanges()
         {
+            // Arrange
             ProbeSource source = new ProbeSource();
             Anchor anchor = _realm.GetOrCreateAnchor("first", source);
             IReadOnlyList<Anchor> anchors = _realm.Anchors;
             IReadOnlyList<PresenceDetector> sources = anchor.Detectors;
             // Save the lists, then change the owners. Compare the saved lists with new ones.
             ProbeSource replacement = new ProbeSource();
+
+            // Act
             anchor.ReplaceDetector(source, replacement);
             _realm.GetOrCreateAnchor("second", new ProbeSource());
+
+            // Assert
             Assert.That(anchors.Count, Is.EqualTo(1));
             Assert.That(sources[0], Is.SameAs(source));
             Assert.That(anchor.Detectors[0], Is.SameAs(replacement));
             Assert.That(_realm.Anchors.Count, Is.EqualTo(2));
+
+            // Act
             _realm.Dispose();
+
+            // Assert
             Assert.That(_realm.Anchors, Is.Empty);
             Assert.That(anchor.Detectors, Is.Empty);
             Assert.That(anchors.Count, Is.EqualTo(1));

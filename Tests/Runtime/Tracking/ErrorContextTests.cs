@@ -55,6 +55,7 @@ namespace Emas.Tests
         [Test]
         public void TraitFailure_IdentifiesOperationAndEntity()
         {
+            // Arrange
             Exception failure = new InvalidOperationException("trait rejected item");
             _realm.RegisterPresenceInitializer<TextGhost>(VehicleKind, (presence, root) =>
                 root.GetComponent<TextTrait>().Bind(() =>
@@ -63,7 +64,11 @@ namespace Emas.Tests
                 }));
             ArrivalDetector source = new ArrivalDetector { Name = " " };
             _realm.GetOrCreateAnchor("vehicles", source);
+
+            // Act and assert
             ExpectedErrors.Verify(_realm.Update, "vehicles.*ArrivalDetector.*Update traits.*trait rejected item");
+
+            // Assert
             Assert.That(_realm.TryGetPresence(new Key("vehicles", VehicleKind, "42"), out Presence presence), Is.True);
             Assert.That(presence.LastError, Is.SameAs(failure));
             Assert.That(presence.Root.LastError, Is.SameAs(failure));
@@ -75,8 +80,12 @@ namespace Emas.Tests
             Assert.That(source.LastError, Is.Null);
             // Changing the name later must not change the saved error details.
             string recorded = presence.LastErrorContext;
+
+            // Act
             source.Name = "Renamed";
             _realm.Update();
+
+            // Assert
             Assert.That(presence.LastErrorContext, Is.EqualTo(recorded));
         }
 
@@ -87,6 +96,7 @@ namespace Emas.Tests
         [Test]
         public void Cleanup_PreservesPrimaryContextAndRestartClearsIt()
         {
+            // Arrange
             bool failing = true;
             InvalidOperationException primary = new InvalidOperationException("report failed");
             ArrivalDetector source = new ArrivalDetector
@@ -108,16 +118,27 @@ namespace Emas.Tests
                 }
             };
             Anchor anchor = _realm.GetOrCreateAnchor("vehicles", source);
+
+            // Act and assert
             ExpectedErrors.Verify(_realm.Update, "operation 'OnUpdate'.*report failed", "operation 'OnStop'.*cleanup failed");
+
+            // Assert
             Assert.That(source.LastErrorContext, Does.Contain("OnUpdate"));
             Assert.That(source.LastError, Is.SameAs(primary));
             Assert.That(source.IsAttached, Is.True);
             Assert.That(source.IsActive, Is.False);
-            // Fix both errors, then restart. Clear the old errors before accepting new data.
+
+            // Act. Fix both errors, then restart. Clear the old errors before accepting new data.
             failing = false;
             anchor.RestartDetector(source);
+
+            // Assert
             Assert.That(source.LastErrorContext, Is.Null);
+
+            // Act
             _realm.Update();
+
+            // Assert
             Assert.That(source.LastError, Is.Null);
             Assert.That(source.IsAttached && source.IsActive, Is.True);
         }

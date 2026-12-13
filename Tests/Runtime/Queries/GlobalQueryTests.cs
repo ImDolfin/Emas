@@ -59,6 +59,7 @@ namespace Emas.Tests
         [Test]
         public void All_AggregatesRealmsAndRebindsToOneOwner()
         {
+            // Arrange
             Realm first = Own(Realm.Default);
             Realm second = Own(new Realm());
             ProbeSource firstSource = new ProbeSource();
@@ -70,9 +71,11 @@ namespace Emas.Tests
             first.Update();
             second.Update();
 
-            // Keep equal Keys in different Realms separate. Reuse the filters to search just one Realm.
+            // Act. Keep equal Keys in different Realms separate. Reuse the filters to search just one Realm.
             Query all = Query.All().OfKind(TestKind);
             IEnumerable<(IGhost Ghost, TestGhost Part)> resolved = all.Resolve<TestGhost>();
+
+            // Act and assert
             Assert.That(left.Key, Is.EqualTo(right.Key));
             Assert.That(all.ToArray(), Is.EquivalentTo(new IGhost[] { left, right }));
             Assert.That(resolved.Select(match => match.Ghost), Is.EquivalentTo(new IGhost[] { left, right }));
@@ -81,10 +84,17 @@ namespace Emas.Tests
             Assert.That(second.Query(all).Single(), Is.SameAs(right));
             Assert.That(first.Query(all).Resolve<TestGhost>().Single().Part, Is.SameAs(left));
 
+            // Act
             first.Dispose();
+
+            // Act and assert
             Assert.That(all.Single(), Is.SameAs(right));
             Assert.That(resolved.Single().Part, Is.SameAs(right));
+
+            // Act
             second.Dispose();
+
+            // Act and assert
             Assert.That(all.Count, Is.Zero);
             Assert.That(resolved.Count(), Is.Zero);
         }
@@ -95,27 +105,37 @@ namespace Emas.Tests
         [Test]
         public void OnAvailable_FollowsFutureRealmsAndCanBeDisposed()
         {
+            // Arrange
             List<IGhost> arrivals = new List<IGhost>();
             Realm first = Own(new Realm());
             ProbeSource firstSource = new ProbeSource();
             first.GetOrCreateAnchor("first", firstSource);
             TestGhost firstGhost = firstSource.Publish("one");
             first.Update();
+
+            // Act
             IDisposable subscription = Query.All().OfKind(TestKind).OnAvailable(arrivals.Add);
             _subscriptions.Add(subscription);
+
+            // Assert
             Assert.That(arrivals, Is.EqualTo(new IGhost[] { firstGhost }));
-            // Start watching before creating the next Realm. The watcher must find new Realms too.
+
+            // Act. Start watching before creating the next Realm. The watcher must find new Realms too.
             Realm second = Own(new Realm());
             ProbeSource secondSource = new ProbeSource();
             second.GetOrCreateAnchor("second", secondSource);
             TestGhost secondGhost = secondSource.Publish("two");
             second.Update();
+
+            // Assert
             Assert.That(arrivals, Is.EqualTo(new IGhost[] { firstGhost, secondGhost }));
 
-            // Stopping the watcher must also stop callbacks from Realms added later.
+            // Act. Stopping the watcher must also stop callbacks from Realms added later.
             subscription.Dispose();
             secondSource.Publish("three");
             second.Update();
+
+            // Assert
             Assert.That(arrivals.Count, Is.EqualTo(2));
         }
 
@@ -125,6 +145,7 @@ namespace Emas.Tests
         [Test]
         public void ObserveWithRealm_SeparatesDuplicateKeysAndRealmDisposal()
         {
+            // Arrange
             List<string> events = new List<string>();
             Realm first = Own(new Realm());
             Realm second = Own(new Realm());
@@ -136,26 +157,34 @@ namespace Emas.Tests
             ProbeSource secondSource = new ProbeSource();
             first.GetOrCreateAnchor("same", firstSource);
             second.GetOrCreateAnchor("same", secondSource);
+
+            // Act
             firstSource.Publish("same");
             secondSource.Publish("same");
             first.Update();
             second.Update();
+
+            // Assert
             Assert.That(Query.All().OfKind(TestKind).Count, Is.EqualTo(2));
 
-            // Remove and recreate one object, then close the other Realm. Each exit must name the right Realm.
+            // Act. Remove and recreate one object, then close the other Realm. Each exit must name the right Realm.
             firstSource.RemoveId("same");
             first.Update();
             firstSource.Publish("same");
             first.Update();
             second.Dispose();
+
+            // Assert
             Assert.That(events, Is.EqualTo(new[]
             {
                 "enter first", "enter second", "leave first", "enter first", "leave second"
             }));
 
-            // Stopping the watcher must not report exits for objects that are still present.
+            // Act. Stopping the watcher must not report exits for objects that are still present.
             subscription.Dispose();
             first.Dispose();
+
+            // Assert
             Assert.That(events.Count, Is.EqualTo(5));
         }
 
@@ -165,6 +194,7 @@ namespace Emas.Tests
         [Test]
         public void Observe_ReportsDeparturesAcrossRealmDisposal()
         {
+            // Arrange
             Realm realm = Own(new Realm());
             ProbeSource source = new ProbeSource();
             realm.GetOrCreateAnchor("observed", source);
@@ -173,9 +203,13 @@ namespace Emas.Tests
                 ghost => events.Add("enter " + ghost.Key.EntityId),
                 key => events.Add("leave " + key.EntityId));
             _subscriptions.Add(subscription);
+
+            // Act
             source.Publish("one");
             realm.Update();
             realm.Dispose();
+
+            // Assert
             Assert.That(events, Is.EqualTo(new[] { "enter one", "leave one" }));
         }
 
@@ -185,6 +219,7 @@ namespace Emas.Tests
         [Test]
         public void Callback_CanDisposeRealmWhileNotifying()
         {
+            // Arrange
             Realm realm = Own(new Realm());
             ProbeSource source = new ProbeSource();
             realm.GetOrCreateAnchor("callback", source);
@@ -198,8 +233,12 @@ namespace Emas.Tests
                 },
                 (owner, key) => events.Add("leave"));
             _subscriptions.Add(subscription);
+
+            // Act
             source.Publish("one");
             realm.Update();
+
+            // Assert
             Assert.That(events, Is.EqualTo(new[] { "enter", "leave" }));
             Assert.That(Query.All().OfKind(TestKind).Count, Is.Zero);
         }

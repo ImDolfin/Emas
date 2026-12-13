@@ -26,15 +26,27 @@ namespace Emas.Tests
         [Test]
         public void Default_RecreatesDisposedRealm()
         {
+            // Arrange
             Realm previous = Realm.Default;
+
+            // Act
             previous.Dispose();
             Realm current = Realm.Default;
+
+            // Assert
             Assert.That(current, Is.Not.SameAs(previous));
             CountingSource source = new CountingSource();
+
+            // Act
             using (Anchor anchor = current.GetOrCreateAnchor("tests.default.recreated", source))
             {
+                // Assert
                 Assert.That(source.IsAttached && source.IsActive, Is.True);
+
+                // Act
                 current.Update();
+
+                // Assert
                 Assert.That(source.Updates, Is.EqualTo(1));
             }
         }
@@ -46,14 +58,17 @@ namespace Emas.Tests
         [UnityTest]
         public IEnumerator Default_UpdatesAutomatically()
         {
+            // Arrange
             Realm realm = Realm.Default;
             CountingSource source = new CountingSource();
             Anchor anchor = realm.GetOrCreateAnchor("tests.default", source);
             try
             {
-                // Let Unity run the updates. Do not call Realm.Update from the test.
+                // Act. Let Unity run the updates. Do not call Realm.Update from the test.
                 yield return null;
                 yield return null;
+
+                // Assert
                 Assert.That(source.Updates, Is.GreaterThan(0));
                 Assert.That(Realm.Default, Is.SameAs(realm));
             }

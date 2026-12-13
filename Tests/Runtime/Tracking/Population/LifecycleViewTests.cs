@@ -14,6 +14,7 @@ namespace Emas.Tests
         [Test]
         public void VariantViewRefresh_WaitsUntilAllSourceUpdatesFinish()
         {
+            // Arrange
             TestRealm.RegisterManifestationBlueprint(CreateManifestationBlueprint());
             ProbeSource first = new ProbeSource();
             ProbeSource second = new ProbeSource();
@@ -37,7 +38,11 @@ namespace Emas.Tests
                 Assert.That(observed.Count, Is.EqualTo(0));
             };
             second.Updating = () => other.Value = 20;
+
+            // Act
             TestRealm.Update();
+
+            // Assert
             Assert.That(observed, Is.EqualTo(new[] { 23 }));
             Assert.That(initial.gameObject.activeSelf, Is.False);
             Assert.That(TestRealm.Manifest(ghost).gameObject.name, Is.EqualTo("Second view"));
@@ -50,6 +55,7 @@ namespace Emas.Tests
         [Test]
         public void ViewActivation_RemovesAnchorAfterCallbackBeforeReturning()
         {
+            // Arrange
             TestRealm.RegisterManifestationBlueprint(CreateManifestationBlueprint());
             ProbeSource source = new ProbeSource();
             Anchor anchor = TestRealm.GetOrCreateAnchor("anchor", source);
@@ -69,8 +75,10 @@ namespace Emas.Tests
                 hierarchyActiveDuringCallback = anchorObject.activeSelf && rootObject.activeSelf && viewObject.activeSelf;
             };
 
+            // Act
             TestRealm.Manifest(ghost);
 
+            // Assert
             Assert.That(viewObject, Is.Not.Null);
             Assert.That(removedDuringCallback, Is.True);
             Assert.That(hierarchyActiveDuringCallback, Is.True);
@@ -87,6 +95,7 @@ namespace Emas.Tests
         [Test]
         public void AvailabilityNotification_FollowsViewRefresh()
         {
+            // Arrange
             TestRealm.RegisterManifestationBlueprint(CreateManifestationBlueprint());
             ProbeSource source = new ProbeSource();
             TestRealm.GetOrCreateAnchor("anchor", source);
@@ -94,7 +103,11 @@ namespace Emas.Tests
             TestRealm.Manifest(ghost);
             bool hadView = false;
             TestRealm.Query().OnAvailable(value => hadView = ghost.GetComponentInChildren<global::Emas.View>() != null);
+
+            // Act
             TestRealm.Update();
+
+            // Assert
             Assert.That(hadView, Is.True);
         }
 
@@ -104,6 +117,7 @@ namespace Emas.Tests
         [Test]
         public void Subscription_CanDisposeItselfDuringNotification()
         {
+            // Arrange
             ProbeSource source = new ProbeSource();
             TestRealm.GetOrCreateAnchor("anchor", source);
             IDisposable subscription = null;
@@ -113,9 +127,13 @@ namespace Emas.Tests
                 calls++;
                 subscription.Dispose();
             });
+
+            // Act
             source.Publish("first");
             source.Publish("second");
             TestRealm.Update();
+
+            // Assert
             Assert.That(calls, Is.EqualTo(1));
         }
 
@@ -125,13 +143,18 @@ namespace Emas.Tests
         [Test]
         public void TypedQuery_ComposesAndExcludesViewOnlyContracts()
         {
+            // Arrange
             TestRealm.RegisterManifestationBlueprint(CreateManifestationBlueprint());
             ProbeSource source = new ProbeSource();
             TestRealm.GetOrCreateAnchor("anchor", source);
             ProbeGhost ghost = source.Publish("car");
             TestRealm.Update();
             TestRealm.Manifest(ghost);
+
+            // Act
             Query query = TestRealm.Query().With<IProbeData>();
+
+            // Act and assert
             Assert.That(query.Count, Is.EqualTo(1));
             Assert.That(query.With<IViewOnly>().Count, Is.EqualTo(0));
             Assert.That(query.Count, Is.EqualTo(1));

@@ -13,6 +13,7 @@ namespace Emas.Tests
         [Test]
         public void InitializerFailure_PreservesIdentityAndReleasesPartialBindings()
         {
+            // Arrange
             Detector detector = new Detector();
             int attempts = 0;
             int reads = 0;
@@ -45,11 +46,14 @@ namespace Emas.Tests
                 healthy = source.Arrive("healthy", healthyReading);
             };
 
+            // Act and assert
             ExpectedErrors.Verify(
                 () => TestRealm.GetOrCreateAnchor("sdk", detector),
                 "Initialize Ghost.*entity 'bad'.*binding failed halfway");
 
             Ghost root = badPresence.Root;
+
+            // Assert
             Assert.That(detector.IsActive, Is.True);
             Assert.That(detector.LastError, Is.Null);
             Assert.That(healthy.IsAvailable, Is.True);
@@ -59,10 +63,16 @@ namespace Emas.Tests
             Assert.That(root.LastError, Is.SameAs(failure));
             Assert.That(root.gameObject.activeSelf, Is.False);
 
-            // Later reports preserve fresh metadata and the weak source, but must not retry a broken initializer.
+            // Arrange. Later reports preserve fresh metadata and the weak source, but must not retry a broken initializer.
             Reading replacement = new Reading(default(Double3), 42);
+
+            // Act and assert
             Assert.That(detector.Arrive("bad", replacement), Is.SameAs(badPresence));
+
+            // Act
             TestRealm.Update();
+
+            // Assert
             Assert.That(attempts, Is.EqualTo(1));
             Assert.That(reads, Is.Zero, "A reader bound before the exception must be released.");
             Assert.That(badPresence.Source, Is.SameAs(replacement));
@@ -76,6 +86,7 @@ namespace Emas.Tests
         [Test]
         public void Initializer_RejectsRecursiveReportingWithoutDamagingTheDetector()
         {
+            // Arrange
             Detector detector = new Detector();
             TestRealm.RegisterPresenceInitializer<PipelineGhost>(TrackedKind, (presence, root) =>
             {
@@ -86,16 +97,26 @@ namespace Emas.Tests
             });
             TestRealm.GetOrCreateAnchor("sdk", detector);
             Presence failed = null;
+
+            // Act and assert
             ExpectedErrors.Verify(
                 () => failed = detector.PublishMetadata("recursive", null),
                 "Initialize Ghost.*Cannot report an entity while its initializer");
+
+            // Act
             Presence healthy = detector.PublishMetadata("healthy", null);
             TestRealm.Update();
+
+            // Assert
             Assert.That(detector.IsActive, Is.True);
             Assert.That(detector.LastError, Is.Null);
             Assert.That(failed.LastError, Is.TypeOf<InvalidOperationException>());
             Assert.That(TestRealm.Query().Single(), Is.SameAs(healthy.Root));
+
+            // Act
             detector.Lose("recursive");
+
+            // Assert
             Assert.That(failed.IsRemoved, Is.True);
             Assert.That(failed.LastErrorContext, Does.Contain("Initialize Ghost"));
         }
@@ -111,7 +132,7 @@ namespace Emas.Tests
         [TestCase(false)]
         public void TraitFailure_IsolatesEntityAndRetainsError(bool failInReader)
         {
-            // Exercise both sides of the binding while keeping another entity on the same detector healthy.
+            // Arrange. Exercise both sides of the binding while keeping another entity on the same detector healthy.
             bool rejectData = false;
             InvalidOperationException failure = new InvalidOperationException("trait rejected data");
             TestRealm.RegisterPresenceInitializer<PipelineGhost>(TrackedKind, (presence, root) =>
@@ -138,10 +159,18 @@ namespace Emas.Tests
             TestRealm.GetOrCreateAnchor("sdk", detector);
             Presence previous = detector.PublishMetadata("previous", null);
             TestRealm.Update();
+
+            // Assert
             Assert.That(previous.IsAvailable, Is.True);
+
+            // Act
             rejectData = true;
             Presence next = detector.PublishMetadata("next", null);
+
+            // Act and assert
             ExpectedErrors.Verify(TestRealm.Update, "trait rejected data");
+
+            // Assert
             Assert.That(detector.IsActive, Is.True);
             Assert.That(detector.LastError, Is.Null);
             Assert.That(previous.LastError, Is.SameAs(failure));
@@ -152,10 +181,14 @@ namespace Emas.Tests
             Assert.That(next.IsAvailable, Is.True);
             Assert.That(TestRealm.Query().Single(), Is.SameAs(next.Root));
 
-            // Reporting the failed identity and publishing cached data must not activate or retry it.
+            // Act and assert. Reporting the failed identity and publishing cached data must not activate or retry it.
             Assert.That(detector.PublishMetadata("previous", "updated"), Is.SameAs(previous));
+
+            // Act
             detector.PublishCached(previous.Root);
             TestRealm.Update();
+
+            // Assert
             Assert.That(previous.IsAvailable, Is.False);
             Assert.That(previous.Name, Is.EqualTo("updated"));
             Assert.That(previous.LastError, Is.SameAs(failure));

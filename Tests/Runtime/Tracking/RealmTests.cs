@@ -13,6 +13,7 @@ namespace Emas.Tests
         [Test]
         public void Subscription_ReportsCurrentAndLateGhost()
         {
+            // Arrange
             Kind kind = new Kind("vehicles.car");
             TestSource source = new TestSource(kind);
             Realm.GetOrCreateAnchor("simulation", source);
@@ -20,15 +21,27 @@ namespace Emas.Tests
             Realm.Update();
 
             int calls = 0;
+
+            // Act
             IDisposable subscription = Realm.Query().OfKind(kind).OnAvailable(ghost => calls++);
+
+            // Assert
             Assert.That(calls, Is.EqualTo(1));
 
+            // Act
             source.Publish("2", new Variant("two"));
             Realm.Update();
+
+            // Assert
             Assert.That(calls, Is.EqualTo(2));
 
+            // Act
             Realm.Update();
+
+            // Assert
             Assert.That(calls, Is.EqualTo(2));
+
+            // Clean up
             subscription.Dispose();
         }
 
@@ -39,6 +52,7 @@ namespace Emas.Tests
         [Test]
         public void Query_CombinesNameKindAndPartFilters()
         {
+            // Arrange
             Kind kind = new Kind("vehicles.car");
             TestSource source = new TestSource(kind);
             TestSource otherKind = new TestSource(new Kind("vehicles.aircraft"));
@@ -53,8 +67,10 @@ namespace Emas.Tests
             expected.gameObject.AddComponent<ExtraPart>();
             Realm.Update();
 
+            // Act
             Query named = Realm.Query("car");
-            // Add filters to narrow the search. The earlier query must stay unchanged.
+
+            // Act and assert. Add filters to narrow the search. The earlier query must stay unchanged.
             Assert.That(named.Count, Is.EqualTo(4));
             Query ofKind = named.OfKind(kind);
             Assert.That(ofKind.Count, Is.EqualTo(3));
@@ -72,6 +88,7 @@ namespace Emas.Tests
         [Test]
         public void TryGet_ReflectsRootComponentChanges()
         {
+            // Arrange
             Kind kind = new Kind("vehicles.car");
             TestSource source = new TestSource(kind);
             Realm.GetOrCreateAnchor("simulation", source);
@@ -80,17 +97,23 @@ namespace Emas.Tests
             Query query = Realm.Query().With<IExtraPart>();
             IExtraPart part;
 
+            // Act and assert
             Assert.That(ghost.TryGet<IExtraPart>(out part), Is.False);
             Assert.That(part, Is.Null);
             Assert.That(query.Count, Is.Zero);
 
-            // Saved queries and direct lookup must see components added to or removed from the root.
+            // Act. Saved queries and direct lookup must see components added to or removed from the root.
             ExtraPart component = ghost.gameObject.AddComponent<ExtraPart>();
+
+            // Act and assert
             Assert.That(ghost.TryGet<IExtraPart>(out part), Is.True);
             Assert.That(part, Is.SameAs(component));
             Assert.That(query.Count, Is.EqualTo(1));
 
+            // Act
             UnityEngine.Object.DestroyImmediate(component);
+
+            // Act and assert
             Assert.That(ghost.TryGet<IExtraPart>(out part), Is.False);
             Assert.That(part, Is.Null);
             Assert.That(query.Count, Is.Zero);
@@ -102,6 +125,7 @@ namespace Emas.Tests
         [Test]
         public void Query_ScalarResultsFollowMembership()
         {
+            // Arrange
             TestSource first = new TestSource(new Kind("vehicles.car"));
             TestSource second = new TestSource(new Kind("vehicles.aircraft"));
             Anchor anchor = Realm.GetOrCreateAnchor("simulation", first, second);
@@ -110,19 +134,25 @@ namespace Emas.Tests
             Realm.Update();
             Query query = Realm.Query();
 
+            // Act and assert
             Assert.That(query.Count, Is.EqualTo(2));
             IGhost firstMatch = query.FirstOrDefault();
             Assert.That(ReferenceEquals(firstMatch, firstGhost) || ReferenceEquals(firstMatch, secondGhost), Is.True);
             InvalidOperationException multiple = Assert.Throws<InvalidOperationException>(() => query.Single());
             Assert.That(multiple.Message, Is.EqualTo("Expected exactly one ghost, but found 2."));
 
-            // Use the same query as the number of matches changes from two to one to none.
+            // Act. Use the same query as the number of matches changes from two to one to none.
             anchor.RemoveDetector(first);
+
+            // Act and assert
             Assert.That(query.Count, Is.EqualTo(1));
             Assert.That(query.FirstOrDefault(), Is.SameAs(secondGhost));
             Assert.That(query.Single(), Is.SameAs(secondGhost));
 
+            // Act
             anchor.RemoveDetector(second);
+
+            // Act and assert
             Assert.That(query.Count, Is.Zero);
             Assert.That(query.FirstOrDefault(), Is.Null);
             InvalidOperationException empty = Assert.Throws<InvalidOperationException>(() => query.Single());
@@ -135,6 +165,7 @@ namespace Emas.Tests
         [Test]
         public void QueryDescription_CanBeReusedAcrossRealms()
         {
+            // Arrange
             Kind kind = new Kind("vehicles.car");
             TestSource originalSource = new TestSource(kind);
             Realm.GetOrCreateAnchor("simulation", originalSource);
@@ -149,6 +180,8 @@ namespace Emas.Tests
                 TestGhost expected = matching.Publish("other", Variant.None);
                 excluded.Publish("excluded", Variant.None);
                 other.Update();
+
+                // Act and assert
                 Assert.That(other.Query(description).Single(), Is.SameAs(expected));
                 Assert.That(description.Single(), Is.SameAs(original));
             }
@@ -160,6 +193,7 @@ namespace Emas.Tests
         [Test]
         public void Subscription_ReportsReplacementRecovery()
         {
+            // Arrange
             Kind kind = new Kind("vehicles.car");
             TestSource first = new TestSource(kind);
             Anchor anchor = Realm.GetOrCreateAnchor("simulation", first);
@@ -169,11 +203,16 @@ namespace Emas.Tests
             int calls = 0;
             IDisposable subscription = Realm.Query().OfKind(kind).OnAvailable(ghost => calls++);
             TestSource replacement = new TestSource(kind);
+
+            // Act
             anchor.ReplaceDetector(first, replacement);
             replacement.Publish("42", new Variant("small-car"));
             Realm.Update();
 
+            // Assert
             Assert.That(calls, Is.EqualTo(2));
+
+            // Clean up
             subscription.Dispose();
         }
 
@@ -183,14 +222,20 @@ namespace Emas.Tests
         [Test]
         public void NamedPublication_CanRetainVariantWhenOmitted()
         {
+            // Arrange
             Kind kind = new Kind("vehicles.car");
             TestSource source = new TestSource(kind);
             Realm.GetOrCreateAnchor("simulation", source);
             TestGhost root = source.PublishNamed("42", "Car 42", new Variant("small-car"));
+
+            // Assert
             Assert.That(root.gameObject.name, Is.EqualTo("42"));
+
+            // Act and assert
             Assert.That(source.PublishNamed("42", "Car 42 updated", null), Is.SameAs(root));
             Realm.Update();
 
+            // Assert
             Assert.That(root.gameObject.name, Is.EqualTo("42"));
             Assert.That(Realm.Query().WithVariant(new Variant("small-car")).Count, Is.EqualTo(1));
             Assert.That(Realm.Query().WithExactName("Car 42 updated").Count, Is.EqualTo(1));

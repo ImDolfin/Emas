@@ -15,6 +15,7 @@ namespace Emas.Tests
         [Test]
         public void Detect_SourceReplacementReinitializesTheSameGhost()
         {
+            // Arrange
             int initializations = 0;
             TestRealm.RegisterPresenceInitializer<PipelineGhost>(TrackedKind, (presence, root) =>
             {
@@ -34,23 +35,40 @@ namespace Emas.Tests
             Reading proxy = new Reading(new Double3(1, 2, 3), 0);
             Presence presence = detector.Arrive("one", proxy);
             Ghost root = presence.Root;
+
+            // Assert
             Assert.That(presence.Source, Is.SameAs(proxy));
+
+            // Act
             TestRealm.Update();
             detector.Arrive("one", proxy);
             detector.PublishMetadata("one", "Renamed");
+
+            // Assert
             Assert.That(initializations, Is.EqualTo(1));
             Assert.That(presence.Source, Is.SameAs(proxy));
 
-            // Read from a different kind of source object while keeping the same Presence and root.
+            // Arrange. Read from a different kind of source object while keeping the same Presence and root.
             PositionSdk sdk = new PositionSdk { Position = new Double3(4, 5, 6) };
+
+            // Act and assert
             Assert.That(detector.Arrive("one", sdk), Is.SameAs(presence));
+
+            // Assert
             Assert.That(presence.Root, Is.SameAs(root));
             Assert.That(initializations, Is.EqualTo(2));
             Assert.That(presence.Source, Is.SameAs(sdk));
+
+            // Act
             TestRealm.Update();
+
+            // Assert
             Assert.That(root.GetComponent<Spatial>().Position, Is.EqualTo(sdk.Position));
-            // Removing tracking clears the source reference. The application still owns the SDK object.
+
+            // Act. Removing tracking clears the source reference. The application still owns the SDK object.
             detector.Lose("one");
+
+            // Assert
             Assert.That(presence.Source, Is.Null);
             Assert.That(sdk.IsDisposed, Is.False, "SDK ownership remains with the application.");
             GC.KeepAlive(proxy);
@@ -63,13 +81,17 @@ namespace Emas.Tests
         [Test]
         public void Source_DoesNotKeepManagedObjectsAlive()
         {
+            // Arrange
             Detector detector = new Detector();
             TestRealm.GetOrCreateAnchor("sdk", detector);
             Presence presence = DetectTemporarySource(detector);
-            // Keep the temporary source out of this method's local variables so it can be collected.
+
+            // Act. Keep the temporary source out of this method's local variables so it can be collected.
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
+
+            // Assert
             Assert.That(presence.Source, Is.Null);
             Assert.That(presence.IsRemoved, Is.False);
         }
@@ -80,14 +102,21 @@ namespace Emas.Tests
         [Test]
         public void Source_TreatsDestroyedUnityObjectsAsMissing()
         {
+            // Arrange
             Detector detector = new Detector();
             TestRealm.GetOrCreateAnchor("sdk", detector);
             GameObject source = new GameObject("SDK proxy");
             try
             {
                 Presence presence = detector.Arrive("one", source);
+
+                // Assert
                 Assert.That(presence.Source, Is.SameAs(source));
+
+                // Act
                 UnityEngine.Object.DestroyImmediate(source);
+
+                // Assert
                 Assert.That(presence.Source, Is.Null);
                 Assert.That(presence.IsRemoved, Is.False);
                 GC.KeepAlive(source);

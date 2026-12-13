@@ -89,6 +89,7 @@ namespace Emas.Tests
         [TestCase(true, TestName = "Restart_RecoversPopulationAfterFailure")]
         public void Restart_DiscardsOldWorkAndRecoversPopulation(bool fail)
         {
+            // Arrange
             Probe source = new Probe();
             Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
             TestGhost ghost = source.Publish("one");
@@ -111,8 +112,10 @@ namespace Emas.Tests
                 source.Enqueue(() => Assert.Fail("Old work ran after restart."));
             }
 
-            // After restart, ignore old queued work. Keep old roots hidden until they are reported again.
+            // Act. After restart, ignore old queued work. Keep old roots hidden until they are reported again.
             anchor.RestartDetector(source);
+
+            // Assert
             Assert.That(source.Starts, Is.EqualTo(2));
             Assert.That(source.Stops, Is.EqualTo(1));
             Assert.That(source.LastError, Is.Null);
@@ -120,8 +123,11 @@ namespace Emas.Tests
             Assert.That(source.IsAttached && source.IsActive, Is.True);
             Assert.That(ghost.IsAvailable, Is.False);
             Assert.That(anchor.Detectors, Is.EqualTo(new[] { source }));
-            // Report the same Key again. Check when its old root is reused and when a new root is needed.
+
+            // Act. Report the same Key again. Check when its old root is reused and when a new root is needed.
             TestGhost recovered = source.Publish("one");
+
+            // Assert
             if (fail)
             {
                 Assert.That(recovered, Is.Not.SameAs(ghost));
@@ -131,7 +137,10 @@ namespace Emas.Tests
                 Assert.That(recovered, Is.SameAs(ghost));
             }
 
+            // Act
             _realm.Update();
+
+            // Assert
             Assert.That(recovered.IsAvailable, Is.True);
         }
 
@@ -141,6 +150,7 @@ namespace Emas.Tests
         [Test]
         public void RestartFailure_RemovesGhostsAndCanRetry()
         {
+            // Arrange
             Probe source = new Probe();
             Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
             TestGhost ghost = source.Publish("one");
@@ -153,7 +163,11 @@ namespace Emas.Tests
                 source.Publish("partial");
                 throw failure;
             };
+
+            // Act and assert
             Assert.That(Assert.Throws<InvalidOperationException>(() => anchor.RestartDetector(source)), Is.SameAs(failure));
+
+            // Assert
             Assert.That(source.LastError, Is.SameAs(failure));
             Assert.That(source.LastErrorContext, Does.Contain("OnStart"));
             Assert.That(source.IsAttached, Is.True);
@@ -165,9 +179,12 @@ namespace Emas.Tests
             IGhost found;
             Assert.That(_realm.TryGetGhost(ghost.Key, out found), Is.False);
             Assert.That(_realm.TryGetGhost(new Key("restart", Kind, "partial"), out found), Is.False);
-            // Fix startup and retry the attached detector. An object removed earlier now needs a new root.
+
+            // Act. Fix startup and retry the attached detector. An object removed earlier now needs a new root.
             source.Starting = () => source.Publish("one");
             anchor.RestartDetector(source);
+
+            // Assert
             Assert.That(_realm.Query().Single(), Is.Not.SameAs(ghost));
             Assert.That(_realm.Query().Single().Key, Is.EqualTo(ghost.Key));
             Assert.That(source.Starts, Is.EqualTo(3));
@@ -181,14 +198,19 @@ namespace Emas.Tests
         [Test]
         public void Restart_CleanupFailureDoesNotPreventStartup()
         {
+            // Arrange
             Probe source = new Probe();
             Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
             source.Stopping = () =>
             {
                 throw new InvalidOperationException("cleanup failed");
             };
+
+            // Act and assert
             ExpectedErrors.Verify(() => anchor.RestartDetector(source), "operation 'OnStop'.*cleanup failed");
             source.Stopping = null;
+
+            // Assert
             Assert.That(source.IsActive, Is.True);
             Assert.That(source.Stops, Is.EqualTo(1));
             Assert.That(source.LastError, Is.Null);
@@ -200,26 +222,35 @@ namespace Emas.Tests
         [Test]
         public void CapturedDispatcher_RejectsStaleCallbacksAfterRestart()
         {
+            // Arrange
             Probe source = new Probe();
+
+            // Act and assert
             Assert.Throws<InvalidOperationException>(() => source.Capture());
+
+            // Arrange
             source.Starting = () => source.Captured = source.Capture();
             Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
             Action<Action> original = source.Captured;
             int calls = 0;
             original(() => calls++);
 
-            // After restart, queue work through the old and new dispatchers. Only the new one should work.
+            // Act. After restart, queue work through the old and new dispatchers. Only the new one should work.
             anchor.RestartDetector(source);
             Action<Action> current = source.Captured;
             original(() => calls += 100);
             current(() => calls += 10);
             _realm.Update();
+
+            // Assert
             Assert.That(calls, Is.EqualTo(10));
 
-            // A dispatcher must also ignore work after its detector is detached.
+            // Act. A dispatcher must also ignore work after its detector is detached.
             anchor.RemoveDetector(source);
             current(() => calls += 100);
             _realm.Update();
+
+            // Assert
             Assert.That(calls, Is.EqualTo(10));
         }
     }
