@@ -24,6 +24,7 @@ namespace Emas.Tests
             TestRealm.Update();
             View initial = TestRealm.Manifest(ghost);
             List<int> observed = new List<int>();
+            int viewsDuringSourceUpdate = -1;
             ProbeView.Enabled = view =>
             {
                 ProbeGhost data = (ProbeGhost)view.GetComponent<global::Emas.View>().Ghost;
@@ -35,7 +36,7 @@ namespace Emas.Tests
                 ProbeGhost updated = first.Publish("car", Second, 2);
                 TestRealm.Manifest(updated);
                 updated.Value = 3;
-                Assert.That(observed.Count, Is.EqualTo(0));
+                viewsDuringSourceUpdate = observed.Count;
             };
             second.Updating = () => other.Value = 20;
 
@@ -43,6 +44,7 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
+            Assert.That(viewsDuringSourceUpdate, Is.Zero);
             Assert.That(observed, Is.EqualTo(new[] { 23 }));
             Assert.That(initial.gameObject.activeSelf, Is.False);
             Assert.That(TestRealm.Manifest(ghost).gameObject.name, Is.EqualTo("Second view"));
@@ -138,10 +140,10 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Typed interface filters retain conjunction, root-only lookup and immutable descriptions.
+        /// A live view's component cannot satisfy an additional root interface filter.
         /// </summary>
         [Test]
-        public void TypedQuery_ComposesAndExcludesViewOnlyContracts()
+        public void TypedQuery_ExcludesViewOnlyContracts()
         {
             // Arrange
             TestRealm.RegisterManifestationBlueprint(CreateManifestationBlueprint());
@@ -152,12 +154,12 @@ namespace Emas.Tests
             TestRealm.Manifest(ghost);
 
             // Act
-            Query query = TestRealm.Query().With<IProbeData>();
+            Query rootQuery = TestRealm.Query().With<IProbeData>();
+            Query viewQuery = rootQuery.With<IViewOnly>();
 
-            // Act and assert
-            Assert.That(query.Count, Is.EqualTo(1));
-            Assert.That(query.With<IViewOnly>().Count, Is.EqualTo(0));
-            Assert.That(query.Count, Is.EqualTo(1));
+            // Assert
+            Assert.That(rootQuery.Single(), Is.SameAs(ghost));
+            Assert.That(viewQuery.Count, Is.Zero);
         }
     }
 }

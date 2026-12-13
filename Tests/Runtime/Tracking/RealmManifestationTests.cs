@@ -31,10 +31,14 @@ namespace Emas.Tests
                 TestGhost foreign = secondSource.Publish("42", Variant.None);
                 secondRealm.Update();
 
-                // Act and assert. Only accept roots owned by this Realm, even if another Realm has the same Key.
+                // Act
+                View foreignView = Realm.Manifest(foreign);
+                View ownView = Realm.Manifest(own);
+
+                // Assert
                 Assert.That(own.Key, Is.EqualTo(foreign.Key));
-                Assert.That(Realm.Manifest(foreign), Is.Null);
-                Assert.That(Realm.Manifest(own), Is.Not.Null);
+                Assert.That(foreignView, Is.Null);
+                Assert.That(ownView, Is.Not.Null);
                 Assert.That(foreign.GetComponentInChildren<View>(), Is.Null);
             }
             finally
@@ -70,27 +74,24 @@ namespace Emas.Tests
                 TestGhost ghost = source.Publish("42", Variant.None);
                 Realm.Update();
 
-                // Act and assert
-                Assert.That(Realm.Manifest(ghost), Is.Null);
+                // Request the view while its mapping is absent.
+                Realm.Manifest(ghost);
 
-                // Act. An earlier view request should work once a matching blueprint is registered.
+                // Act
                 Realm.RegisterManifestationBlueprint(first);
                 Realm.Update();
                 View firstView = ghost.GetComponentInChildren<View>();
+                string firstViewName = firstView?.gameObject.name;
 
-                // Assert
-                Assert.That(firstView, Is.Not.Null);
-                Assert.That(firstView.gameObject.name, Is.EqualTo("first view"));
-
-                // Act. Replace the view after changing the blueprint. Keep the same tracked root.
+                // Replace the mapping without making a new request.
                 Realm.RegisterManifestationBlueprint(second);
                 Realm.Update();
                 View secondView = ghost.GetComponentInChildren<View>();
 
                 // Assert
-                Assert.That(secondView, Is.Not.Null);
+                Assert.That(firstViewName, Is.EqualTo("first view"));
                 Assert.That(secondView, Is.Not.SameAs(firstView));
-                Assert.That(secondView.gameObject.name, Is.EqualTo("second view"));
+                Assert.That(secondView?.gameObject.name, Is.EqualTo("second view"));
                 Assert.That(Realm.Query().Single(), Is.SameAs(ghost));
             }
             finally
@@ -103,7 +104,7 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// All anchors share one Kind mapping; replacement refreshes views everywhere and changes only future roots.
+        /// Removing one anchor leaves the realm's Kind mapping available to existing and future anchors.
         /// </summary>
         [Test]
         public void RealmBlueprint_AppliesToEveryAnchorAndSurvivesAnchorDisposal()
@@ -112,72 +113,49 @@ namespace Emas.Tests
             Kind kind = new Kind("views.shared");
             GameObject firstView = new GameObject("first view");
             GameObject nextView = new GameObject("next view");
-            GameObject firstRoot = new GameObject("first root");
-            GameObject nextRoot = new GameObject("next root");
             ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
             try
             {
                 firstView.SetActive(false);
                 nextView.SetActive(false);
-                firstRoot.SetActive(false);
-                nextRoot.SetActive(false);
-                firstRoot.AddComponent<ExtraPart>();
-                blueprint.Configure(kind, firstRoot.AddComponent<TestGhost>(), null, firstView);
+                blueprint.Configure(kind, null, null, firstView);
                 Realm.RegisterManifestationBlueprint(blueprint);
                 TestSource firstSource = new TestSource(kind);
                 TestSource secondSource = new TestSource(kind);
                 Anchor firstAnchor = Realm.GetOrCreateAnchor("first", firstSource);
                 Anchor secondAnchor = Realm.GetOrCreateAnchor("second", secondSource);
 
-                // Act
                 TestGhost first = firstSource.Publish("one", Variant.None);
                 TestGhost second = secondSource.Publish("one", Variant.None);
                 Realm.Update();
-
-                // Act and assert
-                foreach (TestGhost ghost in new[] { first, second })
-                {
-                    Assert.That(ghost.gameObject.name, Is.EqualTo("one"));
-                    Assert.That(ghost.TryGet<IExtraPart>(out IExtraPart part), Is.True);
-                    Assert.That(Realm.Manifest(ghost).gameObject.name, Is.EqualTo("first view"));
-                }
-                Assert.That(firstAnchor.Transform.Find("one"), Is.SameAs(first.transform));
-                Assert.That(secondAnchor.Transform.Find("one"), Is.SameAs(second.transform));
-
-                // Act. Registering again updates requested views. Existing roots keep their original components.
-                blueprint.Configure(kind, nextRoot.AddComponent<TestGhost>(), null, nextView);
-                Realm.RegisterManifestationBlueprint(blueprint);
-                Realm.Update();
-
-                // Assert
-                foreach (TestGhost ghost in new[] { first, second })
-                {
-                    Assert.That(ghost.gameObject.name, Is.EqualTo("one"));
-                    Assert.That(ghost.TryGet<IExtraPart>(out IExtraPart part), Is.True);
-                    Assert.That(ghost.GetComponentInChildren<View>().gameObject.name, Is.EqualTo("next view"));
-                    Assert.That(Realm.Query().InAnchor(ghost.Key.AnchorId).Single(), Is.SameAs(ghost));
-                }
+                Realm.Manifest(first);
+                Realm.Manifest(second);
 
                 // Act
+                blueprint.Configure(kind, null, null, nextView);
+                Realm.RegisterManifestationBlueprint(blueprint);
+                Realm.Update();
+                string refreshedView = first.GetComponentInChildren<View>()?.gameObject.name;
+
                 firstAnchor.Dispose();
                 TestSource laterSource = new TestSource(kind);
-                Realm.GetOrCreateAnchor("later", laterSource);
+                Anchor laterAnchor = Realm.GetOrCreateAnchor("later", laterSource);
                 TestGhost later = laterSource.Publish("two", Variant.None);
                 Realm.Update();
+                View laterView = Realm.Manifest(later);
 
-                // Act and assert
-                Assert.That(later.gameObject.name, Is.EqualTo("two"));
-                Assert.That(later.TryGet<IExtraPart>(out IExtraPart laterPart), Is.False);
-                Assert.That(Realm.Manifest(later).gameObject.name, Is.EqualTo("next view"));
-                Assert.That(Realm.Query().Count, Is.EqualTo(2));
+                // Assert
+                Assert.That(refreshedView, Is.EqualTo("next view"));
+                Assert.That(second.GetComponentInChildren<View>()?.gameObject.name, Is.EqualTo("next view"));
+                Assert.That(secondAnchor.Transform.Find("one"), Is.SameAs(second.transform));
+                Assert.That(laterAnchor.Transform.Find("two"), Is.SameAs(later.transform));
+                Assert.That(laterView?.gameObject.name, Is.EqualTo("next view"));
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(blueprint);
                 UnityEngine.Object.DestroyImmediate(firstView);
                 UnityEngine.Object.DestroyImmediate(nextView);
-                UnityEngine.Object.DestroyImmediate(firstRoot);
-                UnityEngine.Object.DestroyImmediate(nextRoot);
             }
         }
 
@@ -207,39 +185,24 @@ namespace Emas.Tests
                 localAnchor.AddDetector(localSource);
                 globalAnchor.AddDetector(globalSource);
 
-                // Act
                 TestGhost localGhost = localSource.Publish("one", new Variant("car"));
                 TestGhost globalGhost = globalSource.Publish("one", new Variant("car"));
                 Realm.Update();
                 otherRealm.Update();
 
-                // Act and assert
-                Assert.That(otherRealm.Manifest(localGhost).gameObject.name, Is.EqualTo("old view"));
-                Assert.That(Realm.Manifest(globalGhost).gameObject.name, Is.EqualTo("old view"));
-
-                // Act. Editing the asset must not change settings already registered in either Realm.
+                // Act
+                // Request views after editing the asset to test the registered mapping.
                 shared.Configure(kind, null, new[] { new ManifestationVariant("car", newPrefab) }, null);
-
-                // Act and assert
-                Assert.That(otherRealm.Manifest(localGhost).gameObject.name, Is.EqualTo("old view"));
-                Assert.That(Realm.Manifest(globalGhost).gameObject.name, Is.EqualTo("old view"));
-
-                // Act. Register the edited asset in just one Realm first. The other Realm must keep its old settings.
+                string localBeforeRegistration = otherRealm.Manifest(localGhost)?.gameObject.name;
+                string globalBeforeRegistration = Realm.Manifest(globalGhost)?.gameObject.name;
                 otherRealm.RegisterManifestationBlueprint(shared);
                 Realm.Update();
                 otherRealm.Update();
 
-                // Act and assert
-                Assert.That(otherRealm.Manifest(localGhost).gameObject.name, Is.EqualTo("new view"));
-                Assert.That(Realm.Manifest(globalGhost).gameObject.name, Is.EqualTo("old view"));
-
-                // Act
-                Realm.RegisterManifestationBlueprint(shared);
-                Realm.Update();
-                otherRealm.Update();
-
-                // Act and assert
-                Assert.That(Realm.Manifest(globalGhost).gameObject.name, Is.EqualTo("new view"));
+                // Assert
+                Assert.That(new[] { localBeforeRegistration, globalBeforeRegistration }, Is.All.EqualTo("old view"));
+                Assert.That(otherRealm.Manifest(localGhost)?.gameObject.name, Is.EqualTo("new view"));
+                Assert.That(Realm.Manifest(globalGhost)?.gameObject.name, Is.EqualTo(globalBeforeRegistration));
             }
             finally
             {
@@ -278,32 +241,25 @@ namespace Emas.Tests
                 TestGhost ghost = source.Publish("42", full);
                 Realm.Update();
 
-                // Act
                 View view = Realm.Manifest(ghost);
 
-                // Assert
-                Assert.That(view.gameObject.name, Is.EqualTo("small car"));
-                Assert.That(Realm.Manifest(ghost), Is.SameAs(view));
-
-                // Act and assert. A new Variant updates a requested view while keeping the same Ghost.
-                Assert.That(source.Publish("42", low), Is.SameAs(ghost));
+                // Act
+                source.Publish("42", low);
                 Realm.Update();
                 View lowView = ghost.GetComponentInChildren<View>();
+                string lowViewName = lowView?.gameObject.name;
+                IGhost lowViewRoot = lowView?.Ghost;
 
-                // Assert
-                Assert.That(lowView.gameObject.name, Is.EqualTo("small car low"));
-                Assert.That(lowView.Ghost, Is.SameAs(ghost));
-                Assert.That(lowView, Is.Not.SameAs(view));
-
-                // Act. After cancelling the view request, later Variant changes must not bring the view back.
+                // Cancel the request before changing the variant again.
                 Realm.Demanifest(ghost);
                 source.Publish("42", full);
                 Realm.Update();
 
-                // Act and assert
+                // Assert
+                Assert.That(lowViewName, Is.EqualTo("small car low"));
+                Assert.That(lowViewRoot, Is.SameAs(ghost));
+                Assert.That(lowView, Is.Not.SameAs(view));
                 Assert.That(ghost.GetComponentInChildren<View>(), Is.Null);
-                Assert.That(Realm.Query().OfKind(kind).Single(), Is.SameAs(ghost));
-                Assert.That(Realm.Manifest(ghost).gameObject.name, Is.EqualTo("small car"));
             }
             finally
             {

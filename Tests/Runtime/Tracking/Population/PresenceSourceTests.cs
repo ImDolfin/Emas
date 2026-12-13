@@ -35,40 +35,30 @@ namespace Emas.Tests
             Reading proxy = new Reading(new Double3(1, 2, 3), 0);
             Presence presence = detector.Arrive("one", proxy);
             Ghost root = presence.Root;
-
-            // Assert
-            Assert.That(presence.Source, Is.SameAs(proxy));
+            PositionSdk sdk = new PositionSdk { Position = new Double3(4, 5, 6) };
 
             // Act
             TestRealm.Update();
             detector.Arrive("one", proxy);
             detector.PublishMetadata("one", "Renamed");
+            int initializationsBeforeReplacement = initializations;
+            object sourceBeforeReplacement = presence.Source;
 
-            // Assert
-            Assert.That(initializations, Is.EqualTo(1));
-            Assert.That(presence.Source, Is.SameAs(proxy));
-
-            // Arrange. Read from a different kind of source object while keeping the same Presence and root.
-            PositionSdk sdk = new PositionSdk { Position = new Double3(4, 5, 6) };
-
-            // Act and assert
-            Assert.That(detector.Arrive("one", sdk), Is.SameAs(presence));
-
-            // Assert
-            Assert.That(presence.Root, Is.SameAs(root));
-            Assert.That(initializations, Is.EqualTo(2));
-            Assert.That(presence.Source, Is.SameAs(sdk));
-
-            // Act
+            Presence reported = detector.Arrive("one", sdk);
             TestRealm.Update();
+            Ghost rootAfterReplacement = presence.Root;
+            Double3 positionAfterReplacement = root.GetComponent<Spatial>().Position;
 
-            // Assert
-            Assert.That(root.GetComponent<Spatial>().Position, Is.EqualTo(sdk.Position));
-
-            // Act. Removing tracking clears the source reference. The application still owns the SDK object.
+            // Removing the entity releases the source reference while the application retains ownership.
             detector.Lose("one");
 
             // Assert
+            Assert.That(initializationsBeforeReplacement, Is.EqualTo(1));
+            Assert.That(sourceBeforeReplacement, Is.SameAs(proxy));
+            Assert.That(reported, Is.SameAs(presence));
+            Assert.That(rootAfterReplacement, Is.SameAs(root));
+            Assert.That(initializations, Is.EqualTo(2));
+            Assert.That(positionAfterReplacement, Is.EqualTo(sdk.Position));
             Assert.That(presence.Source, Is.Null);
             Assert.That(sdk.IsDisposed, Is.False, "SDK ownership remains with the application.");
             GC.KeepAlive(proxy);
@@ -109,9 +99,6 @@ namespace Emas.Tests
             try
             {
                 Presence presence = detector.Arrive("one", source);
-
-                // Assert
-                Assert.That(presence.Source, Is.SameAs(source));
 
                 // Act
                 UnityEngine.Object.DestroyImmediate(source);

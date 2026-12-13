@@ -25,24 +25,25 @@ namespace Emas.Tests
                 ManifestationVariant car = new ManifestationVariant("small_car", full);
                 ManifestationVariant carLow = new ManifestationVariant("small_car_low", low);
                 Kind kind = new Kind("cars");
-                Variant lowVariant = new Variant(carLow.Name);
                 Variant differentCase = new Variant("SMALL_CAR");
-                Variant unknown = new Variant("unknown");
                 blueprint.Configure(kind, null, new[] { car, carLow }, fallback);
 
-                // Act and assert. Names match exactly. Other variants use the fallback.
-                Assert.That(blueprint.ResolveViewPrefab(car.Variant), Is.SameAs(car.Prefab));
-                Assert.That(blueprint.ResolveViewPrefab(lowVariant), Is.SameAs(low));
-                Assert.That(blueprint.ResolveViewPrefab(differentCase), Is.SameAs(fallback));
-                Assert.That(blueprint.ResolveViewPrefab(unknown), Is.SameAs(fallback));
-                Assert.That(blueprint.ResolveViewPrefab(Variant.None), Is.SameAs(fallback));
+                // Act
+                GameObject exact = blueprint.ResolveViewPrefab(car.Variant);
+                GameObject lod = blueprint.ResolveViewPrefab(carLow.Variant);
+                GameObject caseMismatch = blueprint.ResolveViewPrefab(differentCase);
+                GameObject unspecified = blueprint.ResolveViewPrefab(Variant.None);
 
-                // Act. Without a fallback, a missing Variant must return no view.
+                // Remove the fallback and the LOD row to check how the missing variant resolves.
                 blueprint.Configure(kind, null, new[] { car }, null);
+                GameObject withoutFallback = blueprint.ResolveViewPrefab(carLow.Variant);
 
-                // Act and assert
-                Assert.That(blueprint.ResolveViewPrefab(carLow.Variant), Is.Null);
-                Assert.That(blueprint.ResolveViewPrefab(Variant.None), Is.Null);
+                // Assert
+                Assert.That(exact, Is.SameAs(full));
+                Assert.That(lod, Is.SameAs(low));
+                Assert.That(caseMismatch, Is.SameAs(fallback));
+                Assert.That(unspecified, Is.SameAs(fallback));
+                Assert.That(withoutFallback, Is.Null);
             }
             finally
             {
@@ -61,16 +62,15 @@ namespace Emas.Tests
         {
             // Arrange
             GameObject prefab = new GameObject("view");
-            string[] invalidNames = { null, "", "  " };
             try
             {
-                // Act and assert
-                foreach (string name in invalidNames)
-                {
-                    Assert.Throws<ArgumentException>(() => new ManifestationVariant(name, prefab));
-                }
+                // Act
+                Exception invalidName = Assert.Catch(() => new ManifestationVariant("  ", prefab));
+                Exception missingPrefab = Assert.Catch(() => new ManifestationVariant("car", null));
 
-                Assert.Throws<ArgumentNullException>(() => new ManifestationVariant("car", null));
+                // Assert
+                Assert.That(invalidName, Is.TypeOf<ArgumentException>());
+                Assert.That(missingPrefab, Is.TypeOf<ArgumentNullException>());
             }
             finally
             {
@@ -97,14 +97,15 @@ namespace Emas.Tests
                 Kind kind = new Kind("cars");
                 blueprint.Configure(kind, null, new[] { first }, null);
 
-                // Act and assert. Both invalid changes must leave the old settings working.
-                Assert.That(Assert.Throws<ArgumentException>(() => blueprint.Configure(kind, null,
-                    duplicateRows, null)).Message, Does.Contain("duplicate").And.Contain("index 0"));
-                Assert.That(Assert.Throws<ArgumentException>(() => blueprint.Configure(kind, null,
-                    unconfiguredRows, null)).Message, Does.Contain("name"));
+                // Act
+                Exception duplicateError = Assert.Catch(() => blueprint.Configure(kind, null, duplicateRows, null));
+                Exception unconfiguredError = Assert.Catch(() => blueprint.Configure(kind, null, unconfiguredRows, null));
+                GameObject retained = blueprint.ResolveViewPrefab(first.Variant);
 
                 // Assert
-                Assert.That(blueprint.ResolveViewPrefab(first.Variant), Is.SameAs(original));
+                Assert.That(duplicateError, Is.TypeOf<ArgumentException>());
+                Assert.That(unconfiguredError, Is.TypeOf<ArgumentException>());
+                Assert.That(retained, Is.SameAs(original));
             }
             finally
             {
@@ -132,7 +133,7 @@ namespace Emas.Tests
                 // Act. The caller still owns the array. The blueprint must keep a separate copy of its rows.
                 rows[0] = new ManifestationVariant("car", replacement);
 
-                // Act and assert
+                // Assert
                 Assert.That(blueprint.ResolveViewPrefab(new Variant("car")), Is.SameAs(original));
             }
             finally

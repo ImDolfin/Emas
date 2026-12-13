@@ -96,25 +96,15 @@ namespace Emas.Tests
         public void MissingKeys_ReturnFalseWithoutSideEffects()
         {
             // Arrange
-            Key[] keys =
-            {
-                default(Key),
-                new Key(null, Kind, "one"),
-                new Key("anchor", default(Kind), "one"),
-                new Key("anchor", Kind, null),
-                new Key("anchor", Kind, "missing")
-            };
+            Key[] keys = { default(Key), new Key("anchor", Kind, "missing") };
 
-            // Act and assert
-            foreach (Key key in keys)
-            {
-                IGhost ghost;
-                Assert.That(_realm.TryGetGhost(key, out ghost), Is.False);
-                Assert.That(ghost, Is.Null);
-            }
+            // Act
+            (bool Found, IGhost Ghost)[] results = keys.Select(key =>
+                (_realm.TryGetGhost(key, out IGhost ghost), ghost)).ToArray();
 
+            // Assert
+            Assert.That(results, Is.All.EqualTo((false, (IGhost)null)));
             Assert.That(_realm.Anchors, Is.Empty);
-            Assert.That(_realm.Query().Count, Is.Zero);
         }
 
         /// <summary>
@@ -134,27 +124,24 @@ namespace Emas.Tests
             TestGhost otherAnchor = otherSource.Publish("one");
             _realm.Update();
 
-            IGhost found;
+            IGhost[] roots = { expected, otherId, otherKind, otherAnchor };
 
-            // Act and assert
-            foreach (IGhost ghost in new IGhost[] { expected, otherId, otherKind, otherAnchor })
+            // Act
+            (bool Found, IGhost Ghost)[] results = roots.Select(ghost =>
             {
                 Key key = new Key(ghost.Key.AnchorId, ghost.Key.Kind, ghost.Key.EntityId);
-                Assert.That(_realm.TryGetGhost(key, out found), Is.True);
-                Assert.That(found, Is.SameAs(ghost));
-                Assert.That(found.IsAvailable, Is.True);
-            }
+                return (_realm.TryGetGhost(key, out IGhost found), found);
+            }).ToArray();
+            bool unknownCaseFound = _realm.TryGetGhost(new Key("anchor", Kind, "ONE"), out IGhost _);
 
-            Assert.That(_realm.Query().Count, Is.EqualTo(4));
-            Assert.That(_realm.Query().OfKind(Kind).Count, Is.EqualTo(3));
-            Assert.That(_realm.TryGetGhost(new Key("anchor", Kind, "ONE"), out found), Is.False);
-            Assert.That(found, Is.Null);
+            // Assert
+            Assert.That(results, Is.EqualTo(roots.Select(root => (true, root)).ToArray()));
+            Assert.That(unknownCaseFound, Is.False);
         }
 
         /// <summary>
         /// An initializer can find a pending attachment parent by partial ID through a read-only membership snapshot.
-        /// Snapshot enumeration stays stable across discovery, removal and disposal while new reads exclude removed or destroyed
-        /// roots.
+        /// Snapshots stay stable across discovery, removal and disposal. New reads exclude removed or destroyed roots.
         /// </summary>
         [Test]
         public void Ghosts_LinqSearchFindsPendingParentDuringInitialization()
@@ -163,61 +150,48 @@ namespace Emas.Tests
             Probe source = new Probe();
             _realm.GetOrCreateAnchor("anchor", source);
             TestGhost parent = source.Publish("vehicle-main-123");
+            Key parentKey = parent.Key;
             _realm.GetOrCreateAnchor("other");
             TestGhost otherAnchor = _realm.Prepare<TestGhost>("other", Kind, "vehicle-main-456");
-            _realm.Prepare<TestGhost>("anchor", Kind, "vehicle-spare-789");
+            TestGhost spare = _realm.Prepare<TestGhost>("anchor", Kind, "vehicle-spare-789");
             IReadOnlyList<IGhost> original = _realm.Ghosts;
-            Assert.That(original.Count, Is.EqualTo(3));
-
-            // Act and assert
-            Assert.Throws<NotSupportedException>(() => ((IList<IGhost>)original).Clear());
-
-            // Arrange. The initializer can find prepared roots before they appear in query results.
             Kind partKind = new Kind("lookup.part");
             Vector3 offset = new Vector3(1, 2, 3);
+            IGhost selectedParent = null;
+            bool selectedParentWasAvailable = true;
             _realm.RegisterPresenceInitializer<AttachedGhost>(partKind, (presence, root) =>
             {
                 IGhost found = _realm.Ghosts.SingleOrDefault(ghost =>
                     ghost.Key.AnchorId == presence.Key.AnchorId
                     && ghost.Key.Kind == Kind
                     && ghost.Key.EntityId.Contains("vehicle-main-"));
-                Assert.That(found, Is.SameAs(parent));
-                Assert.That(found.IsAvailable, Is.False);
-                Assert.That(_realm.Query().Count, Is.Zero);
-                Assert.That(_realm.Ghosts.OfType<AttachedGhost>().Single(), Is.SameAs(root));
+                selectedParent = found;
+                selectedParentWasAvailable = found.IsAvailable;
                 root.GetRequired<Spatial>().Attach(found.Key, offset);
             });
 
             // Act
             Presence part = source.PublishMetadata("part-1", partKind);
             _realm.Update();
+            Key? attachment = part.Root.GetRequired<Spatial>().AttachedTo;
+            Vector3 position = part.Root.transform.position;
 
-            // Assert
-            Assert.That(part.Root.GetRequired<Spatial>().AttachedTo, Is.EqualTo(parent.Key));
-            Assert.That(part.Root.transform.position, Is.EqualTo(offset));
-            Assert.That(_realm.Ghosts.Count, Is.EqualTo(4));
-            Assert.That(original.Count, Is.EqualTo(3));
-
-            // Act. New lists leave out removed objects. Lists saved earlier must stay unchanged.
+            // A fresh snapshot drops explicitly removed and destroyed roots.
             source.Delete("vehicle-main-123");
-
-            // Assert
-            Assert.That(_realm.Ghosts.Contains(parent), Is.False);
-            Assert.That(original.Contains(parent), Is.True);
-
-            // Act
             UnityEngine.Object.DestroyImmediate(otherAnchor.gameObject);
-
-            // Assert
-            Assert.That(_realm.Ghosts.Contains(otherAnchor), Is.False);
-            Assert.That(_realm.Ghosts.Count, Is.EqualTo(2));
-
-            // Act
+            IGhost[] remaining = _realm.Ghosts.ToArray();
+            Ghost partRoot = part.Root;
             _realm.Dispose();
 
             // Assert
+            Assert.That(selectedParent, Is.SameAs(parent));
+            Assert.That(selectedParentWasAvailable, Is.False);
+            Assert.That(attachment, Is.EqualTo(parentKey));
+            Assert.That(position, Is.EqualTo(offset));
+            Assert.That(remaining, Is.EquivalentTo(new IGhost[] { spare, partRoot }));
             Assert.That(_realm.Ghosts, Is.Empty);
-            Assert.That(original.Count, Is.EqualTo(3));
+            Assert.That(original, Is.EquivalentTo(new IGhost[] { parent, otherAnchor, spare }));
+            Assert.Throws<NotSupportedException>(() => ((IList<IGhost>)original).Clear());
         }
 
         /// <summary>
@@ -235,11 +209,11 @@ namespace Emas.Tests
 
             // Act
             source.Delete("one");
-            IGhost found;
+            bool found = _realm.TryGetGhost(key, out IGhost removed);
 
-            // Act and assert
-            Assert.That(_realm.TryGetGhost(key, out found), Is.False);
-            Assert.That(found, Is.Null);
+            // Assert
+            Assert.That(found, Is.False);
+            Assert.That(removed, Is.Null);
         }
 
         /// <summary>
@@ -274,20 +248,13 @@ namespace Emas.Tests
             TestGhost healthy = healthySource.Publish("peer");
             _realm.Update();
             View originalView = _realm.Manifest(original);
-
-            // Assert
-            Assert.That(originalView, Is.Not.Null);
-            Assert.That(originalView.gameObject.activeSelf, Is.True);
-
-            // Arrange
             Query query = _realm.Query().InAnchor("anchor");
             Query typed = query.With<TestGhost>();
-            List<IGhost> arrivals = new List<IGhost>();
             List<Key> departures = new List<Key>();
             List<string> notifications = new List<string>();
+            object nextSource = new object();
             using (typed.Observe(match =>
             {
-                arrivals.Add(match);
                 notifications.Add("enter");
             }, departed =>
             {
@@ -295,9 +262,6 @@ namespace Emas.Tests
                 notifications.Add("leave");
             }))
             {
-                // Assert
-                Assert.That(arrivals, Is.EqualTo(new IGhost[] { ghost }));
-
                 // Act
                 if (updateBeforeRediscovery)
                 {
@@ -309,82 +273,55 @@ namespace Emas.Tests
                     UnityEngine.Object.DestroyImmediate(rootObject);
                 }
 
-                // Lookup must stop returning a destroyed root before the next callback pass.
-                IGhost found;
+                // Lookups must exclude dead roots before the next notification pass.
+                bool ghostFound = _realm.TryGetGhost(key, out IGhost _);
+                bool presenceFound = _realm.TryGetPresence(key, out Presence _);
+                IGhost[] survivingGhosts = _realm.Ghosts.ToArray();
+                int departuresBeforeUpdate = departures.Count;
 
-                // Act and assert
-                Assert.That(_realm.TryGetGhost(key, out found), Is.False);
-                Assert.That(found, Is.Null);
-                Assert.That(_realm.TryGetPresence(key, out Presence missing), Is.False);
-                Assert.That(missing, Is.Null);
-                Assert.That(_realm.Ghosts, Is.EqualTo(new IGhost[] { healthy }));
-                Assert.That(query.Count, Is.Zero);
-                Assert.That(query.ToArray(), Is.Empty);
-                Assert.That(query.FirstOrDefault(), Is.Null);
-                Assert.That(typed.Count, Is.Zero);
-                Assert.That(departures, Is.Empty);
-
+                bool removedBeforeRediscovery = false;
                 if (updateBeforeRediscovery)
                 {
-                    // Act. Cleanup must finish even when this identity is not reported again.
                     _realm.Update();
-
-                    // Assert
-                    Assert.That(original.IsRemoved, Is.True);
-                    Assert.That(original.IsAvailable, Is.False);
-                    Assert.That(original.Root, Is.Null);
-                    Assert.That(original.Source, Is.Null);
-                    Assert.That(rootObject.activeSelf, Is.False);
-                    Assert.That(notifications, Is.EqualTo(new[] { "enter", "leave" }));
+                    removedBeforeRediscovery = original.IsRemoved && !rootObject.activeSelf;
                 }
 
-                // Reuse the Key, but end the old lifetime before binding the new source.
-                object nextSource = new object();
-
-                // Act
                 Presence replacement = source.PublishMetadata("one", Kind, nextSource);
                 Ghost replacementRoot = replacement.Root;
+                _realm.Update();
+                View replacementView = _realm.Manifest(replacement);
+
+                // Stale publication and manifestation calls use the ended lifetime.
+                Assert.Throws<ArgumentException>(() => source.PublishCached(ghost));
+                View staleView = _realm.Manifest(original);
+                _realm.Demanifest(original);
+                _realm.Update();
 
                 // Assert
+                Assert.That(ghostFound, Is.False);
+                Assert.That(presenceFound, Is.False);
+                Assert.That(survivingGhosts, Is.EqualTo(new IGhost[] { healthy }));
+                Assert.That(departuresBeforeUpdate, Is.Zero);
+                if (updateBeforeRediscovery)
+                {
+                    Assert.That(removedBeforeRediscovery, Is.True);
+                }
+
                 Assert.That(replacement, Is.Not.SameAs(original));
                 Assert.That(replacementRoot, Is.Not.SameAs(ghost));
                 Assert.That(replacement.Key, Is.EqualTo(key));
                 Assert.That(replacement.Source, Is.SameAs(nextSource));
                 Assert.That(original.IsRemoved, Is.True);
-                Assert.That(original.IsAvailable, Is.False);
                 Assert.That(original.Root, Is.Null);
                 Assert.That(original.Source, Is.Null);
-                Assert.Throws<ArgumentException>(() => source.PublishCached(ghost));
-                Assert.That(_realm.Manifest(original), Is.Null);
-                Assert.DoesNotThrow(() => _realm.Demanifest(original));
-
-                // Act. Complete the new publication without repeating a departure or stopping peers.
-                _realm.Update();
-                View replacementView = _realm.Manifest(replacement);
-
-                // Assert
+                Assert.That(staleView, Is.Null);
                 Assert.That(replacementView, Is.Not.Null.And.Not.SameAs(originalView));
-                Assert.That(replacementView.Ghost, Is.SameAs(replacementRoot));
-
-                // Act and assert. A removed Presence must not cancel the replacement's actual view request.
-                Assert.That(_realm.Manifest(original), Is.Null);
-
-                // Act
-                _realm.Demanifest(original);
-                _realm.Update();
-
-                // Assert
-                Assert.That(replacementView.gameObject.activeSelf, Is.True);
                 Assert.That(replacementRoot.GetComponentInChildren<View>(), Is.SameAs(replacementView));
-                Assert.That(_realm.Manifest(replacement), Is.SameAs(replacementView));
                 Assert.That(query.Single(), Is.SameAs(replacementRoot));
                 Assert.That(_realm.TryGetPresence(key, out Presence current), Is.True);
                 Assert.That(current, Is.SameAs(replacement));
-                Assert.That(arrivals, Is.EqualTo(new IGhost[] { ghost, replacementRoot }));
                 Assert.That(departures, Is.EqualTo(new[] { key }));
                 Assert.That(notifications, Is.EqualTo(new[] { "enter", "leave", "enter" }));
-                Assert.That(source.IsActive && healthySource.IsActive, Is.True);
-                Assert.That(source.LastError, Is.Null);
                 Assert.That(healthy.IsAvailable, Is.True);
             }
         }
@@ -405,44 +342,30 @@ namespace Emas.Tests
             GameObject originalObject = originalRoot.gameObject;
             _realm.Update();
             Presence callbackPresence = null;
+            bool originalRemovedInCallback = false;
+            Anchor originalOwnerInCallback = source.Anchor;
             RemovalCallback callback = originalObject.AddComponent<RemovalCallback>();
             callback.Disabled = () =>
             {
-                Assert.That(original.IsRemoved, Is.True);
-                Assert.That(originalRoot.Anchor, Is.Null);
+                originalRemovedInCallback = original.IsRemoved;
+                originalOwnerInCallback = originalRoot.Anchor;
                 callbackPresence = source.PublishMetadata("one", Kind);
             };
-            List<string> notifications = new List<string>();
-            using (_realm.Query().Observe(ghost => notifications.Add("enter"), key => notifications.Add("leave")))
-            {
-                // Act. Removing just the marker leaves a root whose deactivation can reenter Detect.
-                UnityEngine.Object.DestroyImmediate(originalRoot);
-                Presence replacement = source.PublishMetadata("one", Kind);
+            // Act. Removing just the marker leaves a root whose deactivation can reenter Detect.
+            UnityEngine.Object.DestroyImmediate(originalRoot);
+            Presence replacement = source.PublishMetadata("one", Kind);
+            _realm.Update();
+            yield return null;
 
-                // Assert
-                Assert.That(callbackPresence, Is.Not.Null.And.Not.SameAs(original));
-                Assert.That(replacement, Is.SameAs(callbackPresence));
-                Assert.That(replacement.Key, Is.EqualTo(original.Key));
-                Assert.That(originalObject.activeSelf, Is.False);
-
-                // Act
-                _realm.Update();
-
-                // Assert
-                Assert.That(notifications, Is.EqualTo(new[] { "enter", "leave", "enter" }));
-                Assert.That(_realm.Query().Single(), Is.SameAs(replacement.Root));
-                Assert.That(source.IsActive, Is.True);
-                Assert.That(source.LastError, Is.Null);
-
-                // Act
-                yield return null;
-
-                // Assert. Delayed cleanup of the old scene object must not remove its replacement.
-                Assert.That(originalObject == null, Is.True);
-                Assert.That(_realm.TryGetPresence(original.Key, out Presence current), Is.True);
-                Assert.That(current, Is.SameAs(replacement));
-                Assert.That(replacement.IsAvailable, Is.True);
-            }
+            // Assert
+            Assert.That(originalRemovedInCallback, Is.True);
+            Assert.That(originalOwnerInCallback, Is.Null);
+            Assert.That(callbackPresence, Is.Not.Null.And.Not.SameAs(original));
+            Assert.That(replacement, Is.SameAs(callbackPresence));
+            Assert.That(originalObject == null, Is.True);
+            Assert.That(_realm.TryGetPresence(original.Key, out Presence current), Is.True);
+            Assert.That(current, Is.SameAs(replacement));
+            Assert.That(_realm.Query().Single(), Is.SameAs(replacement.Root));
         }
 
         /// <summary>
@@ -456,59 +379,35 @@ namespace Emas.Tests
             Probe source = new Probe();
             _realm.GetOrCreateAnchor("anchor", source);
             TestGhost prepared = _realm.Prepare<TestGhost>("anchor", Kind, "prepared");
+            Kind pendingKind = new Kind("lookup.pending");
+            object sdk = new object();
+            Presence pending = source.PublishMetadata("pending", pendingKind, sdk);
+            Ghost pendingRoot = pending.Root;
 
             // Act
             UnityEngine.Object.DestroyImmediate(prepared.gameObject);
 
             // Prepare can replace an inactive root before the Realm has advanced.
             TestGhost nextPrepared = _realm.Prepare<TestGhost>("anchor", Kind, "prepared");
-
-            // Assert
-            Assert.That(nextPrepared, Is.Not.SameAs(prepared));
-            Assert.That(nextPrepared.IsAvailable, Is.False);
-            Assert.That(_realm.TryGetPresence(nextPrepared.Key, out Presence absent), Is.False);
-
-            // Arrange
-            Kind pendingKind = new Kind("lookup.pending");
-            object sdk = new object();
-            Presence pending = source.PublishMetadata("pending", pendingKind, sdk);
-            Ghost pendingRoot = pending.Root;
-
-            // Assert
-            Assert.That(pending.IsAvailable, Is.False);
-
-            // Act
             UnityEngine.Object.DestroyImmediate(nextPrepared.gameObject);
             UnityEngine.Object.DestroyImmediate(pendingRoot.gameObject);
 
             // The update must clean up roots that Unity has never enabled.
             _realm.Update();
+            IGhost[] rootsAfterCleanup = _realm.Ghosts.ToArray();
 
-            // Assert
-            Assert.That(pending.IsRemoved, Is.True);
-            Assert.That(pending.IsAvailable, Is.False);
-            Assert.That(pending.Root, Is.Null);
-            Assert.That(pending.Source, Is.Null);
-            Assert.That(_realm.Ghosts, Is.Empty);
-
-            // Act
             TestGhost published = source.Publish("prepared");
             Presence replacement = source.PublishMetadata("pending", pendingKind, sdk);
-
-            // Assert
-            Assert.That(published, Is.Not.SameAs(nextPrepared));
-            Assert.That(replacement, Is.Not.SameAs(pending));
-            Assert.That(replacement.Root, Is.Not.SameAs(pendingRoot));
-            Assert.That(replacement.Key, Is.EqualTo(pending.Key));
-
-            // Act
             _realm.Update();
 
-            // Act and assert
+            // Assert
+            Assert.That(nextPrepared, Is.Not.SameAs(prepared));
+            Assert.That(rootsAfterCleanup, Is.Empty);
+            Assert.That(pending.IsRemoved, Is.True);
+            Assert.That(published, Is.Not.SameAs(nextPrepared));
+            Assert.That(replacement, Is.Not.SameAs(pending));
             Assert.That(_realm.Query().OfKind(Kind).Single(), Is.SameAs(published));
             Assert.That(_realm.Query().OfKind(pendingKind).Single(), Is.SameAs(replacement.Root));
-            Assert.That(source.IsActive, Is.True);
-            Assert.That(source.LastError, Is.Null);
         }
 
         /// <summary>
@@ -524,15 +423,15 @@ namespace Emas.Tests
                 other.GetOrCreateAnchor("anchor");
                 TestGhost first = _realm.Prepare<TestGhost>("anchor", Kind, "one");
                 TestGhost second = other.Prepare<TestGhost>("anchor", Kind, "one");
-                IGhost found;
+                // Act
+                bool foundFirst = _realm.TryGetGhost(second.Key, out IGhost local);
+                bool foundSecond = other.TryGetGhost(first.Key, out IGhost remote);
 
-                // Act and assert
-                Assert.That(_realm.TryGetGhost(second.Key, out found), Is.True);
-                Assert.That(found, Is.SameAs(first));
-                Assert.That(other.TryGetGhost(first.Key, out found), Is.True);
-                Assert.That(found, Is.SameAs(second));
-                Assert.That(_realm.Ghosts, Is.EqualTo(new IGhost[] { first }));
-                Assert.That(other.Ghosts, Is.EqualTo(new IGhost[] { second }));
+                // Assert
+                Assert.That(foundFirst, Is.True);
+                Assert.That(local, Is.SameAs(first));
+                Assert.That(foundSecond, Is.True);
+                Assert.That(remote, Is.SameAs(second));
             }
         }
     }

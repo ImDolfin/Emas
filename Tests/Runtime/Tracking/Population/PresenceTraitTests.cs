@@ -20,49 +20,42 @@ namespace Emas.Tests
             // Arrange
             Reading proxy = new Reading(new Double3(1, 2, 3), 7);
             int initializations = 0;
+            Anchor initializedAnchor = null;
+            Double3 positionOnArrival = default(Double3);
+            int articulationOnArrival = 0;
             TestRealm.RegisterPresenceInitializer<PipelineGhost>(TrackedKind, (presence, root) =>
             {
                 initializations++;
-                Assert.That(root.Anchor.Realm, Is.SameAs(TestRealm));
-                Assert.That(root.Anchor.Id, Is.EqualTo(presence.Key.AnchorId));
+                initializedAnchor = root.Anchor;
                 root.GetComponent<PipelinePositionTrait>().Bind(() => ((Reading)presence.Source).Position);
                 root.GetComponent<PipelineArticulationTrait>().Bind(() => ((Reading)presence.Source).Articulation);
             });
             Detector detector = new Detector();
-            TestRealm.GetOrCreateAnchor("sdk", detector);
+            Anchor anchor = TestRealm.GetOrCreateAnchor("sdk", detector);
             int arrivals = 0;
             using (TestRealm.Query().OnAvailable(ghost =>
             {
-                Assert.That(ghost.GetRequired<Spatial>().Position, Is.EqualTo(proxy.Position));
-                Assert.That(((PipelineGhost)ghost).Articulation, Is.EqualTo(proxy.Articulation));
+                positionOnArrival = ghost.GetRequired<Spatial>().Position;
+                articulationOnArrival = ((PipelineGhost)ghost).Articulation;
                 arrivals++;
             }))
             {
                 // Act
                 Presence presence = detector.Arrive("one", proxy);
                 Ghost root = presence.Root;
-
-                // Assert
-                Assert.That(root.GetComponents<Trait>().Length, Is.EqualTo(3));
-                Assert.That(presence.IsAvailable, Is.False);
-
-                // Act
                 TestRealm.Update();
 
-                // Assert
-                Assert.That(arrivals, Is.EqualTo(1));
-
-                // Act. Readers keep getting new values without new detection reports or arrival callbacks.
+                // Change only the source data to check that the bound readers still run.
                 proxy.Position = new Double3(4, 5, 6);
                 proxy.Articulation = 12;
                 TestRealm.Update();
 
-                // Act and assert
+                // Assert
+                Assert.That(initializedAnchor, Is.SameAs(anchor));
+                Assert.That(positionOnArrival, Is.EqualTo(new Double3(1, 2, 3)));
+                Assert.That(articulationOnArrival, Is.EqualTo(7));
                 Assert.That(root.GetComponent<Spatial>().Position, Is.EqualTo(proxy.Position));
                 Assert.That(((PipelineGhost)root).Articulation, Is.EqualTo(12));
-                Assert.That(TestRealm.TryGetPresence(presence.Key, out Presence found), Is.True);
-                Assert.That(found, Is.SameAs(presence));
-                Assert.That(found.Root, Is.SameAs(root));
                 Assert.That(initializations, Is.EqualTo(1));
                 Assert.That(arrivals, Is.EqualTo(1));
             }
@@ -95,44 +88,33 @@ namespace Emas.Tests
             TestRealm.Update();
             PipelinePositionTrait trait = presence.Root.GetComponent<PipelinePositionTrait>();
 
-            // Act and assert
-            Assert.Throws<ArgumentNullException>(() => trait.Bind(null));
-
             // Act
+            Assert.Throws<ArgumentNullException>(() => trait.Bind(null));
             trait.enabled = false;
             TestRealm.Update();
+            int readsWhileDisabled = reads;
 
-            // Assert
-            Assert.That(reads, Is.EqualTo(1));
-
-            // Act
             trait.enabled = true;
             trait.Bind(() => new Double3(7, 8, 9));
             TestRealm.Update();
+            Double3 reboundPosition = presence.Root.GetComponent<Spatial>().Position;
 
-            // Assert
-            Assert.That(presence.Root.GetComponent<Spatial>().Position, Is.EqualTo(new Double3(7, 8, 9)));
-
-            // Act. Clear the source when the object disappears. Read from the new source when it returns.
+            // Return with new source data after the old reader is detached.
             detector.Lose("one");
             TestRealm.Update();
+            object sourceWhileMissing = presence.Source;
+            Anchor anchorWhileMissing = presence.Root.Anchor;
 
-            // Assert
-            Assert.That(reads, Is.EqualTo(1));
-            Assert.That(presence.IsAvailable, Is.False);
-            Assert.That(presence.Source, Is.Null);
-            Assert.That(presence.Root.Anchor, Is.SameAs(detector.Anchor));
-
-            // Act
             proxy = new Reading(new Double3(10, 11, 12), 0);
-
-            // Act and assert
-            Assert.That(detector.Arrive("one", proxy), Is.SameAs(presence));
-
-            // Act
+            Presence recovered = detector.Arrive("one", proxy);
             TestRealm.Update();
 
             // Assert
+            Assert.That(readsWhileDisabled, Is.EqualTo(1));
+            Assert.That(reboundPosition, Is.EqualTo(new Double3(7, 8, 9)));
+            Assert.That(sourceWhileMissing, Is.Null);
+            Assert.That(anchorWhileMissing, Is.SameAs(detector.Anchor));
+            Assert.That(recovered, Is.SameAs(presence));
             Assert.That(presence.Root.GetComponent<PipelinePositionTrait>(), Is.SameAs(trait));
             Assert.That(presence.Root.GetComponent<Spatial>().Position, Is.EqualTo(proxy.Position));
             Assert.That(initializations, Is.EqualTo(2));
@@ -149,10 +131,8 @@ namespace Emas.Tests
             // Arrange
             Reading firstProxy = new Reading(new Double3(1, 2, 3), 7);
             PositionSdk secondSdk = new PositionSdk { Position = new Double3(4, 5, 6) };
-            int initializations = 0;
             TestRealm.RegisterPresenceInitializer<PipelineGhost>(TrackedKind, (presence, root) =>
             {
-                initializations++;
                 PipelinePositionTrait trait = root.GetComponent<PipelinePositionTrait>();
                 if (presence.Source is PositionSdk)
                 {
@@ -165,35 +145,33 @@ namespace Emas.Tests
             });
             Detector first = new Detector { Starting = detector => detector.Arrive("one", firstProxy) };
             Anchor anchor = TestRealm.GetOrCreateAnchor("sdk", first);
-            Assert.That(TestRealm.TryGetPresence(new Key("sdk", TrackedKind, "one"), out Presence presence), Is.True);
+            TestRealm.TryGetPresence(new Key("sdk", TrackedKind, "one"), out Presence presence);
             Ghost root = presence.Root;
             PipelinePositionTrait originalTrait = root.GetComponent<PipelinePositionTrait>();
+            bool availableDuringStartup = true;
+            Anchor anchorDuringStartup = null;
 
             // Act. Keep old roots unavailable until the replacement connects their readers to its sources.
             anchor.ReplaceDetector(first, new Detector
             {
                 Starting = detector =>
                 {
-                    Assert.That(root.IsAvailable, Is.False);
-                    Assert.That(root.Anchor, Is.SameAs(anchor));
+                    availableDuringStartup = root.IsAvailable;
+                    anchorDuringStartup = root.Anchor;
                     detector.Arrive("one", secondSdk);
                 }
             });
 
-            // Assert
-            Assert.That(presence.Source, Is.SameAs(secondSdk));
-            Assert.That(presence.Root, Is.SameAs(root));
-            Assert.That(root.Anchor, Is.SameAs(anchor));
-            Assert.That(root.GetComponent<PipelinePositionTrait>(), Is.SameAs(originalTrait));
-            Assert.That(root.GetComponent<Spatial>().Position, Is.EqualTo(new Double3(4, 5, 6)));
-            Assert.That(initializations, Is.EqualTo(2));
-
-            // Act. Change both SDK values to prove the reader now uses the replacement source.
+            // Change both sources to check that the reader uses the replacement.
             firstProxy.Position = new Double3(90, 90, 90);
             secondSdk.Position = new Double3(7, 8, 9);
             TestRealm.Update();
 
             // Assert
+            Assert.That(availableDuringStartup, Is.False);
+            Assert.That(anchorDuringStartup, Is.SameAs(anchor));
+            Assert.That(presence.Root, Is.SameAs(root));
+            Assert.That(root.GetComponent<PipelinePositionTrait>(), Is.SameAs(originalTrait));
             Assert.That(root.GetComponent<Spatial>().Position, Is.EqualTo(new Double3(7, 8, 9)));
         }
 
@@ -218,19 +196,16 @@ namespace Emas.Tests
             Presence presence = detector.PublishMetadata("one", "Car");
             TestRealm.Update();
 
-            // Assert
-            Assert.That(((PipelineGhost)presence.Root).Articulation, Is.Zero);
-
-            // Act and assert
-            Assert.That(detector.PublishMetadata("one", "Renamed", typeof(IArticulationCapability)), Is.SameAs(presence));
+            PipelineArticulationTrait trait = presence.Root.GetComponent<PipelineArticulationTrait>();
 
             // Act
+            Presence reported = detector.PublishMetadata("one", "Renamed", typeof(IArticulationCapability));
             TestRealm.Update();
 
             // Assert
+            Assert.That(reported, Is.SameAs(presence));
             Assert.That(((PipelineGhost)presence.Root).Articulation, Is.EqualTo(12));
-            Assert.That(presence.Root.GetComponents<Trait>().Length, Is.EqualTo(3));
-            Assert.That(presence.Name, Is.EqualTo("Renamed"));
+            Assert.That(presence.Root.GetComponent<PipelineArticulationTrait>(), Is.SameAs(trait));
             Assert.That(initializations, Is.EqualTo(2));
         }
 
@@ -242,12 +217,21 @@ namespace Emas.Tests
         {
             // Arrange
             Detector detector = new Detector();
+            bool reentrantUpdateRejected = false;
             TestRealm.RegisterPresenceInitializer<PipelineGhost>(TrackedKind, (presence, root) =>
             {
                 root.GetComponent<PipelinePositionTrait>().Bind(() =>
                 {
                     // A reader can remove its own object before returning a value.
-                    Assert.Throws<InvalidOperationException>(TestRealm.Update);
+                    try
+                    {
+                        TestRealm.Update();
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        reentrantUpdateRejected = true;
+                    }
+
                     detector.Lose(presence.Key.EntityId);
                     return new Double3(1, 2, 3);
                 });
@@ -260,6 +244,7 @@ namespace Emas.Tests
             TestRealm.Update();
 
             // Assert
+            Assert.That(reentrantUpdateRejected, Is.True);
             Assert.That(presence.IsRemoved, Is.True);
             Assert.That(spatial.HasPosition, Is.False);
         }

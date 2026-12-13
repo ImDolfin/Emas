@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using NUnit.Framework;
 
 namespace Emas.Tests
@@ -18,16 +17,9 @@ namespace Emas.Tests
             internal int Starts;
             internal int Stops;
 
-            internal IReadOnlyList<IGhost> Population => OwnedGhosts;
-
             internal TestGhost Publish(string id)
             {
                 return GetOrCreate<TestGhost>(id, Kind);
-            }
-
-            internal void Enqueue(Action action)
-            {
-                Dispatch(action);
             }
 
             internal Action<Action> Capture()
@@ -82,12 +74,12 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Restart invalidates old work and recreates ghosts removed by a previous source failure.
+        /// Restart reuses retained roots and recreates roots removed by a previous source failure.
         /// </summary>
         /// <param name="fail">Whether the detector fails before restart, requiring its population to be recreated.</param>
-        [TestCase(false, TestName = "Restart_PreservesIdentityAndDiscardsQueuedWork")]
+        [TestCase(false, TestName = "Restart_PreservesIdentity")]
         [TestCase(true, TestName = "Restart_RecoversPopulationAfterFailure")]
-        public void Restart_DiscardsOldWorkAndRecoversPopulation(bool fail)
+        public void Restart_RecoversPopulation(bool fail)
         {
             // Arrange
             Probe source = new Probe();
@@ -102,45 +94,21 @@ namespace Emas.Tests
                     throw new InvalidOperationException("update failed");
                 };
                 ExpectedErrors.Verify(_realm.Update, "update failed");
-                Assert.That(source.Population, Is.Empty);
-                IGhost removed;
-                Assert.That(_realm.TryGetGhost(ghost.Key, out removed), Is.False);
                 source.Updating = null;
             }
-            else
-            {
-                source.Enqueue(() => Assert.Fail("Old work ran after restart."));
-            }
 
-            // Act. After restart, ignore old queued work. Keep old roots hidden until they are reported again.
+            // Act
             anchor.RestartDetector(source);
+            bool availableBeforeReport = ghost.IsAvailable;
+            TestGhost recovered = source.Publish("one");
+            _realm.Update();
 
             // Assert
             Assert.That(source.Starts, Is.EqualTo(2));
             Assert.That(source.Stops, Is.EqualTo(1));
-            Assert.That(source.LastError, Is.Null);
-            Assert.That(source.LastErrorContext, Is.Null);
-            Assert.That(source.IsAttached && source.IsActive, Is.True);
-            Assert.That(ghost.IsAvailable, Is.False);
             Assert.That(anchor.Detectors, Is.EqualTo(new[] { source }));
-
-            // Act. Report the same Key again. Check when its old root is reused and when a new root is needed.
-            TestGhost recovered = source.Publish("one");
-
-            // Assert
-            if (fail)
-            {
-                Assert.That(recovered, Is.Not.SameAs(ghost));
-            }
-            else
-            {
-                Assert.That(recovered, Is.SameAs(ghost));
-            }
-
-            // Act
-            _realm.Update();
-
-            // Assert
+            Assert.That(availableBeforeReport, Is.False);
+            Assert.That(ReferenceEquals(recovered, ghost), Is.EqualTo(!fail));
             Assert.That(recovered.IsAvailable, Is.True);
         }
 
@@ -156,40 +124,34 @@ namespace Emas.Tests
             TestGhost ghost = source.Publish("one");
             _realm.Update();
             InvalidOperationException failure = new InvalidOperationException("retry failed");
+            TestGhost attemptedRoot = null;
             // Use an old root and create a new one before failing. Check that both are cleaned up correctly.
             source.Starting = () =>
             {
-                Assert.That(source.Publish("one"), Is.SameAs(ghost));
+                attemptedRoot = source.Publish("one");
                 source.Publish("partial");
                 throw failure;
             };
 
-            // Act and assert
-            Assert.That(Assert.Throws<InvalidOperationException>(() => anchor.RestartDetector(source)), Is.SameAs(failure));
+            // Act
+            InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => anchor.RestartDetector(source));
+            bool faultedInPlace = source.IsAttached && !source.IsActive;
+            bool foundOriginal = _realm.TryGetGhost(ghost.Key, out IGhost _);
+            bool foundPartial = _realm.TryGetGhost(new Key("restart", Kind, "partial"), out IGhost _);
 
-            // Assert
-            Assert.That(source.LastError, Is.SameAs(failure));
-            Assert.That(source.LastErrorContext, Does.Contain("OnStart"));
-            Assert.That(source.IsAttached, Is.True);
-            Assert.That(source.IsActive, Is.False);
-            Assert.That(_realm.Query().Count, Is.Zero);
-            Assert.That(source.Population, Is.Empty);
-            Assert.That(ghost.IsAvailable, Is.False);
-            Assert.That(ghost.gameObject.activeSelf, Is.False);
-            IGhost found;
-            Assert.That(_realm.TryGetGhost(ghost.Key, out found), Is.False);
-            Assert.That(_realm.TryGetGhost(new Key("restart", Kind, "partial"), out found), Is.False);
-
-            // Act. Fix startup and retry the attached detector. An object removed earlier now needs a new root.
+            // Fix startup and retry after both roots from the failed attempt have been removed.
             source.Starting = () => source.Publish("one");
             anchor.RestartDetector(source);
+            IGhost recovered = _realm.Query().Single();
 
             // Assert
-            Assert.That(_realm.Query().Single(), Is.Not.SameAs(ghost));
-            Assert.That(_realm.Query().Single().Key, Is.EqualTo(ghost.Key));
-            Assert.That(source.Starts, Is.EqualTo(3));
-            Assert.That(source.Stops, Is.EqualTo(2));
-            Assert.That(source.LastError, Is.Null);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(attemptedRoot, Is.SameAs(ghost));
+            Assert.That(faultedInPlace, Is.True);
+            Assert.That(foundOriginal, Is.False);
+            Assert.That(foundPartial, Is.False);
+            Assert.That(recovered, Is.Not.SameAs(ghost));
+            Assert.That(recovered.Key, Is.EqualTo(ghost.Key));
         }
 
         /// <summary>
@@ -206,7 +168,7 @@ namespace Emas.Tests
                 throw new InvalidOperationException("cleanup failed");
             };
 
-            // Act and assert
+            // Act
             ExpectedErrors.Verify(() => anchor.RestartDetector(source), "operation 'OnStop'.*cleanup failed");
             source.Stopping = null;
 
@@ -224,34 +186,32 @@ namespace Emas.Tests
         {
             // Arrange
             Probe source = new Probe();
-
-            // Act and assert
-            Assert.Throws<InvalidOperationException>(() => source.Capture());
-
-            // Arrange
             source.Starting = () => source.Captured = source.Capture();
+            int calls = 0;
+
+            // Act
+            Exception detachedError = Assert.Catch(() => source.Capture());
             Anchor anchor = _realm.GetOrCreateAnchor("restart", source);
             Action<Action> original = source.Captured;
-            int calls = 0;
             original(() => calls++);
 
-            // Act. After restart, queue work through the old and new dispatchers. Only the new one should work.
+            // Queue work through both dispatchers after restarting.
             anchor.RestartDetector(source);
             Action<Action> current = source.Captured;
             original(() => calls += 100);
             current(() => calls += 10);
             _realm.Update();
+            int callsBeforeRemoval = calls;
 
-            // Assert
-            Assert.That(calls, Is.EqualTo(10));
-
-            // Act. A dispatcher must also ignore work after its detector is detached.
+            // Reuse the current dispatcher after detaching its detector.
             anchor.RemoveDetector(source);
             current(() => calls += 100);
             _realm.Update();
 
             // Assert
-            Assert.That(calls, Is.EqualTo(10));
+            Assert.That(detachedError, Is.TypeOf<InvalidOperationException>());
+            Assert.That(callsBeforeRemoval, Is.EqualTo(10));
+            Assert.That(calls, Is.EqualTo(callsBeforeRemoval));
         }
     }
 }

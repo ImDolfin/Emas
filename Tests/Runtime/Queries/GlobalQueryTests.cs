@@ -71,30 +71,25 @@ namespace Emas.Tests
             first.Update();
             second.Update();
 
-            // Act. Keep equal Keys in different Realms separate. Reuse the filters to search just one Realm.
             Query all = Query.All().OfKind(TestKind);
             IEnumerable<(IGhost Ghost, TestGhost Part)> resolved = all.Resolve<TestGhost>();
 
-            // Act and assert
-            Assert.That(left.Key, Is.EqualTo(right.Key));
-            Assert.That(all.ToArray(), Is.EquivalentTo(new IGhost[] { left, right }));
-            Assert.That(resolved.Select(match => match.Ghost), Is.EquivalentTo(new IGhost[] { left, right }));
-            Assert.That(resolved.Select(match => match.Part), Is.EquivalentTo(new[] { left, right }));
-            Assert.That(first.Query(all).Single(), Is.SameAs(left));
-            Assert.That(second.Query(all).Single(), Is.SameAs(right));
-            Assert.That(first.Query(all).Resolve<TestGhost>().Single().Part, Is.SameAs(left));
-
             // Act
+            IGhost[] globalMatches = all.ToArray();
+            (IGhost Ghost, TestGhost Part)[] typedMatches = resolved.ToArray();
+            IGhost[] firstMatches = first.Query(all).ToArray();
             first.Dispose();
-
-            // Act and assert
-            Assert.That(all.Single(), Is.SameAs(right));
-            Assert.That(resolved.Single().Part, Is.SameAs(right));
-
-            // Act
+            IGhost[] remainingMatches = all.ToArray();
+            (IGhost Ghost, TestGhost Part)[] remainingTypedMatches = resolved.ToArray();
             second.Dispose();
 
-            // Act and assert
+            // Assert
+            Assert.That(left.Key, Is.EqualTo(right.Key));
+            Assert.That(globalMatches, Is.EquivalentTo(new IGhost[] { left, right }));
+            Assert.That(typedMatches, Is.EquivalentTo(new[] { ((IGhost)left, left), ((IGhost)right, right) }));
+            Assert.That(firstMatches, Is.EqualTo(new IGhost[] { left }));
+            Assert.That(remainingMatches, Is.EqualTo(new IGhost[] { right }));
+            Assert.That(remainingTypedMatches, Is.EqualTo(new[] { ((IGhost)right, right) }));
             Assert.That(all.Count, Is.Zero);
             Assert.That(resolved.Count(), Is.Zero);
         }
@@ -117,26 +112,22 @@ namespace Emas.Tests
             IDisposable subscription = Query.All().OfKind(TestKind).OnAvailable(arrivals.Add);
             _subscriptions.Add(subscription);
 
-            // Assert
-            Assert.That(arrivals, Is.EqualTo(new IGhost[] { firstGhost }));
+            IGhost[] initialArrivals = arrivals.ToArray();
 
-            // Act. Start watching before creating the next Realm. The watcher must find new Realms too.
+            // Create the second Realm after subscribing to check that it is discovered.
             Realm second = Own(new Realm());
             ProbeSource secondSource = new ProbeSource();
             second.GetOrCreateAnchor("second", secondSource);
             TestGhost secondGhost = secondSource.Publish("two");
             second.Update();
 
-            // Assert
-            Assert.That(arrivals, Is.EqualTo(new IGhost[] { firstGhost, secondGhost }));
-
-            // Act. Stopping the watcher must also stop callbacks from Realms added later.
             subscription.Dispose();
             secondSource.Publish("three");
             second.Update();
 
             // Assert
-            Assert.That(arrivals.Count, Is.EqualTo(2));
+            Assert.That(initialArrivals, Is.EqualTo(new IGhost[] { firstGhost }));
+            Assert.That(arrivals, Is.EqualTo(new IGhost[] { firstGhost, secondGhost }));
         }
 
         /// <summary>
@@ -164,15 +155,14 @@ namespace Emas.Tests
             first.Update();
             second.Update();
 
-            // Assert
-            Assert.That(Query.All().OfKind(TestKind).Count, Is.EqualTo(2));
-
-            // Act. Remove and recreate one object, then close the other Realm. Each exit must name the right Realm.
+            // Remove and recreate one object, then close the other Realm to check which Realm each exit names.
             firstSource.RemoveId("same");
             first.Update();
             firstSource.Publish("same");
             first.Update();
             second.Dispose();
+            subscription.Dispose();
+            first.Dispose();
 
             // Assert
             Assert.That(events, Is.EqualTo(new[]
@@ -180,12 +170,6 @@ namespace Emas.Tests
                 "enter first", "enter second", "leave first", "enter first", "leave second"
             }));
 
-            // Act. Stopping the watcher must not report exits for objects that are still present.
-            subscription.Dispose();
-            first.Dispose();
-
-            // Assert
-            Assert.That(events.Count, Is.EqualTo(5));
         }
 
         /// <summary>

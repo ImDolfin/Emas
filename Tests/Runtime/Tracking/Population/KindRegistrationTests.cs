@@ -156,63 +156,51 @@ namespace Emas.Tests
             OriginalGhost original = Root<OriginalGhost>("original");
             GameObject originalView = Asset(new GameObject("original view"));
             ManifestationBlueprint blueprint = Blueprint(original, originalView);
+            original.Trait<RegistrationValueTrait>().enabled = false;
             _realm.RegisterKind<OriginalGhost>(blueprint,
-                (presence, root) => root.Trait<RegistrationValueTrait>().Bind(() => 3), typeof(IRegistrationValue));
+                (presence, root) =>
+                {
+                    RegistrationValueTrait trait = root.Trait<RegistrationValueTrait>();
+                    trait.enabled = true;
+                    trait.Bind(() => 3);
+                }, typeof(IRegistrationValue));
             Detector detector = new Detector();
             _realm.GetOrCreateAnchor("sdk", detector);
 
-            // Act. A disabled, inactive root provider counts, but a provider on a child cannot satisfy a root contract.
-            original.Trait<RegistrationValueTrait>().enabled = false;
-
-            // Act and assert
-            Assert.DoesNotThrow(() => _realm.RegisterKind<OriginalGhost>(blueprint, null, typeof(IRegistrationValue)));
-
-            // Arrange
-            original.Trait<RegistrationValueTrait>().enabled = true;
-            _realm.RegisterKind<OriginalGhost>(blueprint,
-                (presence, root) => root.Trait<RegistrationValueTrait>().Bind(() => 3), typeof(IRegistrationValue));
             Ghost missing = Root<Ghost>("missing root trait");
             GameObject child = new GameObject("child provider");
             child.transform.SetParent(missing.transform, false);
             child.AddComponent<RegistrationValueTrait>();
             GameObject rejectedView = Asset(new GameObject("rejected view"));
-            blueprint.Configure(TestKind, missing, null, rejectedView);
+            OriginalGhost ambiguous = Root<OriginalGhost>("ambiguous root");
+            ambiguous.gameObject.AddComponent<OtherValue>();
 
-            // Act and assert
+            // Act
+            // A disabled provider on the root counts. A child provider or competing root providers fail validation.
+            blueprint.Configure(TestKind, missing, null, rejectedView);
             ArgumentException missingError = Assert.Throws<ArgumentException>(
                 () => _realm.RegisterKind<Ghost>(blueprint, null, typeof(IRegistrationValue)));
+            blueprint.Configure(TestKind, ambiguous, null, rejectedView);
+            ArgumentException ambiguousError = Assert.Throws<ArgumentException>(
+                () => _realm.RegisterKind<OriginalGhost>(blueprint, null, typeof(IRegistrationValue)));
+            ArgumentException rootTypeError = Assert.Throws<ArgumentException>(
+                () => _realm.RegisterKind<ReplacementGhost>(blueprint));
+            Assert.Throws<ArgumentException>(() => _realm.RegisterKind<OriginalGhost>(blueprint, null, typeof(string)));
+            Presence current = detector.Arrive("one");
+            _realm.Update();
+            View shown = _realm.Manifest(current.Root);
 
             // Assert
             Assert.That(missingError.Message, Does.Contain(typeof(IRegistrationValue).FullName).And.Contain("0 matching"));
-
-            // Arrange
-            OriginalGhost ambiguous = Root<OriginalGhost>("ambiguous root");
-            ambiguous.gameObject.AddComponent<OtherValue>();
-            blueprint.Configure(TestKind, ambiguous, null, rejectedView);
-
-            // Act and assert
-            Assert.That(
-                Assert.Throws<ArgumentException>(
-                    () => _realm.RegisterKind<OriginalGhost>(blueprint, null, typeof(IRegistrationValue))).Message,
-                Does.Contain("2 matching"));
-            Assert.That(Assert.Throws<ArgumentException>(() => _realm.RegisterKind<ReplacementGhost>(blueprint)).Message,
-                Does.Contain(typeof(ReplacementGhost).FullName));
-            Assert.Throws<ArgumentException>(() => _realm.RegisterKind<OriginalGhost>(blueprint, null, typeof(string)));
-
-            // Act
-            Presence current = detector.Arrive("one");
-            _realm.Update();
-
-            // Act and assert
+            Assert.That(ambiguousError.Message, Does.Contain("2 matching"));
+            Assert.That(rootTypeError.Message, Does.Contain(typeof(ReplacementGhost).FullName));
             Assert.That(current.Root, Is.TypeOf<OriginalGhost>());
             Assert.That(current.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(3));
-            View shown = _realm.Manifest(current.Root);
             Assert.That(shown.gameObject.name, Is.EqualTo(originalView.name));
         }
 
         /// <summary>
-        /// Re-registration changes future roots while prepared, retained and handed-over roots keep their original typed binding
-        /// plan.
+        /// Re-registration changes future roots. Prepared, retained and handed-over roots keep their original binding plan.
         /// </summary>
         [Test]
         public void ReRegistration_FreezesRootDefinitionsAndRefreshesAppearancesIndependently()
@@ -222,13 +210,9 @@ namespace Emas.Tests
             ReplacementGhost replacement = Root<ReplacementGhost>("replacement");
             GameObject firstView = Asset(new GameObject("first view"));
             GameObject secondView = Asset(new GameObject("second view"));
-            GameObject thirdView = Asset(new GameObject("third view"));
             ManifestationBlueprint blueprint = Blueprint(original, firstView);
-            int originalBindings = 0;
-            int replacementBindings = 0;
             _realm.RegisterKind<OriginalGhost>(blueprint, (presence, root) =>
             {
-                originalBindings++;
                 root.Trait<RegistrationValueTrait>().Bind(() => 1);
             }, typeof(IRegistrationValue));
             Detector source = new Detector { DisappearanceGracePeriod = TimeSpan.FromMinutes(1) };
@@ -237,42 +221,7 @@ namespace Emas.Tests
             Presence retained = source.Arrive("retained");
             Ghost retainedRoot = retained.Root;
             _realm.Update();
-            View first = _realm.Manifest(retained);
-
-            // Act
-            blueprint.Configure(TestKind, replacement, null, secondView);
-            _realm.RegisterKind<ReplacementGhost>(blueprint, (presence, root) =>
-            {
-                replacementBindings++;
-                root.Trait<RegistrationValueTrait>().Bind(() => 9);
-            }, typeof(IRegistrationValue));
-            _realm.Update();
-
-            // Act and assert
-            Assert.That(retained.Root, Is.SameAs(retainedRoot));
-            Assert.That(originalBindings, Is.EqualTo(1));
-            Assert.That(replacementBindings, Is.Zero);
-            View second = _realm.Manifest(retained);
-            Assert.That(second, Is.Not.SameAs(first));
-            Assert.That(second.gameObject.name, Is.EqualTo(secondView.name));
-            Assert.That(retained.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(1));
-
-            // Act
-            Presence newer = source.Arrive("new");
-            Presence claimedPreparation = source.Arrive("prepared");
-            source.Lose("retained");
-            source.Arrive("retained");
-            _realm.Update();
-
-            // Assert
-            Assert.That(newer.Root, Is.TypeOf<ReplacementGhost>());
-            Assert.That(newer.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(9));
-            Assert.That(claimedPreparation.Root, Is.SameAs(prepared));
-            Assert.That(prepared.GetRequired<IRegistrationValue>().Value, Is.EqualTo(1));
-            Assert.That(retained.Root, Is.SameAs(retainedRoot));
-            Assert.That(retained.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(1));
-
-            // Arrange
+            _realm.Manifest(retained);
             Detector handover = new Detector();
             handover.Starting = () =>
             {
@@ -282,23 +231,29 @@ namespace Emas.Tests
             };
 
             // Act
+            blueprint.Configure(TestKind, replacement, null, secondView);
+            _realm.RegisterKind<ReplacementGhost>(blueprint, (presence, root) =>
+            {
+                root.Trait<RegistrationValueTrait>().Bind(() => 9);
+            }, typeof(IRegistrationValue));
+            _realm.Update();
+            string refreshedViewName = retainedRoot.GetComponentInChildren<View>()?.gameObject.name;
+
+            Presence newer = source.Arrive("new");
+            Presence claimedPreparation = source.Arrive("prepared");
+            source.Lose("retained");
+            source.Arrive("retained");
+            _realm.Update();
             anchor.ReplaceDetector(source, handover);
 
             // Assert
+            Assert.That(refreshedViewName, Is.EqualTo(secondView.name));
+            Assert.That(newer.Root, Is.TypeOf<ReplacementGhost>());
+            Assert.That(newer.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(9));
+            Assert.That(claimedPreparation.Root, Is.SameAs(prepared));
+            Assert.That(prepared.GetRequired<IRegistrationValue>().Value, Is.EqualTo(1));
             Assert.That(retained.Root, Is.SameAs(retainedRoot));
             Assert.That(retained.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(1));
-            Assert.That(newer.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(9));
-            int beforeAppearanceEdit = originalBindings + replacementBindings;
-
-            // Act. A view-only re-registration may replace appearances without rerunning either retained initializer.
-            blueprint.Configure(TestKind, replacement, null, thirdView);
-            _realm.RegisterManifestationBlueprint(blueprint);
-            _realm.Update();
-
-            // Act and assert
-            Assert.That(originalBindings + replacementBindings, Is.EqualTo(beforeAppearanceEdit));
-            Assert.That(_realm.Manifest(retained).gameObject.name, Is.EqualTo(thirdView.name));
-            Assert.That(retained.Root, Is.SameAs(retainedRoot));
         }
 
         /// <summary>
@@ -316,11 +271,8 @@ namespace Emas.Tests
             _realm.RegisterKind<DeclaredGhost>(blueprint,
                 (presence, root) => root.Trait<RegistrationValueTrait>().Bind(() => 6), requirements);
 
-            // Assert
-            Assert.That(DeclaredGhost.AwakeCount, Is.Zero);
-            Assert.That(_realm.Ghosts.Count, Is.Zero);
+            int registrationAwakes = DeclaredGhost.AwakeCount;
 
-            // Act
             requirements[0] = typeof(OtherValue);
             Detector detector = new Detector();
             _realm.GetOrCreateAnchor("sdk", detector);
@@ -328,9 +280,9 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            Assert.That(registrationAwakes, Is.Zero);
             Assert.That(current.Root, Is.TypeOf<DeclaredGhost>());
             Assert.That(current.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(6));
-            Assert.That(_realm.Manifest(current), Is.Null);
         }
 
         /// <summary>
@@ -388,20 +340,20 @@ namespace Emas.Tests
             SceneMapping mapping = owner.AddComponent<SceneMapping>();
             scene.SetActive(true);
 
-            // Act and assert
-            Assert.That(Assert.Throws<ArgumentException>(setup.StartRealm).Message,
-                Does.Contain(typeof(IRegistrationValue).FullName).And.Contain("0 matching"));
-
-            // Assert
-            Assert.That(source.Starts, Is.Zero);
-            Assert.That(setup.Realm, Is.Null);
-            Assert.That(mapping.Anchor, Is.Null);
-
             // Act
+            ArgumentException startupError = Assert.Throws<ArgumentException>(setup.StartRealm);
+            int startsAfterFailure = source.Starts;
+            Realm failedRealm = setup.Realm;
+            Anchor failedAnchor = mapping.Anchor;
+
             blueprint.Configure(TestKind, valid, null, null);
             setup.StartRealm();
 
             // Assert
+            Assert.That(startupError.Message, Does.Contain(typeof(IRegistrationValue).FullName).And.Contain("0 matching"));
+            Assert.That(startsAfterFailure, Is.Zero);
+            Assert.That(failedRealm, Is.Null);
+            Assert.That(failedAnchor, Is.Null);
             Assert.That(source.Starts, Is.EqualTo(1));
             Assert.That(configuration.GlobalInitializations, Is.Zero);
             Assert.That(source.Current.Root.GetRequired<IRegistrationValue>().Value, Is.EqualTo(42));

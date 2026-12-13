@@ -95,55 +95,29 @@ namespace Emas.Tests
             prepared.gameObject.AddComponent<PositionPart>();
             _realm.Update();
 
-            // Act
             Query query = _realm.Query().OfKind(TestKind).InAnchor("typed");
             IEnumerable<(IGhost Ghost, IPosition Part)> resolved = query.Resolve<IPosition>();
 
-            // Root-only resolution includes disabled components while excluding prepared roots and child contracts.
-            (IGhost Ghost, IPosition Part) match = resolved.Single();
-
-            // Assert
-            Assert.That(match.Ghost, Is.SameAs(root));
-            Assert.That(match.Part, Is.SameAs(position));
-            Assert.That(query.Count, Is.EqualTo(2));
-            Assert.That(query.With<IPosition>().Single(), Is.SameAs(root));
-
             // Act
+            // Typed resolution includes disabled root components and excludes prepared roots and child components.
+            (IGhost Ghost, IPosition Part)[] initial = resolved.ToArray();
             OtherPositionPart duplicate = root.gameObject.AddComponent<OtherPositionPart>();
             LogAssert.Expect(LogType.Error, new Regex("multiple root providers.*IPosition"));
-
-            // Act and assert
-            Assert.That(resolved.Count(), Is.Zero);
-
-            // Act
+            int ambiguousCount = resolved.Count();
             Object.DestroyImmediate(duplicate);
-
-            // Act and assert
-            Assert.That(resolved.Single().Part, Is.SameAs(position));
-
-            // Act
+            (IGhost Ghost, IPosition Part)[] unambiguous = resolved.ToArray();
             Object.DestroyImmediate(position);
-
-            // Act and assert
-            Assert.That(resolved.Count(), Is.Zero);
-
-            // Act
+            int missingCount = resolved.Count();
             PositionPart replacement = root.gameObject.AddComponent<PositionPart>();
-
-            // Act and assert
-            Assert.That(resolved.Single().Part, Is.SameAs(replacement));
-
-            // Act
+            (IGhost Ghost, IPosition Part)[] replaced = resolved.ToArray();
             _source.RemoveId("selected");
 
-            // Act and assert
-            Assert.That(resolved.Count(), Is.Zero);
-            Assert.That(query.Count, Is.EqualTo(1));
-
-            // Act
-            _realm.Dispose();
-
-            // Act and assert
+            // Assert
+            Assert.That(initial, Is.EqualTo(new[] { ((IGhost)root, (IPosition)position) }));
+            Assert.That(ambiguousCount, Is.Zero);
+            Assert.That(unambiguous, Is.EqualTo(initial));
+            Assert.That(missingCount, Is.Zero);
+            Assert.That(replaced, Is.EqualTo(new[] { ((IGhost)root, (IPosition)replacement) }));
             Assert.That(resolved.Count(), Is.Zero);
         }
 
@@ -161,25 +135,25 @@ namespace Emas.Tests
             // Act
             using (IEnumerator<(IGhost Ghost, IPosition Part)> captured = resolved.GetEnumerator())
             {
-                // Act. Later ambiguity must not replace the component reference already captured for this enumeration.
+                // Add a competing provider after capturing the enumerator to check which component it returns.
                 OtherPositionPart duplicate = first.gameObject.AddComponent<OtherPositionPart>();
                 firstPosition.Position = 42;
                 Ghost second = _source.Publish("second");
                 second.gameObject.AddComponent<PositionPart>();
                 _realm.Update();
 
-                // Act and assert
-                Assert.That(captured.MoveNext(), Is.True);
-                Assert.That(captured.Current.Ghost, Is.SameAs(first));
-                Assert.That(captured.Current.Part, Is.SameAs(firstPosition));
-                Assert.That(captured.Current.Part.Position, Is.EqualTo(42));
-                Assert.That(captured.MoveNext(), Is.False);
-
-                // Act
+                bool hasMatch = captured.MoveNext();
+                (IGhost Ghost, IPosition Part) match = captured.Current;
+                bool hasMoreMatches = captured.MoveNext();
                 Object.DestroyImmediate(duplicate);
 
-                // Act and assert
-                Assert.That(resolved.Select(match => match.Ghost), Is.EquivalentTo(new IGhost[] { first, second }));
+                // Assert
+                Assert.That(hasMatch, Is.True);
+                Assert.That(match.Ghost, Is.SameAs(first));
+                Assert.That(match.Part, Is.SameAs(firstPosition));
+                Assert.That(match.Part.Position, Is.EqualTo(42));
+                Assert.That(hasMoreMatches, Is.False);
+                Assert.That(resolved.Select(candidate => candidate.Ghost), Is.EquivalentTo(new IGhost[] { first, second }));
             }
         }
     }

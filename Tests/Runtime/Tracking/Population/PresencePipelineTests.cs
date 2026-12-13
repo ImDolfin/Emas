@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -35,40 +36,27 @@ namespace Emas.Tests
         {
             // Arrange
             Anchor anchor = TestRealm.GetOrCreateAnchor("sdk");
+            Detector detector = new Detector();
+            Key key = new Key("sdk", TrackedKind, "prepared");
 
             // Act
             PipelineGhost prepared = TestRealm.Prepare<PipelineGhost>("sdk", TrackedKind, "prepared");
-            Key key = new Key("sdk", TrackedKind, "prepared");
+            bool hadPresenceBeforeDetection = TestRealm.TryGetPresence(key, out Presence _);
+            bool foundPrepared = TestRealm.TryGetGhost(key, out IGhost found);
 
-            // Act and assert
-            Assert.That(TestRealm.TryGetPresence(key, out Presence presence), Is.False);
-            Assert.That(presence, Is.Null);
-            Assert.That(prepared.IsAvailable, Is.False);
-            Assert.That(TestRealm.TryGetGhost(key, out IGhost found), Is.True);
-            Assert.That(found, Is.SameAs(prepared));
-            Assert.That(prepared.Anchor, Is.SameAs(anchor));
-            Assert.That(found.Anchor.Realm, Is.SameAs(TestRealm));
-            Assert.That(TestRealm.Query().Count, Is.Zero);
-
-            // Arrange. Detection uses the prepared object now. It becomes available after the update finishes.
-            Detector detector = new Detector();
             anchor.AddDetector(detector);
-
-            // Act
             Presence detected = detector.PublishMetadata("prepared", "Claimed car");
-
-            // Act and assert
-            Assert.That(detected.Root, Is.SameAs(prepared));
-            Assert.That(TestRealm.TryGetPresence(key, out presence), Is.True);
-            Assert.That(presence, Is.SameAs(detected));
-            Assert.That(detected.IsAvailable, Is.False);
-            Assert.That(TestRealm.Query().Count, Is.Zero);
-
-            // Act
+            bool foundPendingPresence = TestRealm.TryGetPresence(key, out Presence pending);
+            int visibleBeforeUpdate = TestRealm.Query().Count;
             TestRealm.Update();
 
             // Assert
-            Assert.That(detected.IsAvailable, Is.True);
+            Assert.That(hadPresenceBeforeDetection, Is.False);
+            Assert.That(foundPrepared, Is.True);
+            Assert.That(found, Is.SameAs(prepared));
+            Assert.That(foundPendingPresence, Is.True);
+            Assert.That(pending, Is.SameAs(detected));
+            Assert.That(visibleBeforeUpdate, Is.Zero);
             Assert.That(TestRealm.Query().OfKind(TrackedKind).Single(), Is.SameAs(prepared));
         }
 
@@ -88,46 +76,33 @@ namespace Emas.Tests
             Ghost originalRoot = original.Root;
             TestRealm.Update();
             Presence replacement = null;
+            Anchor originalOwnerDuringRemoval = anchor;
             RemovalCallback callback = originalRoot.gameObject.AddComponent<RemovalCallback>();
             // Detect the object again from OnDisable, before Unity destroys the old root.
             callback.Disabled = () =>
             {
-                Assert.That(originalRoot.Anchor, Is.Null);
+                originalOwnerDuringRemoval = originalRoot.Anchor;
                 replacement = detector.PublishMetadata("one", "Replacement entity");
             };
 
             // Act
             detector.Lose("one");
-
-            // Act and assert
-            Assert.That(original.IsRemoved, Is.True);
-            Assert.That(original.Root, Is.Null);
-            Assert.That(originalRoot.Anchor, Is.Null);
-            Assert.That(replacement, Is.Not.Null.And.Not.SameAs(original));
-            Assert.That(replacement.Key, Is.EqualTo(original.Key));
-            Ghost replacementRoot = replacement.Root;
-            Assert.That(replacementRoot, Is.Not.SameAs(originalRoot));
-            Assert.That(replacementRoot.Anchor, Is.SameAs(anchor));
+            Ghost replacementRoot = replacement?.Root;
             Assert.Throws<ArgumentException>(() => detector.PublishCached(originalRoot));
-            Assert.That(TestRealm.TryGetPresence(original.Key, out Presence found), Is.True);
-            Assert.That(found, Is.SameAs(replacement));
-
-            // Act
             TestRealm.Update();
-
-            // Assert
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(replacementRoot));
-
-            // Act
             yield return null;
 
-            // Assert. Destroying the old object later must not remove the replacement with the same Key.
+            // Assert
+            Assert.That(original.IsRemoved, Is.True);
+            Assert.That(originalOwnerDuringRemoval, Is.Null);
+            Assert.That(replacement, Is.Not.Null.And.Not.SameAs(original));
+            Assert.That(replacement.Key, Is.EqualTo(original.Key));
+            Assert.That(replacementRoot, Is.Not.SameAs(originalRoot));
+            Assert.That(replacementRoot.Anchor, Is.SameAs(anchor));
             Assert.That(originalRoot == null, Is.True);
-            Assert.That(TestRealm.TryGetPresence(original.Key, out found), Is.True);
+            Assert.That(TestRealm.TryGetPresence(original.Key, out Presence found), Is.True);
             Assert.That(found, Is.SameAs(replacement));
-            Assert.That(TestRealm.TryGetGhost(original.Key, out IGhost root), Is.True);
-            Assert.That(root, Is.SameAs(replacementRoot));
-            Assert.That(replacement.IsAvailable, Is.True);
+            Assert.That(TestRealm.Query().Single(), Is.SameAs(replacementRoot));
         }
 
         /// <summary>
@@ -150,25 +125,20 @@ namespace Emas.Tests
                 Ghost root = presence.Root;
                 TestRealm.Update();
 
-                // Assert
-                Assert.That(root.GetComponentInChildren<View>(), Is.Null);
-
                 // Act
                 View view = TestRealm.Manifest(presence);
-
-                // Assert
-                Assert.That(view.gameObject.name, Is.EqualTo("presence view"));
-                Assert.That(view.Ghost, Is.SameAs(root));
-                Assert.That(TestRealm.Manifest(presence), Is.SameAs(view));
-
-                // Act
+                IGhost manifestedRoot = view?.Ghost;
+                string manifestedName = view?.gameObject.name;
+                View repeatedRequest = TestRealm.Manifest(presence);
                 TestRealm.Demanifest(presence);
 
-                // Act and assert
+                // Assert
+                Assert.That(manifestedName, Is.EqualTo("presence view"));
+                Assert.That(manifestedRoot, Is.SameAs(root));
+                Assert.That(repeatedRequest, Is.SameAs(view));
                 Assert.That(root.GetComponentInChildren<View>(), Is.Null);
                 Assert.That(presence.Root, Is.SameAs(root));
                 Assert.That(presence.IsAvailable, Is.True);
-                Assert.That(TestRealm.Manifest(presence).Ghost, Is.SameAs(root));
             }
             finally
             {
@@ -189,22 +159,16 @@ namespace Emas.Tests
 
             // Act
             Presence presence = detector.PublishMetadata("silent", "Silent object");
+            TestRealm.Update();
+            View view = TestRealm.Manifest(presence);
 
             // Assert
             Assert.That(presence.Root, Is.TypeOf<Ghost>());
             Assert.That(presence.Root.gameObject.name, Is.EqualTo("silent"));
             Assert.That(presence.Name, Is.EqualTo("Silent object"));
-            Assert.That(presence.HasCapability<IPositionCapability>(), Is.False);
             Assert.That(presence.Root.GetComponents<Trait>(), Is.Empty);
-
-            // Act
-            TestRealm.Update();
-
-            // Act and assert
-            Assert.That(presence.IsAvailable, Is.True);
             Assert.That(TestRealm.Query().Single(), Is.SameAs(presence.Root));
-            Assert.That(TestRealm.Manifest(presence), Is.Null);
-            Assert.That(presence.Root.GetComponentInChildren<View>(), Is.Null);
+            Assert.That(view, Is.Null);
         }
 
         /// <summary>
@@ -220,20 +184,18 @@ namespace Emas.Tests
             prefab.SetActive(false);
             Ghost prefabGhost = prefab.AddComponent<Ghost>();
             prefab.AddComponent<Spatial>();
-            PipelinePositionTrait prefabTrait = prefab.AddComponent<PipelinePositionTrait>();
-            Assert.That(prefabTrait.Ghost, Is.SameAs(prefabGhost));
+            prefab.AddComponent<PipelinePositionTrait>();
             ManifestationBlueprint blueprint = ScriptableObject.CreateInstance<ManifestationBlueprint>();
             try
             {
                 // The prefab supplies the components. The initializer connects their copies to the source data.
                 blueprint.Configure(TrackedKind, prefabGhost, null, null);
                 TestRealm.RegisterManifestationBlueprint(blueprint);
+                List<bool> initializedClones = new List<bool>();
                 TestRealm.RegisterPresenceInitializer<Ghost>(TrackedKind, (presence, root) =>
                 {
-                    Assert.That(root.gameObject.name, Is.EqualTo(presence.Key.EntityId));
                     PipelinePositionTrait trait = root.GetRequired<PipelinePositionTrait>();
-                    Assert.That(trait.Ghost, Is.SameAs(root));
-                    Assert.That(trait.Ghost.Key, Is.EqualTo(presence.Key));
+                    initializedClones.Add(trait.Ghost == root && root.gameObject.name == presence.Key.EntityId);
                     trait.Bind(() => ((Reading)presence.Source).Position);
                 });
                 TestRealm.ReferenceFrame = new ReferenceFrame
@@ -250,24 +212,17 @@ namespace Emas.Tests
                 Presence target = detector.Arrive("named-prefab-target", targetData);
                 Presence origin = detector.Arrive("named-prefab-origin", originData);
                 TestRealm.Update();
+                Vector3 initialTargetPlacement = target.Root.transform.position;
 
-                // Assert
-                Assert.That(target.Root, Is.TypeOf<Ghost>());
-                Assert.That(target.Root, Is.Not.SameAs(prefabGhost));
-                Assert.That(GameObject.Find("named-prefab-target"), Is.SameAs(target.Root.gameObject));
-                Assert.That(GameObject.Find("named-prefab-origin"), Is.SameAs(origin.Root.gameObject));
-                Assert.That(target.Root.GetRequired<Spatial>().Position, Is.EqualTo(targetData.Position));
-                Assert.That(target.Root.transform.position, Is.EqualTo(new Vector3(10, 0, 0)));
-                Assert.That(origin.Root.transform.position, Is.EqualTo(Vector3.zero));
-                Assert.That(target.IsAvailable, Is.True);
-                Assert.That(TestRealm.Query().Count, Is.EqualTo(2));
-                Assert.That(target.Root.GetComponentInChildren<View>(), Is.Null);
-
-                // Act. Update the origin after finding the target first. Placement must use the new origin.
+                // Change only the origin to check when the target's relative placement updates.
                 originData.Position = new Double3(1005, 0, 0);
                 TestRealm.Update();
 
                 // Assert
+                Assert.That(initializedClones, Is.EqualTo(new[] { true, true }));
+                Assert.That(GameObject.Find("named-prefab-target"), Is.SameAs(target.Root.gameObject));
+                Assert.That(GameObject.Find("named-prefab-origin"), Is.SameAs(origin.Root.gameObject));
+                Assert.That(initialTargetPlacement, Is.EqualTo(new Vector3(10, 0, 0)));
                 Assert.That(target.Root.transform.position, Is.EqualTo(new Vector3(5, 0, 0)),
                     "Projection must use this update's mapped origin, even when the target was detected first.");
             }

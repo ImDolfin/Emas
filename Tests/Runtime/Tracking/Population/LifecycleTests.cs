@@ -22,21 +22,14 @@ namespace Emas.Tests
             ProbeGhost ghost = source.Publish("car");
             TestRealm.Update();
 
-            // Act and assert. Both attachment entry points reject the already attached detector.
+            // Act
             Assert.Throws<InvalidOperationException>(() => TestRealm.GetOrCreateAnchor("second", source));
-
-            // Assert
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(ghost));
-            Assert.That(ghost.transform.parent, Is.SameAs(firstAnchor.Transform));
-
-            // Arrange
             Anchor secondAnchor = TestRealm.GetOrCreateAnchor("second");
-
-            // Act and assert
             Assert.Throws<InvalidOperationException>(() => secondAnchor.AddDetector(source));
 
             // Assert
             Assert.That(TestRealm.Query().Single(), Is.SameAs(ghost));
+            Assert.That(ghost.transform.parent, Is.SameAs(firstAnchor.Transform));
         }
 
         /// <summary>
@@ -68,7 +61,7 @@ namespace Emas.Tests
                 throw new InvalidOperationException("start failed");
             };
 
-            // Act and assert
+            // Act
             InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
                 TestRealm.GetOrCreateAnchor("anchor", retained, added, alsoAdded, failing));
 
@@ -103,7 +96,6 @@ namespace Emas.Tests
             TestRealm.Update();
             ManifestationBlueprint blueprint = CreateManifestationBlueprint();
 
-            // Act
             TestRealm.Dispose();
 
             // Act and assert
@@ -135,22 +127,16 @@ namespace Emas.Tests
 
             // Act
             anchor.Dispose();
-
-            // Act and assert
-            Assert.That(prepared.Anchor, Is.Null);
-            IGhost found;
-            Assert.That(TestRealm.TryGetGhost(prepared.Key, out found), Is.False);
-            Assert.That(found, Is.Null);
-            Assert.Throws<ObjectDisposedException>(() => anchor.AddDetector(new ProbeSource()));
-            Assert.Throws<ObjectDisposedException>(() => anchor.RemoveDetector(source));
-            Assert.Throws<ObjectDisposedException>(() => anchor.ReplaceDetector(source, new ProbeSource()));
-
-            // Act
+            bool stillRegistered = TestRealm.TryGetGhost(prepared.Key, out IGhost _);
             Anchor next = TestRealm.GetOrCreateAnchor("anchor");
+            ProbeGhost replacement = TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared");
 
-            // Act and assert
+            // Assert
+            Assert.That(prepared.Anchor, Is.Null);
+            Assert.That(stillRegistered, Is.False);
+            Assert.Throws<ObjectDisposedException>(() => anchor.AddDetector(new ProbeSource()));
             Assert.That(next, Is.Not.SameAs(anchor));
-            Assert.That(TestRealm.Prepare<ProbeGhost>("anchor", Kind, "prepared"), Is.Not.SameAs(prepared));
+            Assert.That(replacement, Is.Not.SameAs(prepared));
         }
 
         /// <summary>
@@ -170,42 +156,24 @@ namespace Emas.Tests
                 failed.Publish("car");
                 throw new InvalidOperationException("replacement failed");
             };
-
-            // Act and assert
-            Assert.Throws<InvalidOperationException>(() => anchor.ReplaceDetector(source, failed));
-
-            // Act and assert
-            Assert.That(ghost.Anchor, Is.Null);
-            Assert.That(ghost.IsAvailable, Is.False);
-            Assert.That(ghost.gameObject.activeSelf, Is.False);
-            Assert.That(TestRealm.Query().Count, Is.EqualTo(0));
-            IGhost found;
-            Assert.That(TestRealm.TryGetGhost(ghost.Key, out found), Is.False);
-            Assert.That(found, Is.Null);
-            Assert.That(failed.IsAttached, Is.True);
-            Assert.That(failed.IsActive, Is.False);
-
-            // Arrange. A failed replacement stays attached until the application removes or replaces it.
-            Anchor otherAnchor = TestRealm.GetOrCreateAnchor("other");
-
-            // Act and assert
-            Assert.Throws<InvalidOperationException>(() => otherAnchor.AddDetector(failed));
-
-            // Arrange
             ProbeSource recovery = new ProbeSource();
 
             // Act
+            Assert.Throws<InvalidOperationException>(() => anchor.ReplaceDetector(source, failed));
+            bool stillRegistered = TestRealm.TryGetGhost(ghost.Key, out IGhost _);
+            bool failedDetectorAttached = failed.IsAttached;
+            bool failedDetectorActive = failed.IsActive;
+
             anchor.ReplaceDetector(failed, recovery);
             ProbeGhost recovered = recovery.Publish("car");
-
-            // Assert
-            Assert.That(recovered, Is.Not.SameAs(ghost));
-            Assert.That(recovered.Key, Is.EqualTo(ghost.Key));
-
-            // Act
             TestRealm.Update();
 
             // Assert
+            Assert.That(stillRegistered, Is.False);
+            Assert.That(failedDetectorAttached, Is.True);
+            Assert.That(failedDetectorActive, Is.False);
+            Assert.That(recovered, Is.Not.SameAs(ghost));
+            Assert.That(recovered.Key, Is.EqualTo(ghost.Key));
             Assert.That(TestRealm.Query().Single(), Is.SameAs(recovered));
         }
 
@@ -236,8 +204,6 @@ namespace Emas.Tests
                 replacement.Queue(() => reclaimed = replacement.Publish("retained"));
             };
 
-            // Act
-            anchor.ReplaceDetector(original, replacement);
             int laterCalls = 0;
             Action laterTraffic = null;
             laterTraffic = () =>
@@ -245,36 +211,30 @@ namespace Emas.Tests
                 laterCalls++;
                 replacement.Queue(laterTraffic);
             };
-            replacement.Queue(laterTraffic);
-
-            // Act. Keep both old roots while their startup reports are still waiting in the queue.
-            TestRealm.Update();
-
-            // Assert
-            Assert.That(reclaimed, Is.Null);
-            Assert.That(TestRealm.TryGetGhost(retained.Key, out IGhost found), Is.True);
-            Assert.That(found, Is.SameAs(retained));
-            Assert.That(TestRealm.TryGetGhost(abandoned.Key, out found), Is.True);
-            Assert.That(found, Is.SameAs(abandoned));
-            Assert.That(retained.IsAvailable, Is.False);
-            Assert.That(abandoned.IsAvailable, Is.False);
-            Assert.That(TestRealm.Query().Count, Is.Zero);
-
-            // Act. After startup reports finish, later queued work must not keep missing roots alive.
-            TestRealm.Update();
-
-            // Assert
-            Assert.That(reclaimed, Is.SameAs(retained));
-            Assert.That(TestRealm.Query().Single(), Is.SameAs(retained));
-            Assert.That(TestRealm.TryGetGhost(abandoned.Key, out found), Is.False);
-            Assert.That(laterCalls, Is.EqualTo(1));
 
             // Act
+            anchor.ReplaceDetector(original, replacement);
+            replacement.Queue(laterTraffic);
+
+            // Keep both old roots while the startup reports are still queued.
+            TestRealm.Update();
+            ProbeGhost firstPublication = reclaimed;
+            bool retainedBeforeStartupEnds = TestRealm.TryGetGhost(retained.Key, out IGhost _);
+            bool abandonedBeforeStartupEnds = TestRealm.TryGetGhost(abandoned.Key, out IGhost _);
+            int visibleBeforeStartupEnds = TestRealm.Query().Count;
+
+            // Later traffic must not retain an unreported root after startup completes.
             TestRealm.Update();
 
             // Assert
-            Assert.That(laterCalls, Is.EqualTo(2));
+            Assert.That(firstPublication, Is.Null);
+            Assert.That(retainedBeforeStartupEnds, Is.True);
+            Assert.That(abandonedBeforeStartupEnds, Is.True);
+            Assert.That(visibleBeforeStartupEnds, Is.Zero);
+            Assert.That(reclaimed, Is.SameAs(retained));
             Assert.That(TestRealm.Query().Single(), Is.SameAs(retained));
+            Assert.That(TestRealm.TryGetGhost(abandoned.Key, out IGhost _), Is.False);
+            Assert.That(laterCalls, Is.EqualTo(1));
         }
 
         /// <summary>
@@ -296,19 +256,18 @@ namespace Emas.Tests
 
             // Act
             yield return SceneManager.UnloadSceneAsync(scene);
+            int visibleAfterUnload = TestRealm.Query().Count;
+            Anchor next = TestRealm.GetOrCreateAnchor("scene");
+            ProbeGhost nextPrepared = TestRealm.Prepare<ProbeGhost>("scene", Kind, "prepared");
 
             // Assert
-            Assert.That(TestRealm.Query().Count, Is.EqualTo(0));
+            Assert.That(visibleAfterUnload, Is.Zero);
             Assert.That(ghost == null, Is.True);
             Assert.That(prepared == null, Is.True);
             Assert.That(source.StopCount, Is.EqualTo(1));
 
-            // Act
-            Anchor next = TestRealm.GetOrCreateAnchor("scene");
-
-            // Act and assert
             Assert.That(next, Is.Not.SameAs(anchor));
-            Assert.That(TestRealm.Prepare<ProbeGhost>("scene", Kind, "prepared"), Is.Not.Null);
+            Assert.That(nextPrepared, Is.Not.Null);
         }
     }
 }

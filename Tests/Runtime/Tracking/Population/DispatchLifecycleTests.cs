@@ -30,15 +30,11 @@ namespace Emas.Tests
 
             // Act
             TestRealm.Update();
-
-            // Assert
-            Assert.That(calls, Is.EqualTo(1));
-            Assert.That(source.UpdateCount, Is.EqualTo(1));
-
-            // Act. Work requeued by the callback runs in the next update.
+            int callsAfterFirstUpdate = calls;
             TestRealm.Update();
 
             // Assert
+            Assert.That(callsAfterFirstUpdate, Is.EqualTo(1));
             Assert.That(calls, Is.EqualTo(2));
         }
 
@@ -76,16 +72,13 @@ namespace Emas.Tests
 
             // Act
             TestRealm.Update();
+            int[] executedFirstBatch = executed.ToArray();
 
-            // Assert
-            Assert.That(executed, Is.EqualTo(firstBatch));
-            Assert.That(first.UpdateCount, Is.EqualTo(1));
-            Assert.That(second.UpdateCount, Is.EqualTo(1));
-
-            // Act. Work added by a running callback goes after the work already waiting in the queue.
+            // Work added by a running callback follows the work already waiting in the queue.
             TestRealm.Update();
 
             // Assert
+            Assert.That(executedFirstBatch, Is.EqualTo(firstBatch));
             Assert.That(executed, Is.EqualTo(expected));
             Assert.That(first.UpdateCount, Is.EqualTo(2));
             Assert.That(second.UpdateCount, Is.EqualTo(2));
@@ -131,24 +124,20 @@ namespace Emas.Tests
                 throw new InvalidOperationException("dispatch failure");
             });
 
-            // Act and assert
+            // Act
             ExpectedErrors.Verify(TestRealm.Update, "dispatch failure");
-
-            // Assert
-            Assert.That(ghost.IsAvailable, Is.False);
-            Assert.That(ghost.gameObject.activeSelf, Is.False);
-            Assert.That(TestRealm.Query().Count, Is.EqualTo(0));
-            Assert.That(source.StopCount, Is.EqualTo(1));
-            IGhost found;
-            Assert.That(TestRealm.TryGetGhost(ghost.Key, out found), Is.False);
             GameObject root = ghost.gameObject;
+            bool hiddenImmediately = !ghost.IsAvailable && !root.activeSelf;
+            bool trackedAfterFailure = TestRealm.TryGetGhost(ghost.Key, out IGhost _);
 
-            // Act. Remove tracking first. Unity destroys the objects at the end of the frame.
+            // Unity destroys the root at the end of the frame.
             yield return null;
 
             // Assert
+            Assert.That(hiddenImmediately, Is.True);
+            Assert.That(trackedAfterFailure, Is.False);
+            Assert.That(source.StopCount, Is.EqualTo(1));
             Assert.That(root == null, Is.True);
-            Assert.That(ghost == null, Is.True);
         }
     }
 }

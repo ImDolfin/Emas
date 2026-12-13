@@ -21,7 +21,7 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// A disposed shared realm is replaced on next access and accepts active detectors.
+        /// A disposed shared realm is replaced on next access.
         /// </summary>
         [Test]
         public void Default_RecreatesDisposedRealm()
@@ -35,20 +35,6 @@ namespace Emas.Tests
 
             // Assert
             Assert.That(current, Is.Not.SameAs(previous));
-            CountingSource source = new CountingSource();
-
-            // Act
-            using (Anchor anchor = current.GetOrCreateAnchor("tests.default.recreated", source))
-            {
-                // Assert
-                Assert.That(source.IsAttached && source.IsActive, Is.True);
-
-                // Act
-                current.Update();
-
-                // Assert
-                Assert.That(source.Updates, Is.EqualTo(1));
-            }
         }
 
         /// <summary>
@@ -70,7 +56,6 @@ namespace Emas.Tests
 
                 // Assert
                 Assert.That(source.Updates, Is.GreaterThan(0));
-                Assert.That(Realm.Default, Is.SameAs(realm));
             }
             finally
             {

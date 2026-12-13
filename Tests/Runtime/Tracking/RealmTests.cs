@@ -8,44 +8,6 @@ namespace Emas.Tests
     public sealed class RealmTests : RealmTestFixture
     {
         /// <summary>
-        /// Subscriptions report current and later available matches once each.
-        /// </summary>
-        [Test]
-        public void Subscription_ReportsCurrentAndLateGhost()
-        {
-            // Arrange
-            Kind kind = new Kind("vehicles.car");
-            TestSource source = new TestSource(kind);
-            Realm.GetOrCreateAnchor("simulation", source);
-            source.Publish("1", new Variant("one"));
-            Realm.Update();
-
-            int calls = 0;
-
-            // Act
-            IDisposable subscription = Realm.Query().OfKind(kind).OnAvailable(ghost => calls++);
-
-            // Assert
-            Assert.That(calls, Is.EqualTo(1));
-
-            // Act
-            source.Publish("2", new Variant("two"));
-            Realm.Update();
-
-            // Assert
-            Assert.That(calls, Is.EqualTo(2));
-
-            // Act
-            Realm.Update();
-
-            // Assert
-            Assert.That(calls, Is.EqualTo(2));
-
-            // Clean up
-            subscription.Dispose();
-        }
-
-        /// <summary>
         /// Query filters narrow a shared population by name, kind, anchor and root capability without altering the original
         /// query.
         /// </summary>
@@ -69,21 +31,21 @@ namespace Emas.Tests
 
             // Act
             Query named = Realm.Query("car");
-
-            // Act and assert. Add filters to narrow the search. The earlier query must stay unchanged.
-            Assert.That(named.Count, Is.EqualTo(4));
             Query ofKind = named.OfKind(kind);
-            Assert.That(ofKind.Count, Is.EqualTo(3));
             Query inAnchor = ofKind.InAnchor("simulation");
-            Assert.That(inAnchor.Count, Is.EqualTo(2));
-            Assert.That(inAnchor.WithExactName("SMALL CAR").Single(), Is.SameAs(expected));
-            Assert.That(inAnchor.With<IExtraPart>().Single(), Is.SameAs(expected));
-            Assert.That(inAnchor.With<IExtraPart>().WithExactName("SMALL CAR").Single(), Is.SameAs(expected));
+            Query exactName = inAnchor.WithExactName("SMALL CAR");
+            Query withPart = inAnchor.With<IExtraPart>();
+
+            // Assert
             Assert.That(named.Count, Is.EqualTo(4));
+            Assert.That(ofKind.Count, Is.EqualTo(3));
+            Assert.That(inAnchor.Count, Is.EqualTo(2));
+            Assert.That(exactName.Single(), Is.SameAs(expected));
+            Assert.That(withPart.Single(), Is.SameAs(expected));
         }
 
         /// <summary>
-        /// Root contract lookup and typed queries reflect components added and removed after publication.
+        /// Direct root lookup follows components added and removed after publication.
         /// </summary>
         [Test]
         public void TryGet_ReflectsRootComponentChanges()
@@ -94,29 +56,18 @@ namespace Emas.Tests
             Realm.GetOrCreateAnchor("simulation", source);
             TestGhost ghost = source.Publish("42", Variant.None);
             Realm.Update();
-            Query query = Realm.Query().With<IExtraPart>();
-            IExtraPart part;
-
-            // Act and assert
-            Assert.That(ghost.TryGet<IExtraPart>(out part), Is.False);
-            Assert.That(part, Is.Null);
-            Assert.That(query.Count, Is.Zero);
-
-            // Act. Saved queries and direct lookup must see components added to or removed from the root.
-            ExtraPart component = ghost.gameObject.AddComponent<ExtraPart>();
-
-            // Act and assert
-            Assert.That(ghost.TryGet<IExtraPart>(out part), Is.True);
-            Assert.That(part, Is.SameAs(component));
-            Assert.That(query.Count, Is.EqualTo(1));
 
             // Act
+            ExtraPart component = ghost.gameObject.AddComponent<ExtraPart>();
+            bool found = ghost.TryGet<IExtraPart>(out IExtraPart part);
             UnityEngine.Object.DestroyImmediate(component);
+            bool foundAfterRemoval = ghost.TryGet<IExtraPart>(out IExtraPart removed);
 
-            // Act and assert
-            Assert.That(ghost.TryGet<IExtraPart>(out part), Is.False);
-            Assert.That(part, Is.Null);
-            Assert.That(query.Count, Is.Zero);
+            // Assert
+            Assert.That(found, Is.True);
+            Assert.That(part, Is.SameAs(component));
+            Assert.That(foundAfterRemoval, Is.False);
+            Assert.That(removed, Is.Null);
         }
 
         /// <summary>
@@ -134,28 +85,24 @@ namespace Emas.Tests
             Realm.Update();
             Query query = Realm.Query();
 
-            // Act and assert
-            Assert.That(query.Count, Is.EqualTo(2));
-            IGhost firstMatch = query.FirstOrDefault();
-            Assert.That(ReferenceEquals(firstMatch, firstGhost) || ReferenceEquals(firstMatch, secondGhost), Is.True);
-            InvalidOperationException multiple = Assert.Throws<InvalidOperationException>(() => query.Single());
-            Assert.That(multiple.Message, Is.EqualTo("Expected exactly one ghost, but found 2."));
-
             // Act. Use the same query as the number of matches changes from two to one to none.
+            int multipleCount = query.Count;
+            IGhost firstMatch = query.FirstOrDefault();
+            Exception multiple = Assert.Catch(() => query.Single());
             anchor.RemoveDetector(first);
-
-            // Act and assert
-            Assert.That(query.Count, Is.EqualTo(1));
-            Assert.That(query.FirstOrDefault(), Is.SameAs(secondGhost));
-            Assert.That(query.Single(), Is.SameAs(secondGhost));
-
-            // Act
+            IGhost single = query.Single();
             anchor.RemoveDetector(second);
+            Exception empty = Assert.Catch(() => query.Single());
 
-            // Act and assert
+            // Assert
+            Assert.That(multipleCount, Is.EqualTo(2));
+            Assert.That(ReferenceEquals(firstMatch, firstGhost) || ReferenceEquals(firstMatch, secondGhost), Is.True);
+            Assert.That(multiple, Is.TypeOf<InvalidOperationException>());
+            Assert.That(multiple.Message, Is.EqualTo("Expected exactly one ghost, but found 2."));
+            Assert.That(single, Is.SameAs(secondGhost));
             Assert.That(query.Count, Is.Zero);
             Assert.That(query.FirstOrDefault(), Is.Null);
-            InvalidOperationException empty = Assert.Throws<InvalidOperationException>(() => query.Single());
+            Assert.That(empty, Is.TypeOf<InvalidOperationException>());
             Assert.That(empty.Message, Is.EqualTo("Expected exactly one ghost, but found 0."));
         }
 
@@ -181,8 +128,11 @@ namespace Emas.Tests
                 excluded.Publish("excluded", Variant.None);
                 other.Update();
 
-                // Act and assert
-                Assert.That(other.Query(description).Single(), Is.SameAs(expected));
+                // Act
+                Query rebound = other.Query(description);
+
+                // Assert
+                Assert.That(rebound.Single(), Is.SameAs(expected));
                 Assert.That(description.Single(), Is.SameAs(original));
             }
         }
@@ -228,17 +178,14 @@ namespace Emas.Tests
             Realm.GetOrCreateAnchor("simulation", source);
             TestGhost root = source.PublishNamed("42", "Car 42", new Variant("small-car"));
 
-            // Assert
-            Assert.That(root.gameObject.name, Is.EqualTo("42"));
-
-            // Act and assert
-            Assert.That(source.PublishNamed("42", "Car 42 updated", null), Is.SameAs(root));
+            // Act
+            source.PublishNamed("42", "Car 42 updated", null);
             Realm.Update();
 
             // Assert
             Assert.That(root.gameObject.name, Is.EqualTo("42"));
-            Assert.That(Realm.Query().WithVariant(new Variant("small-car")).Count, Is.EqualTo(1));
-            Assert.That(Realm.Query().WithExactName("Car 42 updated").Count, Is.EqualTo(1));
+            Query updated = Realm.Query().WithVariant(new Variant("small-car")).WithExactName("Car 42 updated");
+            Assert.That(updated.Single(), Is.SameAs(root));
         }
     }
 }

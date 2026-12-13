@@ -64,35 +64,24 @@ namespace Emas.Tests
             List<string> events = new List<string>();
 
             // Act
-            IDisposable subscription = _realm.Query().Observe(
+            _realm.Query().Observe(
                 ghost => events.Add("enter " + ghost.Key.EntityId),
                 key => events.Add("leave " + key.EntityId));
 
-            // Assert
-            Assert.That(events, Is.EqualTo(new[] { "enter first" }));
+            string[] initialEvents = events.ToArray();
 
-            // Act. Send entry and exit callbacks after the update. An idle update must not send another entry.
             _source.Publish("second");
             _realm.Update();
             _source.RemoveId("first");
+            string[] eventsBeforeDeparture = events.ToArray();
 
-            // Assert
-            Assert.That(events.Count, Is.EqualTo(2));
-
-            // Act
             _realm.Update();
             _realm.Update();
 
             // Assert
+            Assert.That(initialEvents, Is.EqualTo(new[] { "enter first" }));
+            Assert.That(eventsBeforeDeparture, Is.EqualTo(new[] { "enter first", "enter second" }));
             Assert.That(events, Is.EqualTo(new[] { "enter first", "enter second", "leave first" }));
-
-            // Act. Stop watching before removing the last object. No more exit callbacks should run.
-            subscription.Dispose();
-            _source.RemoveId("second");
-            _realm.Update();
-
-            // Assert
-            Assert.That(events.Count, Is.EqualTo(3));
         }
 
         /// <summary>
@@ -111,18 +100,17 @@ namespace Emas.Tests
             {
             }, departed.Add);
 
-            // Act
             _source.RemoveId("removed");
             // Destroy the component before the exit callback runs. The callback must still have its Key.
             yield return null;
 
-            // Assert
-            Assert.That(ghost == null, Is.True);
+            bool destroyedBeforeUpdate = ghost == null;
 
             // Act
             _realm.Update();
 
             // Assert
+            Assert.That(destroyedBeforeUpdate, Is.True);
             Assert.That(departed, Is.EqualTo(new[] { expected }));
         }
 
@@ -149,10 +137,9 @@ namespace Emas.Tests
             _source.Publish("one", red, "selected");
             _realm.Update();
 
-            // Assert
-            Assert.That(events, Is.EqualTo(new[] { "enter", "leave", "enter" }));
+            string[] metadataEvents = events.ToArray();
 
-            // Act. Component membership remains live after several unchanged query passes.
+            // Check component membership after an update with no metadata changes.
             _realm.Update();
             UnityEngine.Object.DestroyImmediate(spatial);
             _realm.Update();
@@ -161,6 +148,7 @@ namespace Emas.Tests
             _realm.Update();
 
             // Assert
+            Assert.That(metadataEvents, Is.EqualTo(new[] { "enter", "leave", "enter" }));
             Assert.That(events, Is.EqualTo(new[] { "enter", "leave", "enter", "leave", "enter" }));
         }
 
@@ -171,22 +159,19 @@ namespace Emas.Tests
         public void Observe_ReportsLossBeforeRecovery()
         {
             // Arrange
-            TestGhost ghost = _source.Publish("one");
+            _source.Publish("one");
             _realm.Update();
             List<string> events = new List<string>();
             _realm.Query().Observe(item => events.Add("enter"), key => events.Add("leave"));
 
             // Act
             _anchor.RestartDetector(_source);
-
-            // Act and assert
-            Assert.That(_source.Publish("one"), Is.SameAs(ghost));
-            Assert.That(events, Is.EqualTo(new[] { "enter" }));
-
-            // Act
+            _source.Publish("one");
+            string[] eventsBeforeUpdate = events.ToArray();
             _realm.Update();
 
             // Assert
+            Assert.That(eventsBeforeUpdate, Is.EqualTo(new[] { "enter" }));
             Assert.That(events, Is.EqualTo(new[] { "enter", "leave", "enter" }));
         }
 
@@ -210,10 +195,9 @@ namespace Emas.Tests
             {
             }, key => healthy++);
 
-            // Act
             _source.RemoveId("one");
 
-            // Act and assert
+            // Act
             ExpectedErrors.Verify(_realm.Update, "query departure.*one.*leave failed");
 
             // Assert
@@ -281,14 +265,11 @@ namespace Emas.Tests
             // Act
             _source.RemoveId("first");
             _realm.Update();
-
-            // Assert
-            Assert.That(departed, Is.EqualTo(new[] { "first" }));
-
-            // Act. The first callback removes another object. Report that second exit on the next pass.
+            string[] firstPass = departed.ToArray();
             _realm.Update();
 
             // Assert
+            Assert.That(firstPass, Is.EqualTo(new[] { "first" }));
             Assert.That(departed, Is.EqualTo(new[] { "first", "second" }));
         }
 

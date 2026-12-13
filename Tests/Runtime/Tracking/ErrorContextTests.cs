@@ -49,8 +49,7 @@ namespace Emas.Tests
         }
 
         /// <summary>
-        /// Trait diagnostics identify the anchor, unlabeled detector, operation and entity, retaining the original exception and
-        /// label.
+        /// Trait diagnostics retain the original exception, detector label, anchor, operation and entity.
         /// </summary>
         [Test]
         public void TraitFailure_IdentifiesOperationAndEntity()
@@ -65,28 +64,22 @@ namespace Emas.Tests
             ArrivalDetector source = new ArrivalDetector { Name = " " };
             _realm.GetOrCreateAnchor("vehicles", source);
 
-            // Act and assert
+            // Act
             ExpectedErrors.Verify(_realm.Update, "vehicles.*ArrivalDetector.*Update traits.*trait rejected item");
+            bool found = _realm.TryGetPresence(new Key("vehicles", VehicleKind, "42"), out Presence presence);
+
+            // Rename the detector after failure to check that diagnostics keep the original label.
+            source.Name = "Renamed";
+            _realm.Update();
 
             // Assert
-            Assert.That(_realm.TryGetPresence(new Key("vehicles", VehicleKind, "42"), out Presence presence), Is.True);
+            Assert.That(found, Is.True);
             Assert.That(presence.LastError, Is.SameAs(failure));
             Assert.That(presence.Root.LastError, Is.SameAs(failure));
             Assert.That(presence.LastErrorContext, Does.Contain("anchor 'vehicles'").And.Contain("source 'ArrivalDetector'"));
             Assert.That(
                 presence.LastErrorContext,
                 Does.Contain("operation 'Update traits'").And.Contain("kind 'car'").And.Contain("entity '42'"));
-            Assert.That(source.IsActive, Is.True);
-            Assert.That(source.LastError, Is.Null);
-            // Changing the name later must not change the saved error details.
-            string recorded = presence.LastErrorContext;
-
-            // Act
-            source.Name = "Renamed";
-            _realm.Update();
-
-            // Assert
-            Assert.That(presence.LastErrorContext, Is.EqualTo(recorded));
         }
 
         /// <summary>
@@ -119,26 +112,18 @@ namespace Emas.Tests
             };
             Anchor anchor = _realm.GetOrCreateAnchor("vehicles", source);
 
-            // Act and assert
+            // Act
             ExpectedErrors.Verify(_realm.Update, "operation 'OnUpdate'.*report failed", "operation 'OnStop'.*cleanup failed");
+            string recordedContext = source.LastErrorContext;
+            Exception recordedError = source.LastError;
 
-            // Assert
-            Assert.That(source.LastErrorContext, Does.Contain("OnUpdate"));
-            Assert.That(source.LastError, Is.SameAs(primary));
-            Assert.That(source.IsAttached, Is.True);
-            Assert.That(source.IsActive, Is.False);
-
-            // Act. Fix both errors, then restart. Clear the old errors before accepting new data.
             failing = false;
             anchor.RestartDetector(source);
 
             // Assert
+            Assert.That(recordedContext, Does.Contain("OnUpdate"));
+            Assert.That(recordedError, Is.SameAs(primary));
             Assert.That(source.LastErrorContext, Is.Null);
-
-            // Act
-            _realm.Update();
-
-            // Assert
             Assert.That(source.LastError, Is.Null);
             Assert.That(source.IsAttached && source.IsActive, Is.True);
         }
