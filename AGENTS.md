@@ -89,3 +89,27 @@ Keep `Validation.md` focused on test setup and API contract coverage. Store run 
 - Every new public API must have focused contract coverage, which may extend an existing scenario instead of adding a separate test for each member.
 - Update `CHANGELOG.md` for user-facing changes.
 - Keep `package.json` version in sync with `Package.Version`.
+
+## Git Commit Conventions
+
+Commit your work in reviewable and meaningful steps.
+Follow the **Conventional Commits** specification for all commit messages:
+
+`<type>[optional scope]: <description>`
+
+### Allowed Types
+- `feat`: New user-facing feature (`MINOR` version bump)
+- `fix`: Bug fix (`PATCH` version bump)
+- `chore`: Routine maintenance, dependencies, or tooling with no behavior/test changes
+- `docs`: Documentation-only changes
+- `refactor`: Code restructuring with no behavior change
+- `test`: Adding or updating tests
+- `style`: Formatting, whitespace, or lint fixes with no logic change
+- `perf`: Performance improvements
+- `ci` / `build`: CI/CD pipeline or build configuration updates
+
+### Rules
+- Use imperative, lowercase descriptions without a trailing period (e.g., `feat(auth): add passkey login`).
+- Append `!` before `:` or include `BREAKING CHANGE:` in the footer for breaking changes (`MAJOR` version bump).
+- Keep commits atomic and focused on a single type of change.
+
